@@ -39,11 +39,35 @@ VALID_KINDS = ("profile", "preference", "event", "task", "fact")
 
 _PUNCT_RE = re.compile(r"[\s\W_]+", re.UNICODE)
 
+# 形如 `judge_min_message_length=6` / `version: 0.4.2` 的配置类事实：取等号前的键名做兜底槽位，
+# 使「同键新值」覆盖旧值而不是两条并存（问题 2）。
+_CONFIG_SLOT_RE = re.compile(r"^\s*([a-zA-Z][\w.]*)\s*[=:：]\s*.+")
+# 疑似易过期的事实：配置键=值，或含版本号。
+_STALE_FACT_RE = re.compile(r"(?:[a-zA-Z][\w.]*\s*[=:：]\s*\d|(?:^|\s)v?\d+\.\d+)")
+
 ProviderGetter = Callable[[str], Awaitable[Any]]
 
 
 def _normalize(text: str) -> str:
     return _PUNCT_RE.sub("", (text or "").lower())
+
+
+def _fallback_slot(content: str) -> str:
+    """给没有显式 slot_key 的 `key=value` / `key: value` 事实推导兜底槽位。
+
+    Args:
+        content: 已净化的记忆正文。
+
+    Returns:
+        等号/冒号前的键名（小写）；不匹配时返回空串。
+    """
+    match = _CONFIG_SLOT_RE.match((content or "").strip())
+    return match.group(1).lower() if match else ""
+
+
+def _looks_stale_fact(content: str) -> bool:
+    """判断一条事实是否像「易过期的配置/版本事实」。"""
+    return bool(_STALE_FACT_RE.search(content or ""))
 
 
 def _dedupe_hash(
@@ -337,8 +361,11 @@ class LongTermMemory:
             if confidence >= self.cfg.extract_promote_threshold
             else "candidate"
         )
+        # 没有显式 slot_key 的 `key=value` 事实，用键名做兜底槽位（问题 2/5）：
+        # 同键的新值覆盖旧值，而不是"两条并存、都 evidence_count=1"。
+        slot = candidate.slot_key or _fallback_slot(content)
         dedupe = _dedupe_hash(
-            scope_type, scope_id, candidate.kind, candidate.slot_key, content
+            scope_type, scope_id, candidate.kind, slot, content
         )
         existing = self.store.get_by_hash(dedupe)
         if existing is not None:
@@ -365,9 +392,9 @@ class LongTermMemory:
                 )
             return
 
-        if candidate.slot_key:
+        if slot:
             slot_row = self.store.find_by_slot(
-                scope_type, scope_id, candidate.kind, candidate.slot_key
+                scope_type, scope_id, candidate.kind, slot
             )
             if slot_row is not None:
                 if confidence >= float(slot_row["confidence"]) - 0.1:
@@ -380,7 +407,7 @@ class LongTermMemory:
                             scope_type,
                             scope_id,
                             candidate.kind,
-                            candidate.slot_key,
+                            slot,
                             content,
                         ),
                     )
@@ -401,7 +428,7 @@ class LongTermMemory:
             "platform_id": str(job["platform_id"]),
             "source_session": str(job["session_id"]),
             "kind": candidate.kind,
-            "slot_key": candidate.slot_key or None,
+            "slot_key": slot or None,
             "content": content,
             "importance": candidate.importance,
             "confidence": confidence,
@@ -664,6 +691,62 @@ class LongTermMemory:
             "items": sum(int(item["count"]) for item in scopes),
             "top": scopes[:5],
         }
+
+    def list_stale_candidates(
+        self,
+        *,
+        platform_id: str,
+        sender_id: str,
+        group_id: str,
+        is_group: bool,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """列出当前用户可读的、疑似过期的 active 事实（配置键/版本号类）。"""
+        scopes = self._scopes(platform_id, sender_id, group_id, is_group, self.cfg)
+        rows: list[dict[str, Any]] = []
+        for scope_type, scope_id in scopes:
+            rows.extend(
+                self.store.list_scope(
+                    scope_type,
+                    scope_id,
+                    statuses=("active",),
+                    limit=RECALL_CANDIDATE_LIMIT,
+                )
+            )
+        suspects = [row for row in rows if _looks_stale_fact(str(row.get("content") or ""))]
+        suspects.sort(key=lambda row: float(row.get("updated_at") or 0), reverse=True)
+        return suspects[:limit]
+
+    def mark_stale(
+        self,
+        *,
+        session_id: str,
+        platform_id: str,
+        sender_id: str,
+        group_id: str,
+        is_group: bool,
+        memory_id: str = "",
+    ) -> int:
+        """把一条 active 记忆标为 stale（过期事实不再注入，但不删除）。返回标为 stale 的条数。"""
+        if not memory_id:
+            return 0
+        scopes = self._scopes(platform_id, sender_id, group_id, is_group, self.cfg)
+        row = self.store.get(memory_id)
+        if row is None:
+            return 0
+        if (row["scope_type"], row["scope_id"]) not in scopes:
+            return 0
+        if row.get("status") == "stale":
+            return 0
+        self.store.set_status(memory_id, "stale")
+        self.store.audit(
+            memory_id=memory_id,
+            scope_type=str(row["scope_type"]),
+            scope_id=str(row["scope_id"]),
+            action="stale",
+            actor="tool",
+        )
+        return 1
 
     # ------------------------------------------------------------------ helpers
     @staticmethod

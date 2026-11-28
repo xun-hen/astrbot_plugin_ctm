@@ -14,13 +14,14 @@ desc: |-
   - 归档异步执行，失败重试并落 `archive_failures`，不阻塞下一轮；
   - 默认 SQLite 自包含，插件详情页提供只读运行状态面板。
 
-  当前为 v0.5.2：消息聚合、双层话题判定、长期记忆、话题软边界与关系状态均已可运行；
+  当前为 v0.6.0：消息聚合、双层话题判定、长期记忆、话题软边界与关系状态均已可运行；
   v0.4.1 修复了 v0.4.0 在真机上"加载成功但一条消息都不处理"的 handler 绑定问题；
   v0.4.2 增加自检（`/ctm doctor` + 状态页红条）：白名单 / handler 绑定 / 入口心跳 / DB 一屏看清；
   常见坑与解决办法见仓库 docs/TROUBLESHOOTING.md。
   v0.5.0：自适应防抖（按用户节奏调合并窗口）+ 切分时用整段对话生成四段式摘要。
+  v0.6.0：中文启发式相似度改 Overlap 系数、长期记忆 stale 通道与 `/ctm stale`、修复自动抽取静默失败、召回词面项标识符切分、turn_logs 轮转、标题回填。
   记忆按用户/群聊隔离，默认 SQLite 自包含，零第三方依赖。
-version: v0.5.2
+version: v0.6.0
 author: xun-hen
 repo: https://github.com/xun-hen/astrbot_plugin_ctm
 astrbot_version: ">=4.26"
@@ -42,6 +43,8 @@ help: |-
   /ctm memory list     短期记忆列表
   /ctm longterm list   长期记忆列表
   /ctm longterm delete <id前缀>  删除长期记忆
+  /ctm stale list      列出疑似过期的配置/版本类事实
+  /ctm stale mark <id前缀>  把过期事实标为 stale（不再注入）
   /ctm health          适配器 / DB / 队列健康检查
   /ctm doctor          自检：白名单 / handler 绑定 / 入口心跳 / DB / 版本
                        装完先跑这条，六项全 OK 才算生效

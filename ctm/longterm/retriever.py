@@ -11,9 +11,26 @@ from typing import Any
 from .config import LongTermConfig
 from .prompts import KIND_LABELS, MEMORY_CONTEXT_FOOTER, MEMORY_CONTEXT_HEADER
 
-_WORD_RE = re.compile(r"[a-z0-9_]{2,}")
+_WORD_RE = re.compile(r"[a-zA-Z0-9_]{2,}")
 _CJK_RUN_RE = re.compile(r"[\u4e00-\u9fff]+")
+_CAMEL_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 _MAX_ITEM_CHARS = 200
+
+
+def _identifier_parts(word: str) -> set[str]:
+    """把 `judge_min_message_length` / `minMessageLength` 切成可命中的片段。
+
+    召回的词面项用「短边占比」计分：查询「判定阈值」是中文，永远撞不上
+    一整个 `judge_min_message_length` 标识符；切成 `judge` / `min` / `message`
+    等片段后，用户只要提到其中任意一个词就能命中（问题 4）。
+    """
+    parts: set[str] = set()
+    for fragment in re.split(r"[_\-.]+", word or ""):
+        for piece in _CAMEL_RE.split(fragment):
+            piece = piece.lower()
+            if len(piece) >= 2:
+                parts.add(piece)
+    return parts
 
 
 def estimate_tokens(text: str) -> int:
@@ -33,7 +50,7 @@ def estimate_tokens(text: str) -> int:
 
 
 def tokenize(text: str) -> set[str]:
-    """把文本切成词面 Token（中文用字符 + 二元组近似）。
+    """把文本切成词面 Token（中文用字符 + 二元组近似，标识符按 `_`/驼峰切分）。
 
     Args:
         text: 任意文本。
@@ -41,8 +58,12 @@ def tokenize(text: str) -> set[str]:
     Returns:
         小写 Token 集合。
     """
-    lowered = (text or "").lower()
+    raw = text or ""
+    lowered = raw.lower()
     tokens: set[str] = set(_WORD_RE.findall(lowered))
+    # 标识符片段：在保留大小写的原始文本上切，才能识别驼峰边界。
+    for word in _WORD_RE.findall(raw):
+        tokens |= _identifier_parts(word)
     for run in _CJK_RUN_RE.findall(lowered):
         for char in run:
             tokens.add(char)

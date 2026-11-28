@@ -156,6 +156,17 @@ class LongTermStore:
             ).fetchone()
         return dict(row) if row else None
 
+    def set_status(self, item_id: str, status: str) -> bool:
+        """切换一条记忆的状态（active / candidate / stale / archived），返回是否命中。"""
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute(
+                "UPDATE lt_memories SET status = ?, updated_at = ? WHERE id = ?",
+                (status, time.time(), item_id),
+            )
+            conn.commit()
+        return bool(cursor.rowcount)
+
     def find_by_slot(
         self,
         scope_type: str,
@@ -169,7 +180,7 @@ class LongTermStore:
                 """
                 SELECT * FROM lt_memories
                 WHERE scope_type = ? AND scope_id = ? AND kind = ?
-                  AND slot_key = ? AND status != 'archived'
+                  AND slot_key = ? AND status IN ('active', 'candidate')
                 ORDER BY updated_at DESC LIMIT 1
                 """,
                 (scope_type, scope_id, kind, slot_key),
@@ -278,7 +289,7 @@ class LongTermStore:
             rows = self._require().execute(
                 """
                 SELECT scope_type, scope_id, COUNT(*) AS count
-                FROM lt_memories WHERE status != 'archived'
+                FROM lt_memories WHERE status IN ('active', 'candidate')
                 GROUP BY scope_type, scope_id ORDER BY count DESC LIMIT ?
                 """,
                 (limit,),
@@ -299,7 +310,7 @@ class LongTermStore:
                 """
                 SELECT id, scope_type, scope_id, kind, slot_key, content,
                        importance, confidence, status, updated_at
-                FROM lt_memories WHERE status != 'archived'
+                FROM lt_memories WHERE status IN ('active', 'candidate')
                 ORDER BY updated_at DESC LIMIT ?
                 """,
                 (int(limit),),
@@ -310,7 +321,7 @@ class LongTermStore:
         """长期记忆总条数。"""
         with self._lock:
             row = self._require().execute(
-                "SELECT COUNT(*) FROM lt_memories WHERE status != 'archived'"
+                "SELECT COUNT(*) FROM lt_memories WHERE status IN ('active', 'candidate')"
             ).fetchone()
         return int(row[0]) if row else 0
 

@@ -20,6 +20,8 @@ USAGE = """CTM 管理命令：
 /ctm memory pin <id>     置顶（提高重要度）
 /ctm longterm list       列出长期记忆
 /ctm longterm delete <id> 删除长期记忆
+/ctm stale list           列出疑似过期的配置/版本类事实
+/ctm stale mark <id前缀>  把一条过期事实标为 stale（不再注入）
 /ctm switch hard         显式硬切换（等价 /new，仅非紧急场景）
 /ctm export              导出本会话 JSON
 /ctm replay <turn_id>    回放某轮决策与注入内容
@@ -60,6 +62,8 @@ class CtmCommands:
             return await self.memory(event, args)
         if command == "longterm":
             return await self.longterm(event, args)
+        if command == "stale":
+            return await self.stale(event, args)
         if command == "switch":
             return await self.switch_hard(event, args)
         if command == "export":
@@ -226,6 +230,50 @@ class CtmCommands:
                     return "已删除。" if deleted else "未找到该记忆。"
             return "未找到该记忆。"
         return "用法：/ctm longterm list|delete <id前缀>"
+
+    async def stale(self, event: Any, args: list[str]) -> str:
+        """`/ctm stale ...`：列出 / 标记疑似过期的长期记忆事实。"""
+        plugin = self._plugin
+        if plugin.lt is None:
+            return "长期记忆未启用。"
+        platform_id = _platform_id(event)
+        sender_id = _sender_id(event)
+        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        is_group = bool(group_id)
+        session_id = str(getattr(event, "unified_msg_origin", ""))
+        action = args[0] if args else "list"
+        if action == "list":
+            rows = plugin.lt.list_stale_candidates(
+                platform_id=platform_id,
+                sender_id=sender_id,
+                group_id=group_id,
+                is_group=is_group,
+                limit=20,
+            )
+            if not rows:
+                return "（没有疑似过期的配置/版本类事实）"
+            return "\n".join(
+                f"{row['id'][:8]} [{row['kind']}] {str(row['content'])[:80]}"
+                for row in rows
+            )
+        if action == "mark" and len(args) >= 2:
+            prefix = args[1]
+            rows = plugin.lt.store.list_scope(
+                "user", f"{platform_id}:{sender_id}", statuses=("active",), limit=200
+            )
+            for row in rows:
+                if str(row["id"]).startswith(prefix):
+                    marked = plugin.lt.mark_stale(
+                        session_id=session_id,
+                        platform_id=platform_id,
+                        sender_id=sender_id,
+                        group_id=group_id,
+                        is_group=is_group,
+                        memory_id=str(row["id"]),
+                    )
+                    return "已标为 stale（不再注入）。" if marked else "该记忆不在你的作用域。"
+            return "未找到该记忆。"
+        return "用法：/ctm stale list|mark <id前缀>"
 
     async def switch_hard(self, event: Any, args: list[str]) -> str:
         """`/ctm switch hard`：显式硬切。"""

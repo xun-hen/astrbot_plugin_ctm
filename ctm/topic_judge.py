@@ -141,6 +141,21 @@ def similarity(left: str, right: str) -> float:
     return len(a & b) / len(a | b)
 
 
+def containment(left: str, right: str) -> float:
+    """字符 2-gram 的 Overlap 系数：`|A∩B| / min(|A|, |B|)`。
+
+    Jaccard 用「并集」做分母，当话题文本（标题 + 摘要）有几十到上百字、
+    而待判消息只有 8~20 字时，并集被长文本撑大，短句的 2-gram 全部被稀释，
+    实测常落在 0.00~0.05（见 `docs/` 里的诊断）。Overlap 用「短边」做分母，
+    短句里每个命中的 2-gram 都按比例计分，中文短句不再被长摘要稀释成 0。
+    """
+    a = bigrams(normalize(left))
+    b = bigrams(normalize(right))
+    if not a or not b:
+        return 0.0
+    return len(a & b) / min(len(a), len(b))
+
+
 def _state_text(state: Any) -> str:
     """从 TopicState 取当前话题的标题 + 摘要。"""
     focus = state.focus() if hasattr(state, "focus") else None
@@ -199,12 +214,13 @@ def heuristic(
         return HeuristicResult(
             verdict=VERDICT_CONTINUE,
             confidence=0.5,
-            similarity=similarity(text, topic_text),
+            similarity=containment(text, topic_text),
             needs_llm=True,
             reason="配置要求每轮都问模型",
         )
 
-    sim = similarity(text, topic_text)
+    # 用 Overlap 系数：短句对长摘要时，命中按短边比例计分（问题 1 的根因修复）。
+    sim = containment(text, topic_text)
 
     # 长时间未回复：不凭时间硬切，交模型判"下一句是否延续"。
     if last_ts and gap_minutes >= time_gap_minutes:

@@ -973,7 +973,7 @@ class CtmPlugin(Star):
                 sender_id=event.get_sender_id(),
                 group_id=str(event.get_group_id() or ""),
                 is_group=bool(event.get_group_id()),
-                user_text=user_text,
+                user_text=str(getattr(event, "message_str", "") or ""),
                 assistant_text=response_text,
             )
         except Exception:  # noqa: BLE001

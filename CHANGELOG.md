@@ -1,5 +1,54 @@
 # CHANGELOG
 
+## v0.6.0
+
+### 修复：长期记忆自动抽取从未生效（静默 NameError）
+
+`on_llm_response` 里 `_observe_longterm()` 把未定义的 `user_text` 传给了
+`observe_turn()`，每次都被 `except Exception` 吞掉——所以长期记忆**只有手动
+`/ctm` 或 `memory_save` 工具保存的内容**，自动抽取一直是坏的。本版改回
+`event.message_str`，并加了回归测试。
+
+### 修复：中文启发式相似度对长标题几乎恒为 0（问题 1）
+
+`topic_judge.similarity()` 用 2-gram Jaccard，分母是「并集」：话题文本（标题 +
+摘要）几十上百字，待判短句只有 8~20 字，并集被长文本撑大，实测常落在
+0.00~0.05，`sim_continue=0.5` 永远达不到 → 同话题捷径失效、全部下沉给 LLM 再撞限流。
+改用 Overlap 系数 `|A∩B| / min(|A|,|B|)`（短边做分母）：短句里每个命中的 2-gram
+按比例计分，清晰的字面延续能直接判 continue，省下模型判定额度。
+
+### 新增：长期记忆 stale 通道 + `/ctm stale`（问题 2）
+
+- `lt_memories.status` 新增 `stale` 态（召回/页面/统计一律排除）；`mark_stale()`
+  给单条记忆打 stale 并落 `lt_audit(action="stale")`。
+- `_fallback_slot()`：没有显式 `slot_key` 的 `key=value` / `key: value` 事实，取
+  等号前键名做兜底槽位 → 同键新值**覆盖旧值**，不再"两条并存、都 evidence_count=1"。
+- `/ctm stale list` 列出疑似过期的配置/版本类事实，`/ctm stale mark <id前缀>` 标 stale。
+
+### 修复：召回词面项对标识符/中文恒为 0（问题 4）
+
+`retriever.tokenize()` 把 `judge_min_message_length` 当成一个整 token，自然语言查询
+永远撞不上。现在按 `_`、`.`、驼峰边界切成 `judge`/`min`/`message`/`length` 片段，
+用户提到任意片段即可命中配置类事实。
+
+### 修复：情绪为 0 仍写 episode（问题 6）
+
+`_detect_episode()` 在 `emotional_salience == 0` 时即使粘性命中也跳过，不再写
+「情绪 +0.00」的噪音情节。
+
+### 修复：turn_logs 无限增长（问题 7）
+
+归档 worker 每记 100 轮调用一次 `purge_turn_logs(now - 30天)`，决策日志不再无限膨胀。
+
+### 修复：话题标题是消息截断（问题 10）
+
+摘要生成后，若标题以 `…` 结尾 / 为空 / 占位，用摘要「在解决什么」段回填一个可读标题。
+
+### 测试
+
+- 新增 `tests/test_v060_improvements.py`（15 项）：containment、fallback slot 覆盖、
+  stale 通道、标识符切分召回、episode 跳过、标题回填、turn_logs 清理。
+
 ## v0.5.2
 
 ### 修复：热重载后页面/自检读到旧实例、以及数据库初始化不自愈

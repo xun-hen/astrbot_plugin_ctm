@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+import time
 from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any
@@ -16,6 +18,11 @@ from .store import Store
 MAX_QUEUE = 256
 MAX_RETRIES = 2
 BACKOFF_BASE = 0.5
+
+#: turn_logs 只保留最近这么多秒（默认 30 天），更早的决策日志由归档 worker 周期性清理。
+TURN_LOGS_RETENTION_SECONDS = 30 * 86400
+#: 每记这么多轮才做一次过期清理，避免每轮都跑一条 DELETE。
+TURN_LOGS_PURGE_EVERY = 100
 
 _ASSERTION_TEMPLATES = (
     ("我喜欢", 0.85),
@@ -70,6 +77,7 @@ class Archiver:
         self._queue: asyncio.Queue[ArchiveJob] = asyncio.Queue(maxsize=MAX_QUEUE)
         self._worker: asyncio.Task[None] | None = None
         self._closing = False
+        self._logged = 0
 
     # ------------------------------------------------------------------ 生命周期
     def start(self) -> None:
@@ -186,6 +194,11 @@ class Archiver:
             if isinstance(generated, str) and len(generated.strip()) >= 40:
                 summary = generated.strip()[:1200]
         self._store.update_topic(topic_id, summary=summary)
+        # 标题若仍是"消息截断"（如 `cat /etc/resolv …`）或命令文本，用摘要回填一个
+        # 可读标题（问题 10）。
+        backfilled = _backfill_title(title, summary)
+        if backfilled and backfilled != title:
+            self._store.update_topic(topic_id, title=backfilled)
         self._memory.save_summary(
             job.session_id, topic_id, summary, job.turn_id, importance=0.8
         )
@@ -243,6 +256,11 @@ class Archiver:
     async def _detect_episode(self, job: ArchiveJob) -> dict[str, Any] | None:
         """判定是否形成情节记忆。"""
         salience = abs(job.emotional_salience)
+        if salience == 0.0:
+            # 无情绪信号时即使粘性命中（如「你答应我的」）也不写「情绪 +0.00」的
+            # 噪音情节：一条 `emotional_salience=0.6` 却没有真实情绪的 episode 会污染
+            # 记忆库（问题 6）。
+            return None
         if salience < self._cfg.memory.episode_salience_threshold and not job.sticky_hit:
             return None
         content = f"用户提到：{job.user_text[:80]}（情绪 {job.emotional_salience:+.2f}）"
@@ -267,7 +285,7 @@ class Archiver:
         self._relationship.update_after_turn(signal, None, job.response_text)
 
     async def _log_turn(self, job: ArchiveJob) -> None:
-        """写 turn_logs。"""
+        """写 turn_logs；周期性清理过期决策日志（问题 7：否则无限增长）。"""
         self._store.insert_turn_log(
             turn_id=job.turn_id,
             session_id=job.session_id,
@@ -275,6 +293,14 @@ class Archiver:
             injected_tokens=job.injected_tokens,
             dropped_json=job.dropped_json or None,
         )
+        self._logged += 1
+        if self._logged % TURN_LOGS_PURGE_EVERY == 0:
+            try:
+                self._store.purge_turn_logs(
+                    time.time() - TURN_LOGS_RETENTION_SECONDS
+                )
+            except Exception:  # noqa: BLE001 - 清理失败不影响主流程
+                pass
 
 def build_summary_prompt(title: str, transcript: str) -> str:
     """把话题标题 + 整段对话拼成摘要 prompt（模块级，便于单测）。"""
@@ -285,3 +311,36 @@ def build_summary_prompt(title: str, transcript: str) -> str:
         + "\n\n请按系统提示的四段结构输出摘要。"
     )
     return header + body
+
+
+def _needs_title_backfill(title: str) -> bool:
+    """判断标题是否需要回填：空、占位、或消息截断（以 … 结尾）。"""
+    value = (title or "").strip()
+    if not value:
+        return True
+    if value in ("新话题", "未命名话题", "（临时话题）", "..."):
+        return True
+    return value.endswith("…") or value.endswith("...")
+
+
+def _title_from_summary(summary: str) -> str:
+    """从摘要里提取一个可读的标题候选：优先「在解决什么」段首句。"""
+    text = (summary or "").strip()
+    if not text:
+        return ""
+    match = re.search(
+        r"在解决什么[：:]\s*(.+?)(?=\n|已确认|未完成|踩过|$)", text, re.DOTALL
+    )
+    first = match.group(1) if match else text.splitlines()[0]
+    first = first.strip().lstrip("*#- ").strip()
+    if not first:
+        return ""
+    return first[:16] + ("…" if len(first) > 16 else "")
+
+
+def _backfill_title(title: str, summary: str) -> str:
+    """标题需要回填时，用摘要生成新标题；否则原样返回。"""
+    if not _needs_title_backfill(title):
+        return title
+    candidate = _title_from_summary(summary)
+    return candidate or title
