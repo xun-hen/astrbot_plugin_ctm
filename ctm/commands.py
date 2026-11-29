@@ -366,6 +366,11 @@ class CtmCommands:
 
     async def purge(self, event: Any, args: list[str]) -> str:
         """`/ctm purge <会话前缀>`：按 session 前缀清理数据（问题 8）。"""
+        # 纵深防御：`on_command` 已统一校验管理员，这里再查一次——清理不可恢复，
+        # 且与 `export()` 保持一致（复核报告问题 8 指出的"无权限门"）。
+        is_admin = bool(getattr(event, "is_admin", lambda: False)())
+        if not is_admin:
+            return "此命令仅管理员可用（清理数据不可恢复）。"
         if not args:
             return "用法：/ctm purge <会话前缀>（会删除该前缀下所有会话/话题/记忆/日志）"
         prefix = args[0].strip()
@@ -374,7 +379,14 @@ class CtmCommands:
         counts = self._plugin.store.purge_sessions(prefix)
         detail = "，".join(f"{name}={count}" for name, count in counts.items() if count)
         total = sum(int(value) for value in counts.values())
-        log_event(LogCode.DECISION, session_id=prefix, action="purge", deleted=total)
+        operator = _sender_id(event)
+        log_event(
+            LogCode.DECISION,
+            session_id=prefix,
+            action="purge",
+            deleted=total,
+            operator=operator or "-",
+        )
         return f"已清理前缀「{prefix}」：共 {total} 行" + (f"（{detail}）" if detail else "")
 
     async def health(self, event: Any, args: list[str]) -> str:

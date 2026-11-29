@@ -81,6 +81,34 @@ def char_ngram_similarity(left: str, right: str, n: int = 2) -> float:
     return jaccard(left_grams, right_grams)
 
 
+def containment(topic_text: str, message_text: str, n: int = 2) -> float:
+    """字符 n-gram 的 Overlap 系数（短边做分母）。
+
+    Jaccard 用「并集」做分母，长标题 / 摘要对短句会被稀释成 ≈0；Overlap 用「短边」
+    做分母，短句里每个命中都按比例计分。与 `topic_judge.containment` 口径一致。
+
+    Args:
+        topic_text: 话题文本（标题或摘要）。
+        message_text: 本轮消息。
+        n: n-gram 长度，默认 2。
+
+    Returns:
+        0..1 的相似度。
+    """
+    left = re.sub(r"\s+", "", topic_text or "")
+    right = re.sub(r"\s+", "", message_text or "")
+    if not left or not right:
+        return 0.0
+    if len(left) < n or len(right) < n:
+        left_grams, right_grams = set(left), set(right)
+    else:
+        left_grams = {left[i : i + n] for i in range(len(left) - n + 1)}
+        right_grams = {right[i : i + n] for i in range(len(right) - n + 1)}
+    if not left_grams or not right_grams:
+        return 0.0
+    return len(left_grams & right_grams) / min(len(left_grams), len(right_grams))
+
+
 def topic_similarity(
     topic_text: str,
     message_text: str,

@@ -1,5 +1,39 @@
 # CHANGELOG
 
+## v0.7.1
+
+v0.7.0 复核报告（外部 `ctm-v0.7.0-复核.md`）的修正。
+
+### 修复：合并命中时静默丢弃新值（问题 5 的正确性隐患）
+
+v0.7.0 的同义合并只 `evidence_count+1`，**不更新 `content`**：「助手部署在 /vol1 路径」与
+「助手部署在 /vol2 路径」（Overlap 0.80）会被合并，但内容永远是旧的 `/vol1`，写错的事实
+无法被纠正。现在合并时若内容不同，用**新证据覆盖 `content`**，并在 `lt_audit` 里记录
+`overwrote=true`。
+
+### 加固：`/ctm purge` 命令层管理员校验（问题 8）
+
+复核报告指出 `commands.purge()` 无 `is_admin` 判断。**实际入口 `main.py:on_command()`
+已统一校验管理员**（所有 `/ctm` 子命令都先过 `is_admin()`，非管理员直接拒），所以并非
+可被任意成员触发；但清理不可恢复，本版仍按纵深防御在 `purge()` 内**再加一道 `is_admin`
+校验**（与 `export()` 一致），并把操作者 ID 记进日志。
+
+### 改进：标题在标点处收尾，不再 24 字硬截切断词（可选）
+
+新增 `_clip_title()`：标题超长时优先在 `，。、；：！？` 处收尾，避免「连续三小时英语」被切成
+「连续三小时英」。
+
+### 遗留修正：兜底路径相似度改用 Overlap
+
+`verdict=None`（判定关闭/失败）时，`TopicStateMachine` 的软边界/回溯判定以前用
+`topic_similarity` 的 Jaccard，中文长标题对短句 ≈0 → 会每 `min_turns_before_switch` 轮
+误判软切。现在兜底改用 Overlap（`textsim.containment`），与 `topic_judge` 同口径。
+
+### 测试
+
+- 新增 `tests/test_v071_fixes.py`（7 项）：合并覆盖旧值、purge 管理员门、标题标点收尾、
+  兜底 Overlap 不误切。全量 **131 tests OK**。
+
 ## v0.7.0
 
 收尾改进清单剩余的 5 项（问题 3 / 5 / 8 / 9 / 11）。

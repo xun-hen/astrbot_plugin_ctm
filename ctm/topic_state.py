@@ -9,7 +9,7 @@ from typing import Any, Iterable
 
 from ..config import TopicConfig
 from .enums import TopicStatus
-from .textsim import SimilarityScorer, topic_similarity
+from .textsim import SimilarityScorer, containment, topic_similarity
 
 _PUNCT_RE = re.compile(r"[\s，。,.!?！？、；;：:\"'“”‘’（）()【】\[\]…~]+")
 
@@ -111,6 +111,17 @@ class TopicStateMachine:
             soft_boundary_pending=state.soft_boundary_pending,
         )
 
+    def _similarity(self, topic_text: str, message: str) -> float:
+        """话题相似度：自定义打分器优先，否则用 Overlap 系数。
+
+        兜底路径（`verdict=None`，如判定关闭/失败）以前用 `topic_similarity` 的
+        Jaccard，中文长标题对短句 ≈0，会每 `min_turns_before_switch` 轮误判软切；
+        改用 Overlap 与 `topic_judge` 同口径（复核报告遗留项）。
+        """
+        if self._scorer is not None:
+            return topic_similarity(topic_text, message, self._scorer)
+        return containment(topic_text, message)
+
     def should_soft_boundary(
         self,
         signal: Any,
@@ -147,7 +158,7 @@ class TopicStateMachine:
             return bool(getattr(verdict, "is_new_topic", False))
         current = state.focus()
         focus_text = f"{current.title} {current.summary}".strip() if current else ""
-        similarity = topic_similarity(focus_text, signal.text, self._scorer)
+        similarity = self._similarity(focus_text, signal.text)
         if similarity >= cfg.topic_threshold:
             return False
         new_intent = detect_new_intent(signal.text, cfg.new_intent_markers)
@@ -191,13 +202,13 @@ class TopicStateMachine:
             return False
         current = state.focus()
         focus_text = f"{current.title} {current.summary}".strip() if current else ""
-        if topic_similarity(focus_text, signal.text, self._scorer) >= self._cfg.topic_threshold:
+        if self._similarity(focus_text, signal.text) >= self._cfg.topic_threshold:
             return False
         best = 0.0
         for node in state.stack[:-1]:
             best = max(
                 best,
-                topic_similarity(f"{node.title} {node.summary}", signal.text, self._scorer),
+                self._similarity(f"{node.title} {node.summary}", signal.text),
             )
         return best >= self._cfg.topic_threshold
 

@@ -315,6 +315,19 @@ def build_summary_prompt(title: str, transcript: str) -> str:
     return header + body
 
 
+def _clip_title(text: str, limit: int = 24) -> str:
+    """把标题收敛到 limit 字以内，优先在标点处收尾，避免把词切断。"""
+    value = (text or "").strip()
+    if len(value) <= limit:
+        return value
+    head = value[:limit]
+    for separator in ("，", "。", "、", "；", "：", "！", "？", ",", ".", ";", "!", "?"):
+        index = head.rfind(separator)
+        if index >= limit // 2:  # 至少保留一半内容再收尾
+            return head[:index].rstrip()
+    return head
+
+
 def _needs_title_backfill(title: str) -> bool:
     """判断标题是否需要回填：空、占位、或消息截断（以 … 结尾）。"""
     value = (title or "").strip()
@@ -361,7 +374,7 @@ def _title_from_summary(summary: str) -> str:
     first = first.strip(" 　*#：:：-").rstrip("…。. ").strip()
     if len(first) < 4 or first in ("在解决什么", "已确认的结论与参数"):
         return ""
-    return first[:24]
+    return _clip_title(first)
 
 
 def _backfill_title(title: str, summary: str) -> str:

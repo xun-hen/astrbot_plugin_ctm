@@ -466,20 +466,30 @@ class LongTermMemory:
         # 与 meme_manager 5.2.5」），合并证据而不是另起一行。
         similar = self._find_similar_row(scope_type, scope_id, candidate.kind, content)
         if similar is not None:
-            self.store.update(
-                str(similar["id"]),
-                evidence_count=int(similar["evidence_count"]) + 1,
-                confidence=min(
+            updates: dict[str, Any] = {
+                "evidence_count": int(similar["evidence_count"]) + 1,
+                "confidence": min(
                     1.0, max(float(similar["confidence"]), confidence) + 0.03
                 ),
-                importance=max(float(similar["importance"]), candidate.importance),
-            )
+                "importance": max(float(similar["importance"]), candidate.importance),
+            }
+            # 合并时若内容不同（如 /vol1 → /vol2、数字/路径变化），用**新内容覆盖旧值**，
+            # 否则"写错的旧事实永远是旧值"（复核报告问题 5）。新证据更新，优先采纳。
+            if content != str(similar.get("content") or ""):
+                updates["content"] = content
+            self.store.update(str(similar["id"]), **updates)
             self.store.audit(
                 memory_id=str(similar["id"]),
                 scope_type=scope_type,
                 scope_id=scope_id,
                 action="merge",
-                detail=json.dumps({"content": content}, ensure_ascii=False),
+                detail=json.dumps(
+                    {
+                        "content": content,
+                        "overwrote": content != str(similar.get("content") or ""),
+                    },
+                    ensure_ascii=False,
+                ),
             )
             return
 
