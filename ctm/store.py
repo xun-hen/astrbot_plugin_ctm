@@ -582,6 +582,36 @@ class Store:
             conn.commit()
             return int(cursor.rowcount or 0)
 
+    def purge_sessions(self, prefix: str) -> dict[str, int]:
+        """按 `session_id` 前缀删除会话及其全部数据（清理测试会话用，问题 8）。
+
+        Args:
+            prefix: 会话 ID 前缀（如 `webchat:FriendMessage:webchat!astrbot`）。
+
+        Returns:
+            每张表删除的行数。
+        """
+        like = f"{prefix}%"
+        counts: dict[str, int] = {}
+        # 先删子表再删父表（foreign_keys=ON），topic_stack 依赖 topics。
+        with self._lock:
+            conn = self._require()
+            for table in (
+                "topic_stack",
+                "topics",
+                "turn_logs",
+                "memories",
+                "relationship_state",
+                "session_state",
+                "sessions",
+            ):
+                cursor = conn.execute(
+                    f"DELETE FROM {table} WHERE session_id LIKE ?", (like,)
+                )
+                counts[table] = int(cursor.rowcount or 0)
+            conn.commit()
+        return counts
+
     # ------------------------------------------------------------------ 页面统计
     def recent_turn_logs(self, limit: int = 50) -> list[dict[str, Any]]:
         """全局最近的决策日志（页面用）。"""

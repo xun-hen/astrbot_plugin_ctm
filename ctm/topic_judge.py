@@ -164,6 +164,20 @@ def _state_text(state: Any) -> str:
     return f"{title} {summary}".strip()
 
 
+def _context_similarity(text: str, recent: list[str] | None) -> float:
+    """当前短句与最近几条用户消息的最大 Overlap 系数。
+
+    用户常把一句话拆成多条短消息发；这种短句与「话题标题 + 摘要」往往没有字面
+    重合，却和**上一句**高度重合。用它把这类短句判成延续，避免一刀切下沉给模型。
+    """
+    best = 0.0
+    for item in recent or []:
+        if not item:
+            continue
+        best = max(best, containment(text, item))
+    return best
+
+
 def heuristic(
     message: str,
     state: Any,
@@ -175,6 +189,7 @@ def heuristic(
     min_message_length: int = 6,
     short_message_length: int = 25,
     always_llm: bool = False,
+    recent: list[str] | None = None,
 ) -> HeuristicResult:
     """零成本的一层判定。
 
@@ -288,6 +303,16 @@ def heuristic(
         )
 
     if len(norm) <= max(min_message_length, short_message_length) and not marker:
+        context_sim = _context_similarity(text, recent)
+        if context_sim >= sim_continue:
+            # 短句 + 与最近一句高度重合 → 多数是"接着上一句说"，直接判延续。
+            return HeuristicResult(
+                verdict=VERDICT_CONTINUE,
+                confidence=min(0.9, 0.6 + context_sim / 2),
+                similarity=sim,
+                needs_llm=False,
+                reason=f"短句（{len(norm)} 字）与最近消息重叠（{context_sim:.2f}），判延续",
+            )
         return HeuristicResult(
             verdict=VERDICT_CONTINUE,
             confidence=0.5,
@@ -545,6 +570,7 @@ class TopicJudge:
             min_message_length=self.min_message_length,
             short_message_length=self.short_message_length,
             always_llm=self.always_llm,
+            recent=list(recent or []),
         )
         if not fallback.needs_llm:
             return combine(fallback, None)

@@ -25,6 +25,8 @@ USAGE = """CTM 管理命令：
 /ctm switch hard         显式硬切换（等价 /new，仅非紧急场景）
 /ctm export              导出本会话 JSON
 /ctm replay <turn_id>    回放某轮决策与注入内容
+/ctm why                 回放本会话上一轮的判定原因（动作/相似度/来源）
+/ctm purge <会话前缀>    按 session 前缀清理测试会话数据（危险，仅管理员）
 /ctm health              适配器 / DB / 队列健康检查
 /ctm doctor              自检：白名单 / handler 绑定 / 入口心跳 / DB / 版本
 /ctm 自检                同上（中文别名）
@@ -70,6 +72,10 @@ class CtmCommands:
             return await self.export(event, args)
         if command == "replay":
             return await self.replay(event, args)
+        if command == "why":
+            return await self.why(event, args)
+        if command == "purge":
+            return await self.purge(event, args)
         if command == "health":
             return await self.health(event, args)
         if command in ("doctor", "selfcheck", "check", "自检"):
@@ -318,6 +324,58 @@ class CtmCommands:
             f"action={parsed.get('topic_action')} persona={parsed.get('persona_mode')}\n"
             f"tokens={log.get('injected_tokens')} dropped={log.get('dropped_items')}"
         )
+
+    async def why(self, event: Any, args: list[str]) -> str:
+        """`/ctm why`：回放本会话上一轮的判定原因（问题 9）。"""
+        session_id = str(getattr(event, "unified_msg_origin", ""))
+        logs = self._plugin.store.list_turn_logs(session_id, limit=1)
+        if not logs:
+            return "（本会话还没有决策日志）"
+        row = logs[0]
+        try:
+            decision = json.loads(row.get("decision_json") or "{}")
+        except (ValueError, TypeError):
+            decision = {}
+        if not isinstance(decision, dict):
+            decision = {}
+        judge_verdict = decision.get("judge_verdict") or ""
+        judge_source = decision.get("judge_source") or ""
+        judge_sim = decision.get("judge_similarity")
+        judge_reason = decision.get("judge_reason") or ""
+        lines = [
+            f"turn={row.get('turn_id')}",
+            f"话题动作：{decision.get('topic_action') or '（无）'}"
+            f"  人格：{decision.get('persona_mode') or '（无）'}",
+        ]
+        if judge_verdict:
+            sim_text = f"{float(judge_sim):.2f}" if isinstance(judge_sim, (int, float)) else "?"
+            lines.append(
+                f"判定：{judge_verdict}（来源 {judge_source or '?'}，相似度 {sim_text}）"
+            )
+            if judge_reason:
+                lines.append(f"判定理由：{judge_reason}")
+        else:
+            lines.append("判定：本轮没有记录话题判定（可能是指令/兜底/关闭判定）")
+        dropped = decision.get("dropped_items") or []
+        lines.append(
+            f"注入：{row.get('injected_tokens') or 0} tokens，丢弃 {len(dropped)} 条"
+        )
+        if decision.get("reason"):
+            lines.append(f"决策摘要：{decision.get('reason')}")
+        return "\n".join(lines)
+
+    async def purge(self, event: Any, args: list[str]) -> str:
+        """`/ctm purge <会话前缀>`：按 session 前缀清理数据（问题 8）。"""
+        if not args:
+            return "用法：/ctm purge <会话前缀>（会删除该前缀下所有会话/话题/记忆/日志）"
+        prefix = args[0].strip()
+        if len(prefix) < 4:
+            return "前缀太短（至少 4 个字符），避免误删。"
+        counts = self._plugin.store.purge_sessions(prefix)
+        detail = "，".join(f"{name}={count}" for name, count in counts.items() if count)
+        total = sum(int(value) for value in counts.values())
+        log_event(LogCode.DECISION, session_id=prefix, action="purge", deleted=total)
+        return f"已清理前缀「{prefix}」：共 {total} 行" + (f"（{detail}）" if detail else "")
 
     async def health(self, event: Any, args: list[str]) -> str:
         """`/ctm health`：DB / 队列 / handler 绑定 / 入口计数。"""

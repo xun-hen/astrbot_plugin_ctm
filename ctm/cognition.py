@@ -33,6 +33,11 @@ class TurnDecision:
     reason: str
     relationship: RelationshipState | None = None
     soft_boundary_pending: bool = False
+    #: 话题判定的可解释字段（来自 `topic_judge.Verdict`），供 `/ctm why` 回放。
+    judge_verdict: str = ""
+    judge_source: str = ""
+    judge_similarity: float = 0.0
+    judge_reason: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         """导出为可 JSON 序列化的字典。"""
@@ -56,6 +61,10 @@ class TurnDecision:
             "dropped_items": self.dropped_items,
             "reason": self.reason,
             "soft_boundary_pending": self.soft_boundary_pending,
+            "judge_verdict": self.judge_verdict,
+            "judge_source": self.judge_source,
+            "judge_similarity": self.judge_similarity,
+            "judge_reason": self.judge_reason,
         }
 
 
@@ -114,6 +123,12 @@ class Cognition:
             f"tokens={estimated}/{budget}; "
             f"emotion={summarize_emotion(signal.emotion_hint, signal.emotion_score)}"
         )
+        judge_verdict = str(getattr(verdict, "verdict", "") or "") if verdict else ""
+        judge_source = str(getattr(verdict, "source", "") or "") if verdict else ""
+        judge_similarity = float(getattr(verdict, "similarity", 0.0) or 0.0) if verdict else 0.0
+        judge_reason = str(getattr(verdict, "reason", "") or "") if verdict else ""
+        if judge_verdict:
+            reason += f"; judge={judge_verdict}/{judge_source} sim={judge_similarity:.2f}"
         return TurnDecision(
             turn_id=self._new_turn_id(),
             session_id=str(getattr(signal, "session_id", "")),
@@ -131,6 +146,10 @@ class Cognition:
                 getattr(state, "soft_boundary_pending", False)
                 or action == TopicAction.SOFT_BOUNDARY
             ),
+            judge_verdict=judge_verdict,
+            judge_source=judge_source,
+            judge_similarity=judge_similarity,
+            judge_reason=judge_reason,
         )
 
     def _topic_action(

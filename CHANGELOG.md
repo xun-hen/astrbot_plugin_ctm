@@ -1,5 +1,50 @@
 # CHANGELOG
 
+## v0.7.0
+
+收尾改进清单剩余的 5 项（问题 3 / 5 / 8 / 9 / 11）。
+
+### 问题 3：短消息一刀切 → 按「最近消息重叠」判延续
+
+`ctm/topic_judge.py` 的 `heuristic()` 新增 `recent` 上下文：短句（≤`short_message_length`）
+与「话题标题 + 摘要」没有字面重合时，再看它是否与**最近几条用户消息**高度重合
+（Overlap ≥ `sim_continue`）。用户把一句话拆成多条短消息发时，这类句子现在直接判
+延续，不再每句都下沉给模型；对不上任何上下文时仍交模型（保守）。
+
+### 问题 5：同义条目堆叠 → 相似度合并
+
+`ctm/longterm/manager.py` 在精确 hash 与兜底槽位都没命中后，再扫同作用域同类型条目，
+用字符 2-gram Overlap（阈值 `SIMILAR_MERGE_THRESHOLD=0.72`）找「几乎同义」的一条，
+合并 `evidence_count` 并取较高置信度，而不是另起一行。
+例：「已装 v0.4.2 + meme_manager 5.2.5」与「助手环境已装 v0.4.2 与 meme_manager 5.2.5」
+现在会合并成一条。
+
+### 问题 8：测试会话污染 → 前缀清理 + 探针跳过
+
+- 新增 `/ctm purge <会话前缀>`（管理员）：按 `session_id` 前缀删除该前缀下的
+  会话 / 话题 / 话题栈 / 记忆 / 关系 / 决策日志（`Store.purge_sessions`）。
+- 长期记忆抽取跳过含 `probe` / `dsh_test` 的测试会话，避免污染统计。
+
+### 问题 9：缺诊断入口 → `/ctm why`
+
+`Cognition.decide()` 把话题判定的可解释字段（`judge_verdict` / `judge_source` /
+`judge_similarity` / `judge_reason`）写进 `TurnDecision.to_dict()`，随 `turn_logs` 落库。
+新增 `/ctm why`：一屏回放本会话上一轮的话题动作、判定来源、相似度与理由。
+（`/ctm stale` 已在 v0.6.0 提供。）
+
+### 问题 11：双通道各自管预算 → 单一预算
+
+`on_llm_request` 先确定本轮短期记忆用量（`decision.estimated_tokens`），把
+`总预算 - 已用` 作为剩余额度传给 `LongTermMemory.recall(max_tokens=...)`。短期记忆为空时
+长期记忆可以用满总预算，不再出现「一处空、一处满」；`max_tokens=0` 时长期记忆不注入。
+（两块仍分别渲染：短期进 `system_prompt`，长期进临时内容块，以免长期记忆落进历史。）
+
+### 测试
+
+- 新增 `tests/test_v070_improvements.py`（10 项）：短消息上下文判定、同义合并、
+  测试会话识别/前缀清理、`/ctm why` 判定字段与命令输出、共享预算。
+- 全量 **124 tests OK**。
+
 ## v0.6.1
 
 v0.6.0 的三处「新代码没跟真实数据/真实运行形态对齐」的修正（核查报告见外部

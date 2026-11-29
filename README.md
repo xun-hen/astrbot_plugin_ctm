@@ -1,6 +1,6 @@
 # 对话认知中枢（Cognitive Turn Manager）
 
-> **状态：v0.6.1（可运行）**。长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、
+> **状态：v0.7.0（可运行）**。长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、
 > 关系状态与异步归档已实现；`on_message → on_llm_request → on_llm_response`
 > 全链路可用，默认配置即可工作，核心零第三方依赖。
 
@@ -88,6 +88,8 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 /ctm longterm delete <id前缀>  删除长期记忆
 /ctm stale list           列出疑似过期的配置/版本类事实
 /ctm stale mark <id前缀>  把过期事实标为 stale（不再注入）
+/ctm why                 回放本会话上一轮判定原因（动作/相似度/来源）
+/ctm purge <会话前缀>    按 session 前缀清理测试会话数据（危险）
 /ctm switch hard         显式硬切换（等价 /new）
 /ctm export              导出本会话数据到插件数据目录
 /ctm replay <turn_id>    回放某轮决策

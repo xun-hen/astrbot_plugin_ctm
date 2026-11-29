@@ -70,6 +70,34 @@ def _looks_stale_fact(content: str) -> bool:
     return bool(_STALE_FACT_RE.search(content or ""))
 
 
+def _char_overlap(left: str, right: str) -> float:
+    """字符 2-gram 的 Overlap 系数，用于判定两条记忆是否"几乎同义"。"""
+    a = _bigrams(left)
+    b = _bigrams(right)
+    if not a or not b:
+        return 0.0
+    return len(a & b) / min(len(a), len(b))
+
+
+def _bigrams(text: str) -> set[str]:
+    cleaned = _PUNCT_RE.sub("", (text or "").lower())
+    if len(cleaned) < 2:
+        return {cleaned} if cleaned else set()
+    return {cleaned[index : index + 2] for index in range(len(cleaned) - 1)}
+
+
+def _is_test_session(session_id: str) -> bool:
+    """判断是否测试/探针会话（这类会话不参与长期记忆抽取，见问题 8）。"""
+    lowered = (session_id or "").lower()
+    return any(marker in lowered for marker in TEST_SESSION_MARKERS)
+
+
+#: 两条记忆的重叠度达到它才合并（低于它仍视为不同事实）。
+SIMILAR_MERGE_THRESHOLD = 0.72
+#: 测试/探针会话的特征串：这些会话不参与长期记忆抽取，避免污染统计。
+TEST_SESSION_MARKERS = ("probe", "dsh_test", "dsh-probe")
+
+
 def _dedupe_hash(
     scope_type: str,
     scope_id: str,
@@ -137,6 +165,7 @@ class LongTermMemory:
         group_id: str,
         is_group: bool,
         query: str,
+        max_tokens: int | None = None,
     ) -> str | None:
         """召回本轮相关记忆并渲染为 Prompt 块。
 
@@ -163,6 +192,7 @@ class LongTermMemory:
                     group_id=group_id,
                     is_group=is_group,
                     query=query,
+                    max_tokens=max_tokens,
                 ),
                 timeout=self.cfg.recall_timeout_ms / 1000.0,
             )
@@ -179,6 +209,7 @@ class LongTermMemory:
         group_id: str,
         is_group: bool,
         query: str,
+        max_tokens: int | None = None,
     ) -> str | None:
         scopes = self._scopes(
             platform_id, sender_id, group_id, is_group, self.cfg
@@ -199,7 +230,14 @@ class LongTermMemory:
         rows = [row for row in rows if self._not_expired(row, now)]
         if not rows:
             return None
-        result = Retriever(self.cfg).select(rows, query=query, now=now)
+        # 单一预算：调用方（插件层）把「总预算 - 短期记忆已用」传进来，避免
+        # 短期记忆空着却把长期记忆卡在固定 800 tokens（问题 11）。
+        cfg = self.cfg
+        if max_tokens is not None:
+            cfg = replace(cfg, recall_max_tokens=max(0, int(max_tokens)))
+        if cfg.recall_max_tokens <= 0:
+            return None
+        result = Retriever(cfg).select(rows, query=query, now=now)
         if result.empty:
             return None
         self.store.touch([str(row["id"]) for row in result.rows])
@@ -230,6 +268,9 @@ class LongTermMemory:
         """
         try:
             if not (self.cfg.enabled and self.cfg.extract_enabled):
+                return
+            if _is_test_session(session_id):
+                # 测试/探针会话不落长期记忆，避免污染统计（问题 8）。
                 return
             if len(user_text or "") + len(assistant_text or "") < (
                 self.cfg.extract_min_chars
@@ -420,6 +461,28 @@ class LongTermMemory:
                     )
                 return
 
+        # 同义条目合并（问题 5）：精确 hash 与槽位都没命中时，再找一条高度重合的
+        # 现有条目（如「已装 v0.4.2 + meme_manager 5.2.5」与「助手环境已装 v0.4.2
+        # 与 meme_manager 5.2.5」），合并证据而不是另起一行。
+        similar = self._find_similar_row(scope_type, scope_id, candidate.kind, content)
+        if similar is not None:
+            self.store.update(
+                str(similar["id"]),
+                evidence_count=int(similar["evidence_count"]) + 1,
+                confidence=min(
+                    1.0, max(float(similar["confidence"]), confidence) + 0.03
+                ),
+                importance=max(float(similar["importance"]), candidate.importance),
+            )
+            self.store.audit(
+                memory_id=str(similar["id"]),
+                scope_type=scope_type,
+                scope_id=scope_id,
+                action="merge",
+                detail=json.dumps({"content": content}, ensure_ascii=False),
+            )
+            return
+
         now = time.time()
         row = {
             "id": str(uuid.uuid4()),
@@ -450,6 +513,35 @@ class LongTermMemory:
             action="create",
             detail=json.dumps({"content": content}, ensure_ascii=False),
         )
+
+    def _find_similar_row(
+        self,
+        scope_type: str,
+        scope_id: str,
+        kind: str,
+        content: str,
+        *,
+        limit: int = 60,
+    ) -> dict[str, Any] | None:
+        """在同作用域同类型里找一条与 content 高度重合的现有条目（问题 5）。"""
+        try:
+            rows = self.store.list_scope(
+                scope_type,
+                scope_id,
+                statuses=("active", "candidate"),
+                limit=limit,
+            )
+        except Exception:  # noqa: BLE001 - 合并失败不阻塞入库
+            return None
+        best: dict[str, Any] | None = None
+        best_score = 0.0
+        for row in rows:
+            if str(row.get("kind") or "") != kind:
+                continue
+            score = _char_overlap(content, str(row.get("content") or ""))
+            if score > best_score:
+                best, best_score = row, score
+        return best if best is not None and best_score >= SIMILAR_MERGE_THRESHOLD else None
 
     def _prune_scope(self, scope_type: str, scope_id: str) -> None:
         rows = self.store.list_scope(

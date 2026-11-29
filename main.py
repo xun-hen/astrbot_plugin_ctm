@@ -559,10 +559,19 @@ class CtmPlugin(Star):
             prompt_len=len(str(getattr(req, "prompt", "") or "")),
             has_decision=isinstance(event.get_extra(DECISION_EXTRA), TurnDecision),
         )
-        await self._inject_longterm(event, req)
-        if not modes.should_inject(
-            self.cfg.topic.mode, self.cfg.topic.debug_mode
-        ) or session_id in self._topic_disabled:
+        inject_ctm = bool(
+            modes.should_inject(self.cfg.topic.mode, self.cfg.topic.debug_mode)
+        ) and session_id not in self._topic_disabled
+        decision = event.get_extra(DECISION_EXTRA)
+        if not isinstance(decision, TurnDecision) and inject_ctm:
+            decision = await self._fallback_decision(event)
+        # 单一预算（问题 11）：短期记忆用掉多少，长期记忆只能用剩下的；短期为空时
+        # 长期记忆就能用满总预算，不再出现"一处空、一处满"。
+        budget = self.cfg.memory.injection_budget_tokens
+        used = decision.estimated_tokens if isinstance(decision, TurnDecision) else 0
+        remaining = max(0, budget - used) if isinstance(decision, TurnDecision) else budget
+        await self._inject_longterm(event, req, max_tokens=remaining)
+        if not inject_ctm:
             self._skip(
                 "inject_off",
                 session_id=session_id,
@@ -570,9 +579,6 @@ class CtmPlugin(Star):
                 debug=self.cfg.topic.debug_mode,
             )
             return
-        decision = event.get_extra(DECISION_EXTRA)
-        if not isinstance(decision, TurnDecision):
-            decision = await self._fallback_decision(event)
         if decision is None:
             # 曾经这里有个 `if self.diag.decisions:` 门禁——计数为 0 恰恰是
             # 最需要留痕的时刻（"入口被抢占"整类故障因此完全静默）。
@@ -936,7 +942,7 @@ class CtmPlugin(Star):
 
     # ------------------------------------------------------------------ 长期记忆
     async def _inject_longterm(
-        self, event: AstrMessageEvent, req: ProviderRequest
+        self, event: AstrMessageEvent, req: ProviderRequest, max_tokens: int | None = None
     ) -> None:
         """召回长期记忆并作为临时内容块注入。"""
         if self.lt is None:
@@ -950,6 +956,7 @@ class CtmPlugin(Star):
                 group_id=group_id,
                 is_group=bool(group_id),
                 query=(req.prompt or event.message_str or "").strip(),
+                max_tokens=max_tokens,
             )
         except Exception:  # noqa: BLE001
             return
