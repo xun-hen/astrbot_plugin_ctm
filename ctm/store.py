@@ -638,6 +638,25 @@ class Store:
             ).fetchall()
         return [self._row_to_dict(row) for row in rows]
 
+    def list_topics_needing_title_backfill(
+        self, limit: int = 500
+    ) -> list[dict[str, Any]]:
+        """列出标题疑似「消息截断」且有摘要可回填的话题（历史脏标题迁移用）。"""
+        with self._lock:
+            rows = self._require().execute(
+                """
+                SELECT id, title, summary FROM topics
+                WHERE COALESCE(summary, '') != ''
+                  AND (
+                    title LIKE '%…' OR title LIKE '%...'
+                    OR title IS NULL OR title = ''
+                  )
+                ORDER BY id LIMIT ?
+                """,
+                (int(limit),),
+            ).fetchall()
+        return [self._row_to_dict(row) for row in rows]
+
     def stats(self) -> dict[str, int]:
         """表计数（页面概览用）。"""
         with self._lock:

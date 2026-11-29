@@ -96,6 +96,27 @@ def _is_test_session(session_id: str) -> bool:
 SIMILAR_MERGE_THRESHOLD = 0.72
 #: 测试/探针会话的特征串：这些会话不参与长期记忆抽取，避免污染统计。
 TEST_SESSION_MARKERS = ("probe", "dsh_test", "dsh-probe")
+#: 抽取"具体值"（路径 / 版本 / 数字），用于合并时判断新内容是否带来新信息。
+_VALUE_RE = re.compile(r"/[\w./\-]+|v?\d+(?:\.\d+)+|\d+", re.IGNORECASE)
+
+
+def _value_tokens(text: str) -> set[str]:
+    """抽取文本里的"具体值"类 token（路径/版本/数字）。"""
+    return set(_VALUE_RE.findall((text or "").lower()))
+
+
+def _should_overwrite(old: str, new: str) -> bool:
+    """合并命中时是否用新内容覆盖旧内容。
+
+    旧内容更丰富（更长）且新内容没带来任何新「值」时**不覆盖**，避免
+    「更简略的新句覆盖信息更全的旧句」把端口/路径/TLS 等细节冲掉（复核 P2）。
+    """
+    if new == old:
+        return False
+    if len(new) >= len(old):
+        return True
+    # 新内容更短：只有引入了旧内容缺的「值」（路径/版本/数字）才覆盖。
+    return bool(_value_tokens(new) - _value_tokens(old))
 
 
 def _dedupe_hash(
@@ -473,9 +494,11 @@ class LongTermMemory:
                 ),
                 "importance": max(float(similar["importance"]), candidate.importance),
             }
-            # 合并时若内容不同（如 /vol1 → /vol2、数字/路径变化），用**新内容覆盖旧值**，
-            # 否则"写错的旧事实永远是旧值"（复核报告问题 5）。新证据更新，优先采纳。
-            if content != str(similar.get("content") or ""):
+            # 合并时若内容不同，用**新证据覆盖旧值**（问题 5）；但更简略的新内容
+            # 若无新增「值」则不覆盖，避免丢细节（复核 P2）。
+            old_content = str(similar.get("content") or "")
+            overwrote = _should_overwrite(old_content, content)
+            if overwrote:
                 updates["content"] = content
             self.store.update(str(similar["id"]), **updates)
             self.store.audit(
@@ -484,10 +507,7 @@ class LongTermMemory:
                 scope_id=scope_id,
                 action="merge",
                 detail=json.dumps(
-                    {
-                        "content": content,
-                        "overwrote": content != str(similar.get("content") or ""),
-                    },
+                    {"content": content, "overwrote": overwrote},
                     ensure_ascii=False,
                 ),
             )

@@ -386,3 +386,28 @@ def _backfill_title(title: str, summary: str) -> str:
     if not candidate or re.search(r"[*#`]", candidate):
         return title
     return candidate
+
+
+def backfill_dirty_titles(store: Any, limit: int = 500) -> int:
+    """一次性回填历史脏标题（归档早于 v0.6.1 回填修复、不再走归档路径的话题）。
+
+    Args:
+        store: `ctm.store.Store` 实例（提供 `list_topics_needing_title_backfill`）。
+        limit: 单次最多处理行数。
+
+    Returns:
+        实际修改的条数；幂等（已是干净标题不会重复改）。
+    """
+    updated = 0
+    for row in store.list_topics_needing_title_backfill(limit):
+        title = str(row.get("title") or "")
+        summary = str(row.get("summary") or "")
+        new_title = _backfill_title(title, summary)
+        if not new_title or new_title == title:
+            continue
+        try:
+            store.update_topic(int(row["id"]), title=new_title)
+        except Exception:  # noqa: BLE001 - 单行失败不影响其余
+            continue
+        updated += 1
+    return updated

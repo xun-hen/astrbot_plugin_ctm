@@ -312,6 +312,10 @@ class CtmPlugin(Star):
             logger.error(f"[{PLUGIN_NAME}] 数据库初始化失败：{exc}")
             return
         try:
+            self._backfill_dirty_titles()
+        except Exception as exc:  # noqa: BLE001 - 回填失败不能拖垮启动
+            logger.warning(f"[{PLUGIN_NAME}] 历史脏标题回填失败：{exc}")
+        try:
             self.archiver.start()
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"[{PLUGIN_NAME}] 归档 worker 启动失败：{exc}")
@@ -387,6 +391,15 @@ class CtmPlugin(Star):
         """checkpoint + 关闭 SQLite（幂等）。"""
         self.store.checkpoint()
         self.store.close()
+
+    def _backfill_dirty_titles(self) -> int:
+        """一次性回填历史脏标题（归档早于标题回填修复的话题）。幂等、便宜。"""
+        from .ctm.archiver import backfill_dirty_titles
+
+        updated = backfill_dirty_titles(self.store)
+        if updated:
+            logger.info(f"[{PLUGIN_NAME}] 已回填 {updated} 条历史脏标题")
+        return updated
 
     # ------------------------------------------------------------------ 消息入口
     async def on_message(self, event: AstrMessageEvent) -> None:
