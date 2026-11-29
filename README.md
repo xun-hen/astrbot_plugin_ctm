@@ -25,7 +25,7 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 | 人格模式 | daily / comfort / playful / serious，由情绪、张力与粘性命中决定 |
 | 单点注入 | 全插件只在 `on_llm_request` 追加一次，注入量有上限、有日志 |
 | 异步归档 | 单 worker 串行写 SQLite，失败重试并落 `archive_failures` |
-| 可视化页面 | 插件详情页「运行状态」：核心指标、生效配置、聚合进行中、最近决策/话题/记忆、健康检查（只读） |
+| 可视化页面 | 插件详情页「运行状态」：核心指标、生效配置、聚合进行中、最近决策/话题/记忆、健康检查；长期记忆可标过期/删除（仅管理员，预览版起） |
 | 可管理 | `/ctm` 命令 + `memory_search / memory_save / memory_forget` 工具 |
 | 自检 | `/ctm doctor` + 状态页红条：白名单 / handler 绑定 / 入口心跳 / DB / 版本一屏看清 |
 | 可回退 | `basic.enabled=false` 完全停用；长期记忆可单独关闭 |
@@ -37,6 +37,35 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 3. 首次加载会在 `data/plugin_data/astrbot_plugin_ctm/` 下建 `ctm.sqlite3`。
 
 要求 AstrBot `>= 4.26`，Python 3.10+。
+
+### 预览版（v0.8.0-preview.1）安装
+
+> 预览版只在 **`preview` 分支**，**未发布到插件市场**。从市场或裸仓库地址
+> `https://github.com/xun-hen/astrbot_plugin_ctm` 装到的仍是稳定版 `v0.7.2`。
+
+**已装稳定版、想原地升到预览版**（不用卸载，`data/plugin_data` 里的记忆与数据库保留）：
+更新时把 `download_url` 指到 preview 分支的源码包 —— `updator.update()` 会先删旧插件目录
+再解压，等价于原地覆盖：
+
+```
+https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
+```
+
+**全新安装**：面板「从仓库安装」，URL 填
+
+```
+https://github.com/xun-hen/astrbot_plugin_ctm/tree/preview
+```
+
+注意：
+
+- 面板的「从仓库安装 / 从文件安装」在**同名目录已存在**时会直接报
+  「安装失败：目录 astrbot_plugin_ctm 已存在」。此时要么用上面的 `download_url` 覆盖更新，
+  要么先卸载（卸载前备份 `data/plugin_data/astrbot_plugin_ctm/`）。
+- 预览版版本号 `v0.8.0-preview.1` 语义上**低于**将来的 `v0.8.0`；正式版发布后市场会正常提示升级。
+- 预览版相对 v0.7.2 的改动：回溯弹栈、会话缓存 LRU、长话题分块摘要、记忆适配器
+  （sqlite/living_memory/memory_companion）、新建对话保留 `persona_id`、召回移入线程池、
+  状态页支持标过期/删除长期记忆、CI。遇到问题请回报，`main` 仍保持稳定版。
 
 ## 配置要点
 
