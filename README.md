@@ -1,6 +1,6 @@
 # 对话认知中枢（Cognitive Turn Manager）
 
-> **状态：v0.7.0（可运行）**。长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、
+> **状态：v0.7.1（可运行）**。长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、
 > 关系状态与异步归档已实现；`on_message → on_llm_request → on_llm_response`
 > 全链路可用，默认配置即可工作，核心零第三方依赖。
 
@@ -145,6 +145,9 @@ python tests/eval_topic_detection.py --db ~/.astrbot/data/data_v4.db
 `ctm/*` 与 `ctm/longterm/*` 均为纯标准库，事件对象用最小替身；需要 AstrBot 的
 接线测试（`test_import.py` / `test_entry_and_fallback.py`）在本机装了 AstrBot 时
 自动运行，否则条件跳过。
+
+**完整测试流程（分层 L0–L5、功能验收用例、真机部署、故障注入、回滚、记录模板）见
+[docs/TESTING.md](docs/TESTING.md)。**
 
 ## 兼容性
 
