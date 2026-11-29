@@ -13,8 +13,13 @@ import time
 from pathlib import Path
 from typing import Any, Sequence
 
-SCHEMA_VERSION = 1
-SCHEMA_PATH = Path(__file__).with_name("sql") / "001_init.sql"
+SCHEMA_VERSION = 2
+SCHEMA_DIR = Path(__file__).with_name("sql")
+#: 按版本号升序的迁移脚本；migrate() 只执行比当前 user_version 新的那些。
+MIGRATIONS = (
+    (1, "001_init.sql"),
+    (2, "002_plugin_meta.sql"),
+)
 
 
 def dumps(value: Any) -> str:
@@ -72,18 +77,19 @@ class Store:
             self.migrate()
 
     def migrate(self) -> None:
-        """按 `PRAGMA user_version` 应用 DDL。"""
+        """按 `PRAGMA user_version` 应用 DDL（逐版本迁移，幂等）。"""
         conn = self._require()
         current = int(conn.execute("PRAGMA user_version").fetchone()[0])
         if current > SCHEMA_VERSION:
             raise sqlite3.Error(
                 f"database schema {current} is newer than code {SCHEMA_VERSION}"
             )
-        if current == SCHEMA_VERSION:
-            return
-        script = SCHEMA_PATH.read_text(encoding="utf-8")
-        conn.executescript(script)
-        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        for version, name in MIGRATIONS:
+            if current >= version:
+                continue
+            script = (SCHEMA_DIR / name).read_text(encoding="utf-8")
+            conn.executescript(script)
+            conn.execute(f"PRAGMA user_version = {version}")
         conn.commit()
 
     def close(self) -> None:
@@ -653,6 +659,29 @@ class Store:
             "turn_logs": logs,
             "exported_at": self._now(),
         }
+
+    # ------------------------------------------------------------------ plugin meta
+    def get_meta(self, key: str, default: Any = None) -> Any:
+        """读取插件级元数据（跨重载持久化的小状态）。"""
+        with self._lock:
+            row = self._require().execute(
+                "SELECT value FROM plugin_meta WHERE key = ?", (key,)
+            ).fetchone()
+        return loads(row["value"], default) if row else default
+
+    def set_meta(self, key: str, value: Any) -> None:
+        """写入插件级元数据（UPSERT）。"""
+        with self._lock:
+            conn = self._require()
+            conn.execute(
+                """
+                INSERT INTO plugin_meta(key, value, updated_at) VALUES (?, ?, ?)
+                ON CONFLICT(key) DO UPDATE SET
+                  value=excluded.value, updated_at=excluded.updated_at
+                """,
+                (key, dumps(value), self._now()),
+            )
+            conn.commit()
 
     # ------------------------------------------------------------------ internals
     def _row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:

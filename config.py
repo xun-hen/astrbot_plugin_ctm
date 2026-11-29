@@ -84,8 +84,8 @@ class TopicConfig:
     judge_enabled: bool = True
     judge_provider_id: str = ""
     judge_always_llm: bool = False
-    judge_sim_continue: float = 0.5
-    judge_sim_new_topic: float = 0.12
+    judge_sim_continue: float = 0.4
+    judge_sim_new_topic: float = 0.2
     judge_time_gap_minutes: int = 45
     judge_min_message_length: int = 2
     judge_short_message_length: int = 25

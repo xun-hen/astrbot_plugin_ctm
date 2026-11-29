@@ -345,14 +345,14 @@
       "judge_sim_continue": {
         "description": "判延续的相似度阈值",
         "type": "float",
-        "default": 0.5,
-        "hint": "高于它直接判延续，不问模型。"
+        "default": 0.4,
+        "hint": "高于它直接判延续，不问模型。v0.6 起相似度改用 Overlap 系数（短边分母），数值整体抬高，故阈值从 0.5 下调到 0.4。"
       },
       "judge_sim_new_topic": {
         "description": "判新话题的相似度阈值",
         "type": "float",
-        "default": 0.12,
-        "hint": "低于它且无承接词才可能判新话题。"
+        "default": 0.2,
+        "hint": "低于它且无承接词才可能判新话题。v0.6 起随 Overlap 系数上调到 0.2。"
       },
       "judge_time_gap_minutes": {
         "description": "长间隔阈值（分钟）",

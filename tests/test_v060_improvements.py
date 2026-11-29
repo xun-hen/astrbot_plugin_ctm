@@ -269,7 +269,7 @@ class EpisodeSkipTest(unittest.IsolatedAsyncioTestCase):
 
 
 class TitleBackfillTest(unittest.TestCase):
-    """问题 10：标题回填。"""
+    """问题 10：标题回填（含 Markdown 真实格式，防数据污染）。"""
 
     def test_needs_backfill(self) -> None:
         self.assertTrue(_needs_title_backfill("cat /etc/resolv …"))
@@ -285,9 +285,36 @@ class TitleBackfillTest(unittest.TestCase):
     def test_backfill_keeps_good_title(self) -> None:
         self.assertEqual(_backfill_title("QQ 平台掉线排查", "在解决什么：x"), "QQ 平台掉线排查")
 
+    def test_backfill_handles_markdown_bold_heading_on_own_line(self) -> None:
+        # 真实模型输出：`**在解决什么**` 独占一行，正文在下一行。
+        summary = (
+            "**在解决什么**\n"
+            "用户发来「？」，要求查看之前的消息。\n"
+            "**已确认的结论与参数**\n"
+            "光猫断线导致 DNS 解析失败。"
+        )
+        title = _backfill_title("冷脸萌平常的时候 ᗜ - ᗜ 冷…", summary)
+        self.assertNotIn("**", title)
+        self.assertIn("用户发来", title)
+
+    def test_backfill_handles_markdown_bold_heading_inline(self) -> None:
+        # 真实模型输出：`**在解决什么**：睡前闲聊中…` 内容跟在标题行。
+        summary = "**在解决什么**：睡前闲聊中用户刷到黄仁勋新闻\n**已确认的结论与参数**：无"
+        title = _backfill_title("https //nvidiane…", summary)
+        self.assertNotIn("**", title)
+        self.assertNotIn("在解决什么", title)
+        self.assertTrue(title.startswith("睡前闲聊"))
+
+    def test_backfill_result_does_not_end_with_ellipsis(self) -> None:
+        # 回填产物不能再以 … 结尾，否则下一轮又被判「需要回填」反复重写。
+        summary = "在解决什么：这是一个相当长的在解决什么段落内容\n已确认的结论与参数：无"
+        title = _backfill_title("旧标题…", summary)
+        self.assertFalse(title.endswith("…"))
+        self.assertFalse(_needs_title_backfill(title))
+
 
 class TurnLogsRotationTest(unittest.TestCase):
-    """问题 7：turn_logs 过期清理。"""
+    """问题 7：turn_logs 过期清理 + 问题 3：清理时间持久化。"""
 
     def test_purge_turn_logs(self) -> None:
         tmp = _tmp_dir()
@@ -300,6 +327,52 @@ class TurnLogsRotationTest(unittest.TestCase):
             deleted = store.purge_turn_logs(time.time() + 10)
             self.assertEqual(deleted, 2)
             self.assertEqual(store.stats()["turn_logs"], 0)
+        finally:
+            store.close()
+            tmp.cleanup()
+
+    def test_plugin_meta_roundtrip(self) -> None:
+        tmp = _tmp_dir()
+        store = Store(Path(tmp.name) / "ctm.db")
+        store.init()
+        try:
+            self.assertIsNone(store.get_meta("k", None))
+            store.set_meta("k", 123.5)
+            self.assertEqual(store.get_meta("k"), 123.5)
+            # 覆盖写
+            store.set_meta("k", "abc")
+            self.assertEqual(store.get_meta("k"), "abc")
+        finally:
+            store.close()
+            tmp.cleanup()
+
+
+class TurnLogsPurgePersistTest(unittest.IsolatedAsyncioTestCase):
+    """问题 3：_log_turn 把上次清理时间持久化到 plugin_meta。"""
+
+    async def test_log_turn_persists_last_purge_at(self) -> None:
+        tmp = _tmp_dir()
+        store = Store(Path(tmp.name) / "ctm.db")
+        store.init()
+        cfg = load_config({})
+        archiver = Archiver(
+            store, MemoryStore(store, cfg.memory), RelationshipManager(store, cfg.relationship), cfg
+        )
+        job = ArchiveJob(
+            turn_id="t1",
+            session_id="s1",
+            user_text="hi",
+            response_text="ok",
+            topic_action="continue",
+            persona_mode="daily",
+            emotional_salience=0.0,
+            sticky_hit=False,
+            occurred_at=time.time(),
+        )
+        try:
+            self.assertIsNone(store.get_meta("turn_logs_last_purge_at", None))
+            await archiver._log_turn(job)  # noqa: SLF001
+            self.assertIsNotNone(store.get_meta("turn_logs_last_purge_at", None))
         finally:
             store.close()
             tmp.cleanup()

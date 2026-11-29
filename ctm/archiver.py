@@ -21,8 +21,8 @@ BACKOFF_BASE = 0.5
 
 #: turn_logs 只保留最近这么多秒（默认 30 天），更早的决策日志由归档 worker 周期性清理。
 TURN_LOGS_RETENTION_SECONDS = 30 * 86400
-#: 每记这么多轮才做一次过期清理，避免每轮都跑一条 DELETE。
-TURN_LOGS_PURGE_EVERY = 100
+#: 距上次清理至少这么久才再清一次；上次清理时间持久化在 plugin_meta，重载不归零。
+TURN_LOGS_PURGE_INTERVAL_SECONDS = 24 * 3600
 
 _ASSERTION_TEMPLATES = (
     ("我喜欢", 0.85),
@@ -77,7 +77,6 @@ class Archiver:
         self._queue: asyncio.Queue[ArchiveJob] = asyncio.Queue(maxsize=MAX_QUEUE)
         self._worker: asyncio.Task[None] | None = None
         self._closing = False
-        self._logged = 0
 
     # ------------------------------------------------------------------ 生命周期
     def start(self) -> None:
@@ -285,7 +284,10 @@ class Archiver:
         self._relationship.update_after_turn(signal, None, job.response_text)
 
     async def _log_turn(self, job: ArchiveJob) -> None:
-        """写 turn_logs；周期性清理过期决策日志（问题 7：否则无限增长）。"""
+        """写 turn_logs；按时间间隔清理过期决策日志（问题 7：否则无限增长）。
+
+        上次清理时间持久化在 `plugin_meta`，插件 reload 后不会归零（问题 3 的教训）。
+        """
         self._store.insert_turn_log(
             turn_id=job.turn_id,
             session_id=job.session_id,
@@ -293,12 +295,12 @@ class Archiver:
             injected_tokens=job.injected_tokens,
             dropped_json=job.dropped_json or None,
         )
-        self._logged += 1
-        if self._logged % TURN_LOGS_PURGE_EVERY == 0:
+        now = time.time()
+        last_purge = float(self._store.get_meta("turn_logs_last_purge_at", 0.0) or 0.0)
+        if now - last_purge >= TURN_LOGS_PURGE_INTERVAL_SECONDS:
             try:
-                self._store.purge_turn_logs(
-                    time.time() - TURN_LOGS_RETENTION_SECONDS
-                )
+                self._store.purge_turn_logs(now - TURN_LOGS_RETENTION_SECONDS)
+                self._store.set_meta("turn_logs_last_purge_at", now)
             except Exception:  # noqa: BLE001 - 清理失败不影响主流程
                 pass
 
@@ -324,23 +326,50 @@ def _needs_title_backfill(title: str) -> bool:
 
 
 def _title_from_summary(summary: str) -> str:
-    """从摘要里提取一个可读的标题候选：优先「在解决什么」段首句。"""
+    """从摘要里提取可读标题候选：优先「在解决什么」小节正文首句。
+
+    真实摘要带 Markdown（`**在解决什么**\\n…` 或 `**在解决什么**：…`），必须先剥
+    修饰再取正文，否则会把 `在解决什么**` 当标题（数据污染）。返回的标题
+    **不以 `…` 结尾**，否则下一次归档又判定「需要回填」而每轮反复重写。
+    """
     text = (summary or "").strip()
     if not text:
         return ""
-    match = re.search(
-        r"在解决什么[：:]\s*(.+?)(?=\n|已确认|未完成|踩过|$)", text, re.DOTALL
-    )
-    first = match.group(1) if match else text.splitlines()[0]
-    first = first.strip().lstrip("*#- ").strip()
+    # 逐行剥掉行首 Markdown 修饰（`**` / `#` / 反引号 / `>` / `-`）。
+    lines = [
+        re.sub(r"^\s*[*#`>\-]+\s*", "", line).strip()
+        for line in text.splitlines()
+    ]
+    heading_index = -1
+    for index, line in enumerate(lines):
+        if "在解决什么" in line:
+            heading_index = index
+            break
+    first = ""
+    if heading_index >= 0:
+        after = lines[heading_index].split("在解决什么", 1)[1].strip(" 　*#：:：-")
+        if after:
+            first = after
+        else:
+            # 小节名独占一行：向后找第一条非空正文。
+            for line in lines[heading_index + 1 :]:
+                if line:
+                    first = line
+                    break
     if not first:
+        first = next((line for line in lines if line), "")
+    first = first.strip(" 　*#：:：-").rstrip("…。. ").strip()
+    if len(first) < 4 or first in ("在解决什么", "已确认的结论与参数"):
         return ""
-    return first[:16] + ("…" if len(first) > 16 else "")
+    return first[:24]
 
 
 def _backfill_title(title: str, summary: str) -> str:
-    """标题需要回填时，用摘要生成新标题；否则原样返回。"""
+    """标题需要回填时，用摘要生成新标题；候选不干净时宁可放弃也不写脏。"""
     if not _needs_title_backfill(title):
         return title
     candidate = _title_from_summary(summary)
-    return candidate or title
+    # 护栏：候选里仍残留 Markdown 星号/反引号，或太短，就放弃回填（宁可不改）。
+    if not candidate or re.search(r"[*#`]", candidate):
+        return title
+    return candidate
