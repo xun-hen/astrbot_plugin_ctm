@@ -1,5 +1,37 @@
 # CHANGELOG
 
+## v0.8.0-preview.2（预览版，未发布市场）
+
+修 v0.8.0-preview.1 回溯接线的三处问题。
+
+### 问题修复
+
+- **多级栈回溯会回到错误话题**：`should_pop_back` 在整条栈里找最相似的旧话题，
+  但 `pop_to_previous` 固定只弹栈顶一层。栈深 ≥3 时，第一轮会停在"被弹话题的上一层"，
+  与命中话题不符，且把中间话题当成被替换话题归档。
+  现在新增 `backtrack_target()` 返回命中下标，`pop_to_previous(target_index=...)`
+  一次弹掉目标之上的所有节点，任意深度都能一步回到正确话题。
+- **回溯缺少防抖护栏**：刚软切到新话题、下一句与旧话题略微相似就会被立刻弹回，
+  两个话题之间来回跳。`backtrack_target()` 增加三道护栏：
+  1. 当前话题上至少待过 `BACKTRACK_MIN_TURNS`（1）轮；
+  2. 旧话题相似度必须比当前话题高 `BACKTRACK_MARGIN`（0.15）；
+  3. 距上次切换不足 `switch_cooldown_seconds` 时，余量收紧到
+     `BACKTRACK_MARGIN_IN_COOLDOWN`（0.30），要求更明确的证据。
+  另外补齐了与软切一致的跳过条件（指令消息、粘性命中、新意图标记）。
+- **CI 没有覆盖开发分支**：`.github/workflows/test.yml` 的 `push` 只监听 `main`，
+  而预览版开发都在 `preview`，等于推送不跑测试。现改为 `[main, preview]`。
+- **适配器调用吞掉真实异常**：`ctm/adapters/_discovery.py::call_first` 原来把任何
+  `TypeError` 都当成"签名不符"并静默换下一个候选名，方法内部抛的 `TypeError`
+  会被掩盖。现在先用 `inspect.signature().bind()` 判定签名，签名匹配后再调用，
+  内部异常统一转成 `AdapterUnavailable` 上报。
+
+### 测试
+
+- 新增 `tests/test_v082_fixes.py`：多级栈一次回溯到位、三道护栏各自生效、
+  适配器签名匹配与内部异常上报。
+
+---
+
 ## v0.8.0-preview.1（预览版，未发布市场）
 
 补齐 `ctm-改进清单.md` 之外的工程/能力缺口（此前 HANDOVER §10 的已知缺口）。

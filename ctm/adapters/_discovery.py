@@ -72,8 +72,25 @@ def find_star_plugin(context: Any, names: Iterable[str]) -> Any | None:
     return None
 
 
+def _accepts(method: Any, args: tuple[Any, ...], kwargs: dict[str, Any]) -> bool:
+    """判断方法签名是否接受这组参数（取不到签名时按"接受"处理）。"""
+    try:
+        signature = inspect.signature(method)
+    except (TypeError, ValueError):
+        return True
+    try:
+        signature.bind(*args, **kwargs)
+        return True
+    except TypeError:
+        return False
+
+
 async def call_first(target: Any, names: Iterable[str], *args: Any, **kwargs: Any) -> Any:
     """在 target 上按候选方法名依次尝试调用（兼容同步/异步）。
+
+    候选方法先用 `inspect.signature().bind()` 判断参数是否匹配，再真正调用；
+    这样方法**内部**抛出的 `TypeError` 会被当成真实错误上报，而不是被误判成
+    "签名不符"而静默跳到下一个候选名（v0.8.0-preview.2 修正）。
 
     Args:
         target: 插件实例或模块。
@@ -91,14 +108,13 @@ async def call_first(target: Any, names: Iterable[str], *args: Any, **kwargs: An
         method = getattr(target, name, None)
         if not callable(method):
             continue
+        if not _accepts(method, args, kwargs):
+            continue
         try:
             result = method(*args, **kwargs)
             if inspect.isawaitable(result):
                 result = await result
             return result
-        except TypeError:
-            # 签名不符：换下一个候选名，而不是直接失败
-            continue
         except Exception as exc:  # noqa: BLE001
             raise AdapterUnavailable(f"{name} 调用失败：{exc}") from exc
     raise AdapterUnavailable(f"找不到可用方法：{list(names)}")

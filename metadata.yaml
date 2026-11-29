@@ -14,7 +14,7 @@ desc: |-
   - 归档异步执行，失败重试并落 `archive_failures`，不阻塞下一轮；
   - 默认 SQLite 自包含，插件详情页提供只读运行状态面板。
 
-  当前为 v0.8.0-preview.1（预览版）：消息聚合、双层话题判定、长期记忆、话题软边界与关系状态均已可运行；
+  当前为 v0.8.0-preview.2（预览版）：消息聚合、双层话题判定、长期记忆、话题软边界与关系状态均已可运行；
   v0.4.1 修复了 v0.4.0 在真机上"加载成功但一条消息都不处理"的 handler 绑定问题；
   v0.4.2 增加自检（`/ctm doctor` + 状态页红条）：白名单 / handler 绑定 / 入口心跳 / DB 一屏看清；
   常见坑与解决办法见仓库 docs/TROUBLESHOOTING.md。
@@ -25,8 +25,9 @@ desc: |-
   v0.7.1：同义合并用新值覆盖旧值、`/ctm purge` 命令层再加管理员校验、标题在标点处收尾、兜底判定改用 Overlap。
   v0.7.2：历史脏标题一次性启动回填、合并覆盖加"更简略新句不冲掉更全旧句"护栏。
   v0.8.0-preview.1（预览版）：回溯弹栈接线、会话缓存 LRU、长话题分块摘要、记忆适配器（sqlite/living_memory/memory_companion）、新建对话带 persona_id、召回移入线程池、状态页支持标过期/删除长期记忆、CI。此为预览版，普通用户请用市场稳定版。
+  v0.8.0-preview.2（预览版）：回溯改为在整条栈里定位最相似话题（多级栈可一次回到正确话题），并加最少轮数 / 相似度余量 / 冷却窗口三道防抖护栏；CI 覆盖 preview 分支；适配器调用不再把方法内部的 TypeError 误判成签名不符。
   记忆按用户/群聊隔离，默认 SQLite 自包含，零第三方依赖。
-version: v0.8.0-preview.1
+version: v0.8.0-preview.2
 author: xun-hen
 repo: https://github.com/xun-hen/astrbot_plugin_ctm
 astrbot_version: ">=4.26"

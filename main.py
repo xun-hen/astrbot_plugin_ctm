@@ -956,25 +956,29 @@ class CtmPlugin(Star):
     def _maybe_backtrack(self, signal: Any, state: Any, session_id: str) -> int | None:
         """用户明显在说更早的话题时弹栈恢复（返回被弹下的话题 id）。
 
-        只在自动切换开启且栈深 ≥ 2 时生效；判定用 `should_pop_back`
-        （当前话题相似度低、更早话题相似度高），避免误弹。
+        只在自动切换开启且栈深 ≥ 2 时生效；`backtrack_target` 会在整条栈里找
+        最相似的旧话题（不是只看栈顶下一层），并自带最少轮数 / 相似度余量 /
+        冷却窗口三道护栏，避免两个话题之间来回弹。
         """
         try:
             if not self.cfg.topic.auto_switch_enabled:
                 return None
             if len(getattr(state, "stack", []) or []) < 2:
                 return None
-            if not self.topic_sm.should_pop_back(signal, state):
+            target_index = self.topic_sm.backtrack_target(signal, state)
+            if target_index is None:
                 return None
-            popped = state.focus()
-            self.topic_sm.pop_to_previous(signal, state)
+            depth = len(state.stack) - 1 - target_index
+            left = state.focus()
+            self.topic_sm.pop_to_previous(signal, state, target_index=target_index)
             log_event(
                 LogCode.DECISION,
                 session_id=session_id,
                 action="backtrack",
                 topic=state.current_topic,
+                depth=depth,
             )
-            return popped.topic_id if popped is not None else None
+            return left.topic_id if left is not None else None
         except Exception:  # noqa: BLE001 - 回溯失败绝不影响回复
             return None
 

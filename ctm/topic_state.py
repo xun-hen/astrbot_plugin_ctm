@@ -13,6 +13,14 @@ from .textsim import SimilarityScorer, containment, topic_similarity
 
 _PUNCT_RE = re.compile(r"[\s，。,.!?！？、；;：:\"'“”‘’（）()【】\[\]…~]+")
 
+#: 回溯护栏（v0.8.0-preview.2）：防止两个话题之间来回弹栈。
+#: 当前话题上至少待过这么多轮才允许弹栈，避免刚软切就立刻弹回。
+BACKTRACK_MIN_TURNS = 1
+#: 回溯要求"更早话题"比"当前话题"至少高出的相似度余量。
+BACKTRACK_MARGIN = 0.15
+#: 刚切换过（`switch_cooldown_seconds` 内）时收紧余量，要求更明确的证据。
+BACKTRACK_MARGIN_IN_COOLDOWN = 0.30
+
 
 @dataclass
 class TopicNode:
@@ -195,34 +203,95 @@ class TopicStateMachine:
         return state
 
     def should_pop_back(self, signal: Any, state: TopicState) -> bool:
-        """判定用户是否在回溯旧话题。"""
+        """判定用户是否在回溯旧话题（`backtrack_target` 的布尔形式）。"""
+        return self.backtrack_target(signal, state) is not None
+
+    def backtrack_target(self, signal: Any, state: TopicState) -> int | None:
+        """找出应回溯到的旧话题在栈中的下标；不满足护栏时返回 None。
+
+        与软切共用相似度口径，并加三道护栏（v0.8.0-preview.2）：
+        1. 当前话题上至少待过 `BACKTRACK_MIN_TURNS` 轮，避免刚切换就弹回；
+        2. 更早话题的相似度必须比当前话题高 `BACKTRACK_MARGIN`（切换冷却窗口内
+           提高到 `BACKTRACK_MARGIN_IN_COOLDOWN`），避免"两边都沾一点"时来回跳；
+        3. 当前话题本身相似度已达阈值时按延续处理，不弹栈。
+
+        注意：命中的是**整栈中最相似的**旧话题，不是栈顶下一层，因此多级栈
+        也能一次回到正确话题。
+
+        Args:
+            signal: 感知信号。
+            state: 当前话题状态。
+
+        Returns:
+            栈内下标（0 为最早话题）；不满足条件返回 None。
+        """
         if len(state.stack) < 2:
-            return False
+            return None
+        if getattr(signal, "is_command", False):
+            return None
+        if self.is_sticky(signal):
+            return None
         if detect_new_intent(signal.text, self._cfg.new_intent_markers):
-            return False
+            return None
+        if int(getattr(state, "turns_since_switch", 0) or 0) < BACKTRACK_MIN_TURNS:
+            return None
         current = state.focus()
         focus_text = f"{current.title} {current.summary}".strip() if current else ""
-        if self._similarity(focus_text, signal.text) >= self._cfg.topic_threshold:
-            return False
+        current_similarity = self._similarity(focus_text, getattr(signal, "text", ""))
+        if current_similarity >= self._cfg.topic_threshold:
+            return None
+        best_index: int | None = None
         best = 0.0
-        for node in state.stack[:-1]:
-            best = max(
-                best,
-                self._similarity(f"{node.title} {node.summary}", signal.text),
+        for index, node in enumerate(state.stack[:-1]):
+            similarity = self._similarity(
+                f"{node.title} {node.summary}", getattr(signal, "text", "")
             )
-        return best >= self._cfg.topic_threshold
+            if similarity > best:
+                best = similarity
+                best_index = index
+        if best_index is None or best < self._cfg.topic_threshold:
+            return None
+        margin = BACKTRACK_MARGIN
+        now = restore_clock()
+        in_cooldown = bool(
+            state.last_switch_at
+            and now - state.last_switch_at < self._cfg.switch_cooldown_seconds
+        )
+        if in_cooldown:
+            margin = BACKTRACK_MARGIN_IN_COOLDOWN
+        if best - current_similarity < margin:
+            return None
+        return best_index
 
-    def pop_to_previous(self, signal: Any, state: TopicState) -> TopicState:
-        """用户回溯旧话题：弹栈并把被弹话题恢复为活跃。"""
+    def pop_to_previous(
+        self, signal: Any, state: TopicState, target_index: int | None = None
+    ) -> TopicState:
+        """用户回溯旧话题：弹栈并把目标话题恢复为活跃。
+
+        一次弹掉目标话题之上的全部节点，因此"更早话题"在栈中任意深度都能到达。
+
+        Args:
+            signal: 感知信号（保留以对齐调用约定）。
+            state: 当前状态。
+            target_index: 目标话题下标；None 时退回栈顶下一层（旧行为兼容）。
+
+        Returns:
+            更新后的状态。
+        """
         if len(state.stack) < 2:
             return state
+        if target_index is None:
+            target_index = len(state.stack) - 2
+        target_index = max(0, min(int(target_index), len(state.stack) - 2))
         now = restore_clock()
-        popped = state.stack.pop()
-        self._store.update_topic(
-            popped.topic_id,
-            status=TopicStatus.POPPED.value,
-            last_active_at=now,
-        )
+        popped = state.stack[target_index + 1 :]
+        del state.stack[target_index + 1 :]
+        for node in popped:
+            self._store.update_topic(
+                node.topic_id,
+                status=TopicStatus.POPPED.value,
+                last_active_at=now,
+            )
         restored = state.focus()
         if restored is not None:
             restored.status = TopicStatus.ACTIVE
@@ -232,7 +301,7 @@ class TopicStateMachine:
                 last_active_at=now,
             )
             state.current_topic = restored.title
-        state.previous_topic = popped.title
+        state.previous_topic = popped[-1].title if popped else None
         state.turns_since_switch = 0
         state.last_switch_at = now
         state.soft_boundary_pending = True
