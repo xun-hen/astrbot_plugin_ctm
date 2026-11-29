@@ -186,7 +186,7 @@ python tests/eval_topic_detection.py --db ~/.astrbot/data/data_v4.db
 | 第三方依赖 | 无，纯标准库（SQLite 用内置） |
 | 页面 | 需要支持 `astrbot.api.web` 的版本；不支持时页面后端自动降级，`/ctm doctor` 仍可用 |
 | 同装冲突 | **不要**与 `astrbot_plugin_msg_aggregator` / `astrbot_plugin_topic_router_pro` 同装：三者都抢 `priority=1000`，会互相抢占事件、重复判定 |
-| 装完第一步 | 发 `/ctm doctor`，六项全 `ok` 才算真正生效（白名单是最容易漏的一项） |
+| 装完第一步 | 发 `/ctm doctor`，**没有 `[XX]`** 才算真正生效（6 固定项 + 会话内可选第 7 项；白名单是最容易漏的一项） |
 
 ## 常见坑（上架前必读）
 
@@ -201,7 +201,7 @@ python tests/eval_topic_detection.py --db ~/.astrbot/data/data_v4.db
 | 数据库在网络盘/无写权限 | 时好时坏、`database is locked` | `basic.db_path` 指到本地可写目录 |
 | AstrBot < 4.26 | 页面打不开 | 升级；命令能力不受影响 |
 
-装完第一件事：`/ctm doctor`，六项全 `ok` 才算生效。
+装完第一件事：`/ctm doctor`，没有 `[XX]` 才算生效。
 
 ## 排障
 

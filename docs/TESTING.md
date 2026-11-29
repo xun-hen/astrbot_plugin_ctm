@@ -14,7 +14,7 @@
 | **L0** | 静态检查 | 语法 + 配置 schema | <10s | `compileall` / `json.tool` 无输出 | 修语法/JSON |
 | **L1** | 单元测试 | 全量 151 项 | 6s（纯标准库）/ 10–180s（带 AstrBot） | `Ran 151 tests ... OK` | 单跑失败用例定位 |
 | **L2** | 功能验收 | 逐条功能用例（本地/探针） | 20–40min | 第 4 节用例全绿 | 按下表"失败排查" |
-| **L3** | 真机部署验收 | 发布 → update → `/ctm doctor` | 10min | 自检 6/6 + 版本一致 | 见 HANDOVER §0.10 |
+| **L3** | 真机部署验收 | 发布 → update → `/ctm doctor` | 10min | 自检 0 个 `[XX]` + 版本一致 | 见 HANDOVER §0.10 |
 | **L4** | 故障注入 | 模拟 provider 挂/DB 锁/白名单缺失 | 15min | 降级但不阻塞回复 | 第 6 节 |
 | **L5** | 24h 观察 | 看真机计数与数据 | 24h | 第 7 节阈值内 | 回滚（第 10 节） |
 
@@ -113,7 +113,7 @@ PYTHONPATH="$WS" "$PY" -m unittest tests.test_archiver_summary -v    # 摘要链
 | `test_adaptive.py` | 自适应防抖窗口学习 |
 | `test_topic_features.py` | 消息聚合、启发式判定各分支 |
 | `test_archiver_summary.py` | 四段式摘要、整段 transcript、回填 |
-| `test_selfcheck.py` | 六项自检判定 |
+| `test_selfcheck.py` | 自检判定（6 固定项 + 1 可选会话项） |
 | `test_entry_and_fallback.py` | 入口/兜底/注入端到端（需 AstrBot） |
 | `test_v060_improvements.py` | 相似度、stale、fallback slot、召回切分、episode、标题回填、清理持久化 |
 | `test_v070_improvements.py` | 短消息上下文、同义合并、测试会话清理、`/ctm why`、共享预算 |
@@ -182,14 +182,14 @@ PYTHONPATH="$WS;$APP" "$PY" -m unittest tests.test_v070_improvements.SimilarMerg
 
 | # | 用例 | 期望 |
 | --- | --- | --- |
-| E1 | `/ctm doctor` | 六项全 `[OK]` |
+| E1 | `/ctm doctor` | 6 固定项全 `[OK]`：**消息入口 / 全局白名单 / handler 绑定 / 数据库 / 消息聚合 / 版本**；会话内另加第 7 项**本会话**（该会话执行过 `/ctm topic off` 时为 `[!!]`）|
 | E2 | `/ctm why` | 显示上一轮动作/相似度/来源/理由 |
 | E3 | `/ctm status` | 话题栈、关系、预算、长期记忆统计 |
 | E4 | `/ctm purge <前缀>` | 前缀 <4 字报错；合法前缀返回删除行数 |
 | E5 | `/ctm export` | 私有会话可用；群聊非管理员被拒 |
 | E6 | `/ctm replay <turn_id>` | 回放该轮决策 |
 | E7 | `/topicweave` 别名 | 与 `/ctm` 等价 |
-| E8 | 页面 | 顶部自检红条 + 六项 + 聚合窗口 + 最近决策 |
+| E8 | 页面 | 顶部自检红条 + 自检项清单（页面 API 无会话上下文，为 6 固定项）+ 聚合窗口 + 最近决策 |
 
 ### F. 生命周期
 
@@ -209,7 +209,7 @@ PYTHONPATH="$WS;$APP" "$PY" -m unittest tests.test_v070_improvements.SimilarMerg
 2. `git push origin main`（**不要**推 `docs/HANDOVER.md`）。
 3. 用户在 `cloud.astrbot.app` **发布新版本**（AI 无法代登录）。
 4. 真机（面板或 OpenAPI）点更新 / 调 `update` 接口。
-5. 重载后跑 `/ctm doctor`，**6/6 全绿**才算成功。
+5. 重载后跑 `/ctm doctor`，按 §5.2 的**两级通过标准**判定（**发版门槛 = 0 个 `[XX]`**）。
 
 ### 5.2 OpenAPI 巡检
 
@@ -227,7 +227,12 @@ curl -s -H "Authorization: Bearer $K" \
   "$B/api/v1/plugins/extensions/astrbot_plugin_ctm/overview"
 ```
 
-**通过标准**：`version` = 本次发版号；selfcheck `ok:true`；`install_method` 与预期一致。
+**通过标准**（两级，§5.1 与本处引用同一口径）：
+
+- **① 发版门槛**：`version` = 本次发版号；`install_method` 与预期一致；selfcheck `ok:true`，即 **0 个 `[XX]`**。
+- **② 理想状态**：全部项为 `[OK]`（`[!!]` / `[--]` / `[XX]` 均为 0）。
+
+> `ok` 只统计 `[XX]`（`selfcheck.py`：`ok = counts[LEVEL_ERROR] == 0`）。`[!!]` 警告**不算失败但必须逐条记录**（典型：消息聚合异常、AstrBot 版本偏低、本会话已 `/ctm topic off`）。
 
 ### 5.3 失败处理
 
@@ -332,7 +337,7 @@ SELECT DISTINCT session_id FROM sessions WHERE session_id LIKE '%probe%';
 - L0 静态：✅ / ❌
 - L1 单测：Ran ___ tests，__ 跳过，结果 ___
 - L2 用例：A1..A3 ___ / B1..B6 ___ / C1..C4 ___ / D1..D6 ___ / E1..E8 ___ / F1..F3 ___
-- L3 真机：selfcheck ok=___ / 6，版本 ___
+- L3 真机：selfcheck ok=___（门槛 0 个 `[XX]`）/[!!] ___ 项，版本 ___
 - L4 故障注入：___
 - L5 观察：entries=___ recall_items=___ archive_failures=___
 - 数据核对（第 8 节）：___

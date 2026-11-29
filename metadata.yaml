@@ -53,8 +53,8 @@ help: |-
   /ctm why             回放本会话上一轮判定原因（动作/相似度/来源）
   /ctm purge <会话前缀>  按 session 前缀清理测试会话数据（危险）
   /ctm health          适配器 / DB / 队列健康检查
-  /ctm doctor          自检：白名单 / handler 绑定 / 入口心跳 / DB / 版本
-                       装完先跑这条，六项全 OK 才算生效
+  /ctm doctor          自检：入口 / 白名单 / handler / DB / 聚合 / 版本
+                       装完先跑这条，没有 [XX] 才算生效（会话内另加第 7 项）
   /ctm status          含聚合与判定状态
   /ctm export          导出本会话数据
 tags_tip: 默认配置即可用；建议先以 auto_switch_strategy=soft 观察一周再调阈值。
