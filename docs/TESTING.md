@@ -1,7 +1,7 @@
 # 测试流程手册（CTM）
 
 > 目标：**任何一层改动都能用同一套流程验证**，避免"改了没测 / 测了没验真机 / 验了没看数据"。
-> 对应插件 **v0.7.2**（HEAD 见 `git log`）。
+> 对应插件 **v0.8.0-preview.1**（HEAD 见 `git log`）。
 > 关联文档：[README.md](../README.md)、[排障手册](TROUBLESHOOTING.md)、[设计说明](DESIGN.md)、
 > [tests/README.md](../tests/README.md)。
 
@@ -12,7 +12,7 @@
 | 层 | 名称 | 做什么 | 耗时 | 通过标准 | 失败怎么办 |
 | --- | --- | --- | --- | --- | --- |
 | **L0** | 静态检查 | 语法 + 配置 schema | <10s | `compileall` / `json.tool` 无输出 | 修语法/JSON |
-| **L1** | 单元测试 | 全量 138 项 | 6s（纯标准库）/ 10–180s（带 AstrBot） | `Ran 138 tests ... OK` | 单跑失败用例定位 |
+| **L1** | 单元测试 | 全量 151 项 | 6s（纯标准库）/ 10–180s（带 AstrBot） | `Ran 151 tests ... OK` | 单跑失败用例定位 |
 | **L2** | 功能验收 | 逐条功能用例（本地/探针） | 20–40min | 第 4 节用例全绿 | 按下表"失败排查" |
 | **L3** | 真机部署验收 | 发布 → update → `/ctm doctor` | 10min | 自检 6/6 + 版本一致 | 见 HANDOVER §0.10 |
 | **L4** | 故障注入 | 模拟 provider 挂/DB 锁/白名单缺失 | 15min | 降级但不阻塞回复 | 第 6 节 |
@@ -44,7 +44,7 @@ APP="C:/Users/Administrator/AppData/Local/AstrBot/backend/app"
 | --- | --- | --- | --- |
 | Python | 3.12.12（AstrBot 自带） | 同 | 只用标准库，零第三方依赖 |
 | AstrBot | **4.26.5** | **4.29.4** | `astrbot_version: ">=4.26"` |
-| 插件版本 | v0.7.2 | 以市场为准 | 发版必须 bump `metadata.yaml` |
+| 插件版本 | v0.8.0-preview.1 | 以市场为准 | 发版必须 bump `metadata.yaml` |
 | DB schema | `user_version=2` | 同（迁移自动） | v0.6.1 起有 `plugin_meta` 表 |
 
 ### 1.3 凭据（**绝不进仓库**）
@@ -84,7 +84,7 @@ cd "$CTM"
 PYTHONPATH="$WS;$APP" "$PY" -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：`Ran 138 tests in ... OK`。
+**期望**：`Ran 151 tests in ... OK`。
 
 ### 3.2 纯标准库子集（无 AstrBot 时，CI 用）
 
@@ -119,6 +119,7 @@ PYTHONPATH="$WS" "$PY" -m unittest tests.test_archiver_summary -v    # 摘要链
 | `test_v070_improvements.py` | 短消息上下文、同义合并、测试会话清理、`/ctm why`、共享预算 |
 | `test_v071_fixes.py` | 合并覆盖旧值、purge 管理员门、标题标点收尾、兜底 Overlap |
 | `test_v072_fixes.py` | 历史脏标题启动回填（幂等）、合并覆盖护栏（简略新句不冲掉更全旧句） |
+| `test_v080_features.py` | 长话题分块摘要、记忆适配器（sqlite/外部/工厂回退）、回溯弹栈、会话缓存上限 |
 
 ### 3.4 定位失败
 
@@ -307,6 +308,7 @@ SELECT DISTINCT session_id FROM sessions WHERE session_id LIKE '%probe%';
 | v0.7.0 | 短消息上下文、同义合并、`/ctm why`、`/ctm purge`、共享预算 | B5、D3、E2/E4、D5、L1 全量 |
 | v0.7.1 | 合并覆盖旧值、purge 管理员门、标题标点收尾、兜底 Overlap | D3、E4、C2、B3、L1 全量 |
 | v0.7.2 | 历史脏标题启动回填、合并覆盖护栏 | C2/C3、D3、L1 全量 + 启动日志「已回填 N 条」 |
+| v0.8.0-preview.1 | 回溯弹栈、缓存 LRU、分块摘要、适配器、persona、线程池、页面写、CI | B4/B5、C1/C3、D3、E2/E4/E8、F1、L1 全量 |
 
 ---
 

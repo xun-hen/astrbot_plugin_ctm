@@ -83,7 +83,7 @@
       <h2>最近长期记忆 <span class="muted">含正文，仅管理员可见</span></h2>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>时间</th><th>作用域</th><th>类型</th><th>内容</th><th>重要度</th></tr></thead>
+          <thead><tr><th>时间</th><th>作用域</th><th>类型</th><th>内容</th><th>重要度</th><th>操作</th></tr></thead>
           <tbody id="memory-rows"></tbody>
         </table>
       </div>
@@ -96,7 +96,7 @@
     </section>
 
     <footer class="foot muted">
-      页面只读；数据来自本机 SQLite。自检与 <code>/ctm doctor</code> 共用同一份判定。自动刷新每 5 秒一次。
+      自检与 <code>/ctm doctor</code> 共用同一份判定。长期记忆支持标过期/删除（仅管理员）。自动刷新每 5 秒一次。
     </footer>
 
     <script type="module" src="./app.js"></script>

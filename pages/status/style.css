@@ -138,3 +138,17 @@ td.wrap { max-width: 420px; overflow-wrap: anywhere; }
 .checklist li.info .tag { color: #4a6fa5; }
 .checklist li.warn .tag { color: #8a5a00; }
 .checklist li.error .tag { color: #b3261e; }
+
+.actions { white-space: nowrap; }
+.actions .link {
+  margin-right: 8px;
+  padding: 2px 6px;
+  font-size: 12px;
+  color: var(--accent, #4a6fa5);
+  background: transparent;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.actions .link:hover { background: var(--border); }
+.actions .link.danger { color: #b3261e; }

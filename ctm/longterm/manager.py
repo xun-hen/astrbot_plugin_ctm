@@ -206,8 +206,10 @@ class LongTermMemory:
         if len(query or "") < 2:
             return None
         try:
+            # 召回是同步 SQLite 读；放到线程池执行，避免大库阻塞事件循环（问题：同步 SQL）。
             return await asyncio.wait_for(
-                self._build_recall_text(
+                asyncio.to_thread(
+                    self._build_recall_text,
                     platform_id=platform_id,
                     sender_id=sender_id,
                     group_id=group_id,
@@ -222,7 +224,7 @@ class LongTermMemory:
         except Exception:  # noqa: BLE001 - 召回绝不影响回复
             return None
 
-    async def _build_recall_text(
+    def _build_recall_text(
         self,
         *,
         platform_id: str,

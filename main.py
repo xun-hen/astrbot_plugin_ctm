@@ -32,6 +32,7 @@ from .ctm import bindings, modes
 from .ctm.adaptive import AdaptiveConfig, AdaptiveDebounce
 from .ctm.aggregation import Aggregator
 from .ctm.archiver import ArchiveJob, Archiver
+from .ctm.bounded import bounded_add, bounded_put
 from .ctm.cognition import Cognition, TurnDecision
 from .ctm.commands import CtmCommands
 from .ctm.enums import TopicAction
@@ -58,8 +59,8 @@ def active_plugin() -> "CtmPlugin | None":
     """返回当前活跃实例；供页面路由在每次请求时解析。"""
     return _ACTIVE_PLUGIN
 #: 归档摘要用的会话轮次窗口（太长的旧话题只保留最近这些轮，避免摘要 prompt 爆掉）
-TRANSCRIPT_MAX_TURNS = 24
-TRANSCRIPT_MAX_CHARS = 4000
+TRANSCRIPT_MAX_TURNS = 60
+TRANSCRIPT_MAX_CHARS = 12000
 #: 话题摘要的固定要求：保留可复用的具体信息，而不是形容词。
 SUMMARY_SYSTEM_PROMPT = """你是对话归档员。把给定的对话片段压缩成一段日后能检索、能复用的摘要。
 
@@ -469,16 +470,20 @@ class CtmPlugin(Star):
                 self._skip("empty_after_aggregate", session_id=signal.session_id)
                 return
         session_id = signal.session_id
-        recent = self._recent.setdefault(
-            session_id,
-            deque(maxlen=max(1, self.cfg.topic.judge_history_turns) + 1),
-        )
+        recent = self._recent.get(session_id)
+        if recent is None:
+            recent = deque(maxlen=max(1, self.cfg.topic.judge_history_turns) + 1)
+        bounded_put(self._recent, session_id, recent)
         recent_list = list(recent)
         recent.append(signal.text)
         state = self.topic_sm.load(session_id)
         self.store.ensure_session(session_id, signal.user_id)
         if not state.stack:
             state = self._ensure_initial_topic(signal, state)
+        # 回溯：用户明显在说更早的话题 → 弹栈恢复（DESIGN GAP-2 A 方案）。
+        backtrack_old = self._maybe_backtrack(signal, state, session_id)
+        if backtrack_old is not None:
+            state = self.topic_sm.load(session_id)
         relationship = self.relationship.load(session_id)
         candidates = self.memory.recall_candidates(signal, state)
         old_topic = state.focus()
@@ -530,7 +535,10 @@ class CtmPlugin(Star):
             archive_old_topic = old_topic.topic_id
         if modes.should_persist_state(self.cfg.topic.mode, debug):
             self._apply_topic_action(signal, state, decision, force_hard=False)
-            self._pending_old_topic[session_id] = archive_old_topic
+            # 若本轮是回溯弹栈，被弹下的话题也要留摘要（否则内容全丢）。
+            self._pending_old_topic[session_id] = (
+                archive_old_topic if archive_old_topic is not None else backtrack_old
+            )
         else:
             self._pending_old_topic[session_id] = None
         self._pending_emotion[session_id] = signal.emotion_score
@@ -759,7 +767,7 @@ class CtmPlugin(Star):
             return
         response_text = getattr(response, "completion_text", "") or ""
         user_text = event.message_str or ""
-        self._last_assistant[session_id] = response_text[:500]
+        bounded_put(self._last_assistant, session_id, response_text[:500])
         decision = event.get_extra(DECISION_EXTRA)
         if isinstance(decision, TurnDecision):
             # 摘要要用"切分点之前"的整段对话，所以先取轨迹、后记本轮。
@@ -817,7 +825,7 @@ class CtmPlugin(Star):
         bucket = self._turn_buffer.get(session_id)
         if bucket is None:
             bucket = deque(maxlen=TRANSCRIPT_MAX_TURNS)
-            self._turn_buffer[session_id] = bucket
+        bounded_put(self._turn_buffer, session_id, bucket)
         bucket.append((user_text or "", assistant_text or ""))
 
     def _transcript(self, session_id: str) -> str:
@@ -855,6 +863,20 @@ class CtmPlugin(Star):
             log_event(LogCode.STORE_ERROR, session_id=state.session_id, error=str(exc))
         return state
 
+    async def _current_persona_id(self, session_id: str) -> str | None:
+        """取当前会话绑定的人格 ID（新建对话时带上，避免回落到默认人格）。"""
+        try:
+            conv_mgr = getattr(self.context, "conversation_manager", None)
+            if conv_mgr is None:
+                return None
+            cid = await conv_mgr.get_curr_conversation_id(session_id)
+            if not cid:
+                return None
+            conv = await conv_mgr.get_conversation(session_id, cid)
+            return getattr(conv, "persona_id", None) or None
+        except Exception:  # noqa: BLE001 - 拿不到就不带，行为与旧版一致
+            return None
+
     async def _auto_new_conversation(
         self,
         event: AstrMessageEvent,
@@ -865,8 +887,11 @@ class CtmPlugin(Star):
         try:
             conv_mgr = getattr(self.context, "conversation_manager", None)
             if conv_mgr is not None:
+                persona_id = await self._current_persona_id(event.unified_msg_origin)
                 await conv_mgr.new_conversation(
-                    event.unified_msg_origin, event.get_platform_id()
+                    event.unified_msg_origin,
+                    event.get_platform_id(),
+                    persona_id=persona_id,
                 )
         except Exception as exc:  # noqa: BLE001
             log_event(LogCode.STORE_ERROR, session_id=signal.session_id, error=str(exc))
@@ -895,8 +920,11 @@ class CtmPlugin(Star):
         try:
             conv_mgr = getattr(self.context, "conversation_manager", None)
             if conv_mgr is not None:
+                persona_id = await self._current_persona_id(event.unified_msg_origin)
                 await conv_mgr.new_conversation(
-                    event.unified_msg_origin, event.get_platform_id()
+                    event.unified_msg_origin,
+                    event.get_platform_id(),
+                    persona_id=persona_id,
                 )
             state = self.topic_sm.load(signal.session_id)
             previous = state.focus()
@@ -924,6 +952,31 @@ class CtmPlugin(Star):
         except Exception as exc:  # noqa: BLE001
             return f"新建话题失败：{exc}"
         return f"已开启新对话，话题：{new_title}"
+
+    def _maybe_backtrack(self, signal: Any, state: Any, session_id: str) -> int | None:
+        """用户明显在说更早的话题时弹栈恢复（返回被弹下的话题 id）。
+
+        只在自动切换开启且栈深 ≥ 2 时生效；判定用 `should_pop_back`
+        （当前话题相似度低、更早话题相似度高），避免误弹。
+        """
+        try:
+            if not self.cfg.topic.auto_switch_enabled:
+                return None
+            if len(getattr(state, "stack", []) or []) < 2:
+                return None
+            if not self.topic_sm.should_pop_back(signal, state):
+                return None
+            popped = state.focus()
+            self.topic_sm.pop_to_previous(signal, state)
+            log_event(
+                LogCode.DECISION,
+                session_id=session_id,
+                action="backtrack",
+                topic=state.current_topic,
+            )
+            return popped.topic_id if popped is not None else None
+        except Exception:  # noqa: BLE001 - 回溯失败绝不影响回复
+            return None
 
     def _apply_topic_action(
         self,

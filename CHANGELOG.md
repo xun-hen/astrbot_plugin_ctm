@@ -1,5 +1,60 @@
 # CHANGELOG
 
+## v0.8.0-preview.1（预览版，未发布市场）
+
+补齐 `ctm-改进清单.md` 之外的工程/能力缺口（此前 HANDOVER §10 的已知缺口）。
+
+### 回溯接线（DESIGN GAP-2 A 方案）
+
+用户明显说回更早的话题时弹栈恢复：`TopicStateMachine.should_pop_back` 判定（当前话题相似度低、
+更早话题相似度高），`main._maybe_backtrack` 在判定前执行 `pop_to_previous`，并把被弹下的旧话题
+纳入归档摘要，避免内容丢失。仅 `auto_switch_enabled` 且栈深 ≥2 时生效。
+
+### 会话级缓存上限（LRU）
+
+新增 `ctm/bounded.py`：`bounded_put` / `bounded_add` 给 `_recent` / `_last_assistant` /
+`_turn_buffer` / `_topic_disabled` 加 512 条上限，超出淘汰最早插入的会话，避免长期运行内存无限增长。
+
+### 长话题分块摘要
+
+`archiver._generate_summary`：对话超过 `SUMMARY_CHUNK_CHARS`（3000 字）时按块摘要，再合并成
+四段式摘要（`build_merge_prompt`）；`TRANSCRIPT_MAX_TURNS` 提到 60 / 12000 字，超长话题早期
+细节不再被直接截断丢弃。
+
+### 记忆适配器（可插拔后端）
+
+`ctm/adapters/` 从骨架补成可用实现：
+- `SQLiteAdapter`：委托本地库（基准实现）；
+- `LivingMemoryAdapter` / `MemoryCompanionAdapter`：通过 `context.get_all_stars()` / `star_map`
+  发现目标插件并调用其公开方法，找不到或调用失败抛 `AdapterUnavailable`；
+- `create_adapter`：探测健康后自动回退 SQLite，并记 `WARN_ADAPTER_FALLBACK`。
+注：当前主链路仍直接用内置 SQLite，适配器为可选后端（配置 `adapter.backend`）。
+
+### 新建对话保留人格
+
+`_auto_new_conversation` / `manual_new_topic` 新建对话前读取当前 `persona_id` 并传给
+`conversation_manager.new_conversation`，避免切换后回落默认人格。
+
+### 召回移入线程池
+
+`LongTermMemory.recall` 用 `asyncio.to_thread` 执行同步 SQLite 读，避免大库阻塞事件循环
+（仍保留 `recall_timeout_ms` 超时兜底与单一预算 `max_tokens`）。
+
+### 状态页支持写操作
+
+`web_api` 新增 4 个 POST 路由：长期记忆 标过期 / 删除、短期记忆 删除 / 修正；状态页「最近长期
+记忆」表加「操作」列（`apiPost`），页脚注明仅管理员可写。
+
+### CI
+
+新增 `.github/workflows/test.yml`：Python 3.12，跑静态检查 + 纯标准库单测子集（无 AstrBot
+时约 20 项接线层用例跳过）。
+
+### 测试
+
+- 新增 `tests/test_v080_features.py`（13 项）：分块摘要、适配器、回溯弹栈、会话缓存上限。
+- 全量 **151 tests OK**（含 AstrBot 0 skipped；纯标准库 skipped=20）。
+
 ## v0.7.2
 
 v0.7.1 整体测试报告（外部 `ctm-v0.7.1-整体测试报告.md`）的两条 P1/P2 修正。
