@@ -1,8 +1,11 @@
 # 对话认知中枢（Cognitive Turn Manager）
 
-> **状态：v0.7.2（可运行）**。长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、
+> **状态：v0.7.2（稳定版，市场/默认分支装到的就是这个版本）**。长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、
 > 关系状态与异步归档已实现；`on_message → on_llm_request → on_llm_response`
 > 全链路可用，默认配置即可工作，核心零第三方依赖。
+>
+> **预览版 `v0.8.0-preview.3` 在 `preview` 分支**（未上市场）：回溯弹栈、话题栈上限、
+> 长话题分块摘要、记忆适配器等新功能都在里面，装法见下方「预览版」章节。
 
 CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决策点：每轮只产出
 一次 `TurnDecision`，只在 `on_llm_request` 注入一次，归档在后台单 worker 执行。
@@ -37,6 +40,28 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 3. 首次加载会在 `data/plugin_data/astrbot_plugin_ctm/` 下建 `ctm.sqlite3`。
 
 要求 AstrBot `>= 4.26`，Python 3.10+。
+
+## 预览版（v0.8.0-preview.3，未发布市场）
+
+稳定版 `v0.7.2` 之后的功能都在 **`preview` 分支**上预览，**没有发布到插件市场**；从市场
+或裸仓库地址 `https://github.com/xun-hen/astrbot_plugin_ctm` 装到的仍是稳定版。
+
+面板 → 插件 → **从链接安装**，把**完整链接**粘进去，下面两条任选一条：
+
+```
+https://github.com/xun-hen/astrbot_plugin_ctm/tree/preview
+https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
+```
+
+已经装过本插件也**不用先卸载**：AstrBot 会先把包解到临时目录，确认同名插件后**原地替换并备份**，
+`data/plugin_data/astrbot_plugin_ctm/` 里的数据库与记忆不受影响。
+
+- **链接必须粘全**；只粘半截（如 `https://github.com/xun-hen/astrbo`）会弹「请输入有效的 Git 仓库链接」。
+- 裸仓库地址（不带 `/tree/preview`、也不是 zip）装到的是稳定版。
+- 想回到稳定版：把同一入口换成 `…/tree/main` 或 `…/archive/refs/heads/main.zip` 即可。
+- 预览版相对本版新增：回溯弹栈接线、会话缓存 LRU、话题栈上限、长话题分块摘要、记忆适配器
+  （sqlite / living_memory / memory_companion）、新建对话保留 `persona_id`、召回移入线程池、
+  状态页支持标过期/删除长期记忆、CI；细节见 `preview` 分支的 `CHANGELOG.md`。
 
 ## 配置要点
 
