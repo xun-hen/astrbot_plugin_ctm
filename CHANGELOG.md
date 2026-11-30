@@ -1,5 +1,43 @@
 # CHANGELOG
 
+## v0.8.0-preview.3（预览版，未发布市场）
+
+按真机测试报告（2026-11-30）修 3 个 P1/P2 与 2 个 P3。
+
+### 问题修复
+
+- **B1 话题栈无上限**：`soft_boundary()` 只压栈不出栈，长会话的栈会一路长到该会话的全部
+  历史话题（真机 QQ 会话 11 层），回溯一旦命中早期话题就一次弹掉十几层。
+  新增 `topic_state.TOPIC_STACK_LIMIT = 8`：软切后超出即丢弃最早节点（它们早已 `archived`，
+  摘要不受影响）；`load()` 对旧长栈同样截断并在下次保存时落库。
+- **B2 `popped` 是死状态**：回溯弹栈写 `popped`，但全仓没有任何读取方，而
+  `list_topics()` 默认只查 active/archived —— 真机上 9 条真实话题因此从状态页和
+  `/ctm topics` 消失。现在弹栈改标 `archived`；新增 `Store.migrate_popped_topics()`，
+  插件启动时把旧库里的 `popped` 一次性迁回 `archived`（真机 9 条自动救回）；
+  `list_topics()` 默认仍包含 `popped`，兼容未迁移或回滚到旧版的库。
+- **B3 多级弹栈只归档栈顶**：`pop_to_previous()` 改为返回被弹节点列表，
+  `_maybe_backtrack()` 记 `popped=N`；中间层节点在它们各自那次软切时就已归档并生成过摘要
+  （`turn_logs` 没有 `topic_id`，事后无法重建），因此仍只为栈顶记一次摘要，行为已在
+  代码注释与本文件写明。
+- **P3-1 否定极性不覆盖**：`_should_overwrite()` 增加极性判定。
+  「用户喜欢喝咖啡 → 用户不喜欢喝咖啡」「已开启 TLS → 已关闭 TLS」现在会覆盖旧值，
+  不再把翻转后的错误事实留在库里。
+- **P3-2 去前缀指令被当普通消息**：AstrBot 的 `waking_check` 在进入插件前就剥掉了唤醒前缀，
+  插件里看到的是 `ctm doctor`。`Perception._looks_like_command()` 增加指令名识别
+  （`ctm` / `topicweave` / `话题织机`），不再用指令建话题。
+
+### 可观测性
+
+- `/ctm doctor` 的数据库项现在会显示「最深话题栈 N 层」，超过 `TOPIC_STACK_LIMIT` 时
+  该检查降级为 `[!!]` 并给出修复提示（不再静默）。
+
+### 测试
+
+- 新增 `tests/test_v083_fixes.py`（12 项）：栈上限与旧长栈截断、弹栈状态与 `popped` 迁移、
+  去前缀指令识别、极性覆盖、自检栈深告警。
+
+---
+
 ## v0.8.0-preview.2（预览版，未发布市场）
 
 修 v0.8.0-preview.1 回溯接线的三处问题。

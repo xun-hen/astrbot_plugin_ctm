@@ -317,6 +317,16 @@ class CtmPlugin(Star):
         except Exception as exc:  # noqa: BLE001 - 回填失败不能拖垮启动
             logger.warning(f"[{PLUGIN_NAME}] 历史脏标题回填失败：{exc}")
         try:
+            migrated = self.store.migrate_popped_topics()
+        except Exception as exc:  # noqa: BLE001 - 迁移失败不能拖垮启动
+            logger.warning(f"[{PLUGIN_NAME}] popped 话题迁移失败：{exc}")
+        else:
+            if migrated:
+                logger.info(
+                    f"[{PLUGIN_NAME}] 已把 {migrated} 条 popped 话题迁回 archived"
+                    "（v0.8.0-preview.1/.2 回溯弹栈留下的孤儿状态）"
+                )
+        try:
             self.archiver.start()
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"[{PLUGIN_NAME}] 归档 worker 启动失败：{exc}")
@@ -969,16 +979,20 @@ class CtmPlugin(Star):
             if target_index is None:
                 return None
             depth = len(state.stack) - 1 - target_index
-            left = state.focus()
-            self.topic_sm.pop_to_previous(signal, state, target_index=target_index)
+            popped = self.topic_sm.pop_to_previous(
+                signal, state, target_index=target_index
+            )
             log_event(
                 LogCode.DECISION,
                 session_id=session_id,
                 action="backtrack",
                 topic=state.current_topic,
                 depth=depth,
+                popped=len(popped),
             )
-            return left.topic_id if left is not None else None
+            # 只有栈顶（刚离开的当前话题）需要本轮摘要：更深的节点在它们各自那次
+            # 软切时就已归档并生成过摘要，而且 turn_logs 没有 topic_id，事后无法重建。
+            return popped[-1].topic_id if popped else None
         except Exception:  # noqa: BLE001 - 回溯失败绝不影响回复
             return None
 

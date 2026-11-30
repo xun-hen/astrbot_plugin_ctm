@@ -20,6 +20,11 @@ BACKTRACK_MIN_TURNS = 1
 BACKTRACK_MARGIN = 0.15
 #: 刚切换过（`switch_cooldown_seconds` 内）时收紧余量，要求更明确的证据。
 BACKTRACK_MARGIN_IN_COOLDOWN = 0.30
+#: 话题栈最多保留多少层（v0.8.0-preview.3）。
+#: 软切只压栈不出栈，长会话里栈会一路长到该会话的全部历史话题（真机出现过 11 层），
+#: 一旦回溯命中早期话题就会一次弹掉十几层。这里给栈一个上限，超出时丢弃最早
+#: 的节点（它们早已 archived，摘要不受影响），既限制内存也限制回溯深度。
+TOPIC_STACK_LIMIT = 8
 
 
 @dataclass
@@ -96,6 +101,9 @@ class TopicStateMachine:
             )
             for row in rows
         ]
+        if len(stack) > TOPIC_STACK_LIMIT:
+            # 旧库可能已经堆了十几层（软切只压栈）：读的时候截断，下次 save 落库。
+            stack = stack[-TOPIC_STACK_LIMIT:]
         return TopicState(
             session_id=session_id,
             stack=stack,
@@ -194,6 +202,9 @@ class TopicStateMachine:
             last_active_at=now,
         )
         state.stack.append(node)
+        while len(state.stack) > TOPIC_STACK_LIMIT:
+            # 只丢最早的：它已 archived，摘要已在它自己那次软切时生成。
+            state.stack.pop(0)
         state.current_topic = title
         state.previous_topic = old.title if old else None
         state.turns_since_switch = 0
@@ -265,10 +276,15 @@ class TopicStateMachine:
 
     def pop_to_previous(
         self, signal: Any, state: TopicState, target_index: int | None = None
-    ) -> TopicState:
+    ) -> list[TopicNode]:
         """用户回溯旧话题：弹栈并把目标话题恢复为活跃。
 
         一次弹掉目标话题之上的全部节点，因此"更早话题"在栈中任意深度都能到达。
+
+        被弹下的节点标记为 `archived`（v0.8.0-preview.3）。历史上这里写的是
+        `popped`，但全仓没有任何地方读它，而 `list_topics()` 默认只查
+        active/archived —— 结果是回溯一次就有若干条真实话题从状态页、导出以外
+        的入口消失（真机出现 9 条孤儿）。`TopicStatus.POPPED` 仅为兼容旧库保留。
 
         Args:
             signal: 感知信号（保留以对齐调用约定）。
@@ -276,10 +292,10 @@ class TopicStateMachine:
             target_index: 目标话题下标；None 时退回栈顶下一层（旧行为兼容）。
 
         Returns:
-            更新后的状态。
+            被弹下的节点列表（栈顶在前）；没有弹动时为空列表。
         """
         if len(state.stack) < 2:
-            return state
+            return []
         if target_index is None:
             target_index = len(state.stack) - 2
         target_index = max(0, min(int(target_index), len(state.stack) - 2))
@@ -289,7 +305,7 @@ class TopicStateMachine:
         for node in popped:
             self._store.update_topic(
                 node.topic_id,
-                status=TopicStatus.POPPED.value,
+                status=TopicStatus.ARCHIVED.value,
                 last_active_at=now,
             )
         restored = state.focus()
@@ -306,7 +322,7 @@ class TopicStateMachine:
         state.last_switch_at = now
         state.soft_boundary_pending = True
         self.save(state)
-        return state
+        return popped
 
     def hard_switch(self, signal: Any, state: TopicState) -> TopicState:
         """执行硬切换（清空栈，旧话题保留为 archived）。"""

@@ -109,10 +109,10 @@ class MultiLevelBacktrackTest(_StackFixture):
         self.sm.pop_to_previous(_signal("DNS 又解析失败了"), self.state, target_index=target)
         self.assertEqual(len(self.state.stack), 1)
         self.assertEqual(self.state.current_topic, "DNS 解析失败排查")
-        # 被弹掉的两个话题在库里标成 popped，而不是仍为 active。
+        # 被弹掉的两个话题在库里标成 archived（preview.2 曾写 popped，preview.3 修正）。
         for title in ("周末去哪儿玩", "周末行程订票"):
             row = self.store.get_topic(self.ids[title])
-            self.assertEqual(row["status"], "popped")
+            self.assertEqual(row["status"], "archived")
         # 恢复的话题回到 active。
         self.assertEqual(self.store.get_topic(self.ids["DNS 解析失败排查"])["status"], "active")
 
