@@ -45,7 +45,7 @@ from .ctm.perception import Perception
 from .ctm.relationship import RelationshipManager
 from .ctm.store import Store
 from .ctm.topic_judge import TopicJudge
-from .ctm.topic_state import TopicStateMachine
+from .ctm.topic_state import TOPIC_STACK_LIMIT, TopicStateMachine
 
 MESSAGE_PRIORITY = 1000
 DECISION_EXTRA = "ctm_decision"
@@ -325,6 +325,16 @@ class CtmPlugin(Star):
                 logger.info(
                     f"[{PLUGIN_NAME}] 已把 {migrated} 条 popped 话题迁回 archived"
                     "（v0.8.0-preview.1/.2 回溯弹栈留下的孤儿状态）"
+                )
+        try:
+            pruned = self.store.prune_topic_stacks(TOPIC_STACK_LIMIT)
+        except Exception as exc:  # noqa: BLE001 - 裁剪失败不能拖垮启动
+            logger.warning(f"[{PLUGIN_NAME}] 话题栈裁剪失败：{exc}")
+        else:
+            if pruned:
+                logger.info(
+                    f"[{PLUGIN_NAME}] 已把话题栈裁到最近 {TOPIC_STACK_LIMIT} 层"
+                    f"（删除 {pruned} 行）"
                 )
         try:
             self.archiver.start()

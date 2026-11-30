@@ -84,6 +84,18 @@ class StackLimitTest(_StoreFixture):
         self.assertEqual(reloaded.stack[-1].topic_id, ids[-1])
         self.assertEqual(reloaded.stack[0].topic_id, ids[-TOPIC_STACK_LIMIT])
 
+    def test_prune_topic_stacks_shrinks_database(self) -> None:
+        ids = [self.store.create_topic("s1", f"旧话题{i}") for i in range(12)]
+        self.store.save_topic_stack("s1", ids)
+        self.assertEqual(self.store.max_topic_stack_depth(), 12)
+        self.assertEqual(self.store.prune_topic_stacks(TOPIC_STACK_LIMIT), 4)
+        self.assertEqual(self.store.max_topic_stack_depth(), TOPIC_STACK_LIMIT)
+        # 保留的是最近的那几层，顺序不乱。
+        reloaded = self.sm.load("s1")
+        self.assertEqual([node.topic_id for node in reloaded.stack], ids[-TOPIC_STACK_LIMIT:])
+        # 幂等。
+        self.assertEqual(self.store.prune_topic_stacks(TOPIC_STACK_LIMIT), 0)
+
 
 class PoppedStatusTest(_StoreFixture):
     """B2：`popped` 是死状态，必须救回可见状态。"""

@@ -108,6 +108,48 @@ class Store:
             ).fetchone()
         return int(row["depth"] or 0) if row is not None else 0
 
+    def prune_topic_stacks(self, limit: int) -> int:
+        """把每个会话的话题栈裁到最近 `limit` 层，返回删除的行数。
+
+        软切只压栈不出栈，旧库可能已经堆到十几层；`load()` 会在内存里截断，
+        但库里的行要等下一次保存才收敛。启动时先裁一次，`/ctm doctor` 的栈深
+        才不会一直报超限。
+
+        Args:
+            limit: 每个会话保留的最大层数。
+
+        Returns:
+            删除的行数。
+        """
+        if limit < 1:
+            return 0
+        removed = 0
+        with self._lock:
+            conn = self._require()
+            sessions = conn.execute(
+                "SELECT session_id FROM topic_stack GROUP BY session_id HAVING COUNT(*) > ?",
+                (int(limit),),
+            ).fetchall()
+            for row in sessions:
+                session_id = row["session_id"]
+                keep = [
+                    item["topic_id"]
+                    for item in conn.execute(
+                        "SELECT topic_id FROM topic_stack WHERE session_id = ? "
+                        "ORDER BY position DESC LIMIT ?",
+                        (session_id, int(limit)),
+                    ).fetchall()
+                ]
+                placeholders = ",".join("?" for _ in keep)
+                cursor = conn.execute(
+                    f"DELETE FROM topic_stack WHERE session_id = ? "
+                    f"AND topic_id NOT IN ({placeholders})",
+                    (session_id, *keep),
+                )
+                removed += int(cursor.rowcount or 0)
+            conn.commit()
+        return removed
+
     def migrate(self) -> None:
         """按 `PRAGMA user_version` 应用 DDL（逐版本迁移，幂等）。"""
         conn = self._require()
