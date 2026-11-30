@@ -1,7 +1,7 @@
 # 测试流程手册（CTM）
 
 > 目标：**任何一层改动都能用同一套流程验证**，避免"改了没测 / 测了没验真机 / 验了没看数据"。
-> 对应插件 **v0.7.2**（HEAD 见 `git log`）。
+> 对应插件 **v0.7.3**（HEAD 见 `git log`）。
 > 关联文档：[README.md](../README.md)、[排障手册](TROUBLESHOOTING.md)、[设计说明](DESIGN.md)、
 > [tests/README.md](../tests/README.md)。
 
@@ -44,7 +44,7 @@ APP="C:/Users/Administrator/AppData/Local/AstrBot/backend/app"
 | --- | --- | --- | --- |
 | Python | 3.12.12（AstrBot 自带） | 同 | 只用标准库，零第三方依赖 |
 | AstrBot | **4.26.5** | **4.29.4** | `astrbot_version: ">=4.26"` |
-| 插件版本 | v0.7.2 | 以市场为准 | 发版必须 bump `metadata.yaml` |
+| 插件版本 | v0.7.3 | 以市场为准 | 发版必须 bump `metadata.yaml` |
 | DB schema | `user_version=2` | 同（迁移自动） | v0.6.1 起有 `plugin_meta` 表 |
 
 ### 1.3 凭据（**绝不进仓库**）
@@ -307,6 +307,7 @@ SELECT DISTINCT session_id FROM sessions WHERE session_id LIKE '%probe%';
 | v0.7.0 | 短消息上下文、同义合并、`/ctm why`、`/ctm purge`、共享预算 | B5、D3、E2/E4、D5、L1 全量 |
 | v0.7.1 | 合并覆盖旧值、purge 管理员门、标题标点收尾、兜底 Overlap | D3、E4、C2、B3、L1 全量 |
 | v0.7.2 | 历史脏标题启动回填、合并覆盖护栏 | C2/C3、D3、L1 全量 + 启动日志「已回填 N 条」 |
+| v0.7.3 | 纯文档版（README 预览版入口），代码同 v0.7.2 | L1 全量即可；重点看市场更新是否识别到 0.7.3 |
 
 ---
 
