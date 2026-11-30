@@ -43,25 +43,25 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 > 预览版只在 **`preview` 分支**，**未发布到插件市场**。从市场或裸仓库地址
 > `https://github.com/xun-hen/astrbot_plugin_ctm` 装到的仍是稳定版 `v0.7.2`。
 
-**已装稳定版、想原地升到预览版**（不用卸载，`data/plugin_data` 里的记忆与数据库保留）：
-更新时把 `download_url` 指到 preview 分支的源码包 —— `updator.update()` 会先删旧插件目录
-再解压，等价于原地覆盖：
-
-```
-https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
-```
-
-**全新安装**：面板「从仓库安装」，URL 填
+**安装 / 升级（AstrBot 4.29.x 实测）**：面板 → 插件 → **从链接安装**，把**完整链接**粘进去，
+下面两条任选一条：
 
 ```
 https://github.com/xun-hen/astrbot_plugin_ctm/tree/preview
+https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
 ```
+
+已经装过本插件也**不用先卸载**：AstrBot 会先把包解到临时目录，确认同名插件后**原地替换并备份**，
+`data/plugin_data/astrbot_plugin_ctm/` 里的数据库与记忆不受影响。
 
 注意：
 
-- 面板的「从仓库安装 / 从文件安装」在**同名目录已存在**时会直接报
-  「安装失败：目录 astrbot_plugin_ctm 已存在」。此时要么用上面的 `download_url` 覆盖更新，
-  要么先卸载（卸载前备份 `data/plugin_data/astrbot_plugin_ctm/`）。
+- **链接必须粘全**。只粘半截（如 `https://github.com/xun-hen/astrbo`）会被面板拒绝并弹
+  「请输入有效的 Git 仓库链接」；手机输入框会横向滚动，看起来填满了其实被截断。
+- 裸仓库地址 `https://github.com/xun-hen/astrbot_plugin_ctm`（不带 `/tree/preview`、也不是 zip）
+  装到的是稳定版 `v0.7.2`。
+- 不要用 `POST /api/v1/plugins/{id}/update` 升级预览版：不带 `download_url` 时它拉默认分支 `main`，
+  等于把已装的预览版降回稳定版。
 - 预览版版本号 `v0.8.0-preview.3` 语义上**低于**将来的 `v0.8.0`；正式版发布后市场会正常提示升级。
 - 预览版相对 v0.7.2 的改动：回溯弹栈、会话缓存 LRU、长话题分块摘要、记忆适配器
   （sqlite/living_memory/memory_companion）、新建对话保留 `persona_id`、召回移入线程池、
