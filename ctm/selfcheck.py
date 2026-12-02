@@ -204,7 +204,7 @@ def _check_store(plugin: Any) -> dict[str, str]:
                 "数据库",
                 detail,
                 f"话题栈超过上限 {TOPIC_STACK_LIMIT} 层：软切只压栈未截断。"
-                "升级到 v0.8.0-preview.3 后会在读写时自动截断；若仍增长请反馈。",
+                "升级到 v0.8.5 起的版本（含预览版 v0.8.6-preview.1）会在读写时自动截断；若仍增长请反馈。",
             )
         return _check("store", LEVEL_OK, "数据库", detail)
     return _check(
