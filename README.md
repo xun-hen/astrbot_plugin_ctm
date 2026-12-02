@@ -1,6 +1,6 @@
 # 对话认知中枢（Cognitive Turn Manager）
 
-> **状态：v0.8.0-preview.3（预览版，未上市场）**。长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、
+> **状态：v0.8.5（预览版，未上市场）**。长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、
 > 关系状态与异步归档已实现；`on_message → on_llm_request → on_llm_response`
 > 全链路可用，默认配置即可工作，核心零第三方依赖。
 
@@ -38,7 +38,7 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 
 要求 AstrBot `>= 4.26`，Python 3.10+。
 
-### 预览版（v0.8.0-preview.3）安装
+### 预览版（v0.8.5）安装
 
 > 预览版只在 **`preview` 分支**，**未发布到插件市场**。从市场或裸仓库地址
 > `https://github.com/xun-hen/astrbot_plugin_ctm` 装到的仍是稳定版 `v0.7.2`。
@@ -62,7 +62,8 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
   装到的是稳定版 `v0.7.2`。
 - 不要用 `POST /api/v1/plugins/{id}/update` 升级预览版：不带 `download_url` 时它拉默认分支 `main`，
   等于把已装的预览版降回稳定版。
-- 预览版版本号 `v0.8.0-preview.3` 语义上**低于**将来的 `v0.8.0`；正式版发布后市场会正常提示升级。
+- 预览版版本号 **`v0.8.5`**（由 0.8.0-preview.3 直接跳到 0.8.5）。注意它**高于** `0.8.0`，
+  所以将来转正时正式版必须用比它更高的号（如 `0.9.0`），否则市场不会提示升级。
 - 预览版相对 v0.7.2 的改动：回溯弹栈、会话缓存 LRU、长话题分块摘要、记忆适配器
   （sqlite/living_memory/memory_companion）、新建对话保留 `persona_id`、召回移入线程池、
   状态页支持标过期/删除长期记忆、CI。遇到问题请回报，`main` 仍保持稳定版。

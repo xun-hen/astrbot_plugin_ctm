@@ -41,7 +41,7 @@ from .ctm.longterm.manager import LongTermMemory
 from .ctm.longterm.store import LongTermStore
 from .ctm.memory_store import MemoryStore
 from .ctm.observability import Diag, LogCode, configure, log_event
-from .ctm.perception import Perception
+from .ctm.perception import Perception, with_media_placeholder
 from .ctm.relationship import RelationshipManager
 from .ctm.store import Store
 from .ctm.topic_judge import TopicJudge
@@ -461,7 +461,7 @@ class CtmPlugin(Star):
                 is_command=True,
             )
             return
-        if not signal.text:
+        if not signal.text and not signal.media_count:
             self._skip(
                 "empty_text",
                 session_id=signal.session_id,
@@ -486,9 +486,11 @@ class CtmPlugin(Star):
                 return
             # owner 恢复后事件正文已合并，重新感知一次。
             signal = self.perception.extract(event)
-            if not signal.text:
+            if not signal.text and not signal.media_count:
                 self._skip("empty_after_aggregate", session_id=signal.session_id)
                 return
+        # 纯图/纯文件消息没有文本：补占位文本，让话题判定、标题、摘要都拿得到输入。
+        signal = with_media_placeholder(event, signal)
         session_id = signal.session_id
         recent = self._recent.get(session_id)
         if recent is None:
@@ -659,9 +661,10 @@ class CtmPlugin(Star):
             self._fallback_reason = "session_off"
             return None
         signal = self.perception.extract(event)
-        if not signal.text:
+        if not signal.text and not signal.media_count:
             self._fallback_reason = "empty_text"
             return None
+        signal = with_media_placeholder(event, signal)
         if signal.is_command:
             self._fallback_reason = "command"
             return None

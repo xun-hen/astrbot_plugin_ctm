@@ -1,5 +1,42 @@
 # CHANGELOG
 
+## v0.8.5（预览版，未发布市场）
+
+版本号从 `v0.8.0-preview.3` 直接跳到 **v0.8.5**（跳过中间号）。本版内容 = 现有预览版 + 多图不聚合修复。
+
+### 问题修复：多图不聚合（P1）
+
+真机现象：用户连发多张照片，助手一张一张回复，图片完全不进话题/记忆。根因是**纯图消息的文本
+是空串**，而插件把"没有文本"等同于"没有消息"，在三处入口各 `return` 一次：
+
+1. `main.py` 主入口 `empty_text`：在 `aggregation.accept()` 之前就返回，纯图永远进不了聚合器；
+2. 聚合后重感知的 `empty_after_aggregate`：合并后文本仍空，再挡一次；
+3. `_fallback_decision()` 兜底路径：同样放弃。
+
+聚合器本身的图片通路（`Round.extra_components` → `_reconstruct()` 追加回 owner 消息链）是好的，
+缺的只是入口判定。修复：
+
+- `ctm/perception.py` 新增 `MEDIA_TYPES` / `media_components()` / `media_placeholder()` /
+  `with_media_placeholder()`；`PerceptionSignal` 增加 `media_count` 字段；
+- 三处闸门改为「无文本**且**无媒体」才跳过；
+- 纯媒体消息补占位文本 `[图片×N]`（写回 `event.message_str`），让话题判定、标题、摘要、情绪都
+  拿得到输入；图片链不动，仍由聚合器带给下游；
+- 聚合窗口默认值放宽：`aggregation_max_wait_seconds` 12 → **30**、
+  `aggregation_adaptive_max_seconds` 6 → **15**（真机图片事件间隔实测 16–25s，旧上限会把同一轮
+  图片硬切成两轮）。`aggregation_debounce_seconds` 默认仍 2.0，真机现值 5.0 不变。
+
+### 兼容性
+
+- 已保存配置不会被默认值覆盖：面板里仍是旧值的实例需要手动把两个上限改大（或恢复默认）。
+- 纯表情包/斗图仍会进聚合并计入 `[图片×N]`，暂未按 sticker 过滤（已知限制）。
+
+### 测试
+
+- 新增 `tests/test_v085_media.py`（12 项，纯标准库，可进 CI）：媒体识别、占位文本、三图连发合并、
+  图文混发保留、空文本无媒体仍跳过、窗口默认值与 schema 一致性。全量 **188 项**。
+
+---
+
 ## v0.8.0-preview.3（预览版，未发布市场）
 
 按真机测试报告（2026-11-30）修 3 个 P1/P2 与 2 个 P3。

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterable, Sequence
 
 from ..config import TopicConfig
@@ -69,6 +69,9 @@ class PerceptionSignal:
     emotion_score: float = 0.0
     length: int = 0
     has_question: bool = False
+    #: 本条消息里的媒体组件数（image/file/record/video）。
+    #: 纯图消息的 `text` 是空串，只看文本会被误判成"空消息"（v0.8.5）。
+    media_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -79,6 +82,73 @@ class PerceptionConfig:
     sticky_regex: tuple[str, ...] = ()
     command_prefixes: tuple[str, ...] = COMMAND_PREFIXES_DEFAULT
     min_length_for_judgement: int = 6
+
+
+#: 视为"媒体"的消息组件类型；纯媒体消息的文本是空串。
+MEDIA_TYPES = frozenset({"image", "file", "record", "video"})
+
+
+def media_components(event: Any) -> list[Any]:
+    """取出事件消息链里的媒体组件（image/file/record/video）。
+
+    Args:
+        event: AstrBot 消息事件或测试替身。
+
+    Returns:
+        媒体组件列表；取不到时为空列表。
+    """
+    message_obj = getattr(event, "message_obj", None)
+    components = getattr(message_obj, "message", None)
+    if not isinstance(components, list):
+        return []
+    return [
+        component
+        for component in components
+        if str(getattr(component, "type", "")) in MEDIA_TYPES
+    ]
+
+
+def media_placeholder(event: Any) -> str:
+    """纯媒体消息的占位文本（让话题判定/标题/摘要拿得到输入）。"""
+    count = len(media_components(event))
+    if count <= 0:
+        return ""
+    return f"[图片×{count}]"
+
+
+def with_media_placeholder(event: Any, signal: Any) -> Any:
+    """给纯媒体消息补占位文本。
+
+    AstrBot 里纯图消息的 `message_str` 是空串；话题判定、标题、摘要、情绪都依赖
+    文本，空串会让这条消息在认知链路里彻底消失（v0.8.5 修多图不聚合）。
+    只补文本，不动消息链：图片仍由聚合器 `_reconstruct()` / 原事件带给下游。
+
+    Args:
+        event: 消息事件（会被补上 `message_str`）。
+        signal: 感知结果。
+
+    Returns:
+        补过文本的感知结果；已有文本或无媒体时原样返回。
+    """
+    if getattr(signal, "text", ""):
+        return signal
+    placeholder = media_placeholder(event)
+    if not placeholder:
+        return signal
+    try:
+        event.message_str = placeholder
+    except Exception:  # noqa: BLE001
+        pass
+    message_obj = getattr(event, "message_obj", None)
+    if message_obj is not None:
+        try:
+            message_obj.message_str = placeholder
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        return replace(signal, text=placeholder, length=len(placeholder))
+    except Exception:  # noqa: BLE001
+        return signal
 
 
 def _text_of(event: Any) -> str:
@@ -153,6 +223,7 @@ class Perception:
             message_id=message_id,
             text=text,
             timestamp=time.time() if now is None else float(now),
+            media_count=len(media_components(event)),
             is_command=self._looks_like_command(text),
             sticky_hit=sticky,
             sticky_keywords=keywords,

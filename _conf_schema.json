@@ -321,7 +321,7 @@
       "aggregation_max_wait_seconds": {
         "description": "聚合总等待上限（秒）",
         "type": "float",
-        "default": 12.0,
+        "default": 30.0,
         "hint": "从第一条消息算起，防止用户一直发导致永不结算。"
       },
       "judge_enabled": {
@@ -421,7 +421,7 @@
       "aggregation_adaptive_max_seconds": {
         "description": "自适应窗口上限（秒）",
         "type": "float",
-        "default": 6.0,
+        "default": 15.0,
         "hint": "自适应窗口不会高于它；仍未超过「聚合总等待上限」。"
       }
     }

@@ -1,0 +1,178 @@
+"""v0.8.5（原 0.8.0-preview 线）多图不聚合修复测试。
+
+对应报告 `ctm-多图不聚合问题报告-2026-12-02.md`：
+- 纯图消息（`message_str == ""`）过去被 `empty_text` 闸门挡在聚合器之前；
+- 聚合器的 `extra_components` 通路本身是好的，缺的是入口判定与占位文本；
+- 聚合窗口上限从 12s/6s 放宽到 30s/15s（真机实测图片间隔 16–25s）。
+
+全部用假事件对象，不依赖 AstrBot 运行时，能进 CI。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent))
+
+from astrbot_plugin_ctm.config import load_config  # noqa: E402
+from astrbot_plugin_ctm.ctm.aggregation import Aggregator  # noqa: E402
+from astrbot_plugin_ctm.ctm.perception import (  # noqa: E402
+    MEDIA_TYPES,
+    Perception,
+    media_components,
+    media_placeholder,
+    with_media_placeholder,
+)
+
+
+class FakeEvent:
+    """最小事件替身：message_str + message_obj.message。"""
+
+    def __init__(self, text: str, *, components: list | None = None) -> None:
+        self.message_str = text
+        self.message_obj = SimpleNamespace(
+            message=components
+            if components is not None
+            else [SimpleNamespace(type="plain")]
+        )
+        self.stopped = False
+
+    def stop_event(self) -> None:
+        self.stopped = True
+
+
+def image() -> SimpleNamespace:
+    return SimpleNamespace(type="image")
+
+
+def plain() -> SimpleNamespace:
+    return SimpleNamespace(type="plain")
+
+
+def _perception() -> Perception:
+    return Perception(load_config({}).topic)
+
+
+class MediaDetectionTest(unittest.TestCase):
+    """感知层能看见纯图消息。"""
+
+    def test_media_types(self) -> None:
+        self.assertTrue({"image", "file", "record", "video"} <= MEDIA_TYPES)
+
+    def test_pure_image_signal_has_zero_text_and_media_count(self) -> None:
+        event = FakeEvent("", components=[image()])
+        signal = _perception().extract(event)
+        self.assertEqual(signal.text, "")
+        self.assertEqual(signal.media_count, 1)
+
+    def test_text_message_has_no_media(self) -> None:
+        signal = _perception().extract(FakeEvent("今天好累", components=[plain()]))
+        self.assertEqual(signal.media_count, 0)
+        self.assertEqual(signal.text, "今天好累")
+
+    def test_mixed_message_counts_media(self) -> None:
+        event = FakeEvent("看这张图", components=[plain(), image(), image()])
+        self.assertEqual(media_components(event).__len__(), 2)
+        self.assertEqual(_perception().extract(event).media_count, 2)
+
+    def test_placeholder_text(self) -> None:
+        self.assertEqual(media_placeholder(FakeEvent("", components=[image()])), "[图片×1]")
+        self.assertEqual(
+            media_placeholder(FakeEvent("", components=[image(), image(), image()])),
+            "[图片×3]",
+        )
+        self.assertEqual(media_placeholder(FakeEvent("", components=[plain()])), "")
+        self.assertEqual(media_placeholder(FakeEvent("有字", components=[image()])), "[图片×1]")
+
+
+class MediaPlaceholderTest(unittest.TestCase):
+    """空文本 + 有媒体 → 补占位；空文本 + 无媒体 → 保持空（继续 skip）。"""
+
+    def test_pure_image_gets_placeholder(self) -> None:
+        event = FakeEvent("", components=[image(), image()])
+        signal = _perception().extract(event)
+        filled = with_media_placeholder(event, signal)
+        self.assertEqual(filled.text, "[图片×2]")
+        self.assertEqual(event.message_str, "[图片×2]")
+        self.assertEqual(event.message_obj.message_str, "[图片×2]")
+        # 图片链没被改动。
+        self.assertEqual(len(media_components(event)), 2)
+
+    def test_text_message_untouched(self) -> None:
+        event = FakeEvent("原文本", components=[plain()])
+        signal = _perception().extract(event)
+        self.assertIs(with_media_placeholder(event, signal), signal)
+        self.assertEqual(event.message_str, "原文本")
+
+    def test_empty_without_media_stays_empty(self) -> None:
+        event = FakeEvent("", components=[plain()])
+        signal = _perception().extract(event)
+        self.assertIs(with_media_placeholder(event, signal), signal)
+        # 无媒体无文本 → 仍然是空串，调用方照旧 skip empty_text。
+        self.assertEqual(signal.text, "")
+
+
+class PureImageAggregationTest(unittest.IsolatedAsyncioTestCase):
+    """纯图消息能进聚合器，并合并进同一轮。"""
+
+    async def test_three_pure_images_merge_into_one_round(self) -> None:
+        aggregator = Aggregator(enabled=True, debounce_seconds=0.05, max_wait_seconds=1.0)
+        key = ("s1", "u1")
+        first = FakeEvent("", components=[image()])
+        second = FakeEvent("", components=[image()])
+        third = FakeEvent("", components=[image()])
+        owner_task = asyncio.create_task(aggregator.accept(first, key=key, text=""))
+        await asyncio.sleep(0.01)
+        self.assertFalse(await aggregator.accept(second, key=key, text=""))
+        await asyncio.sleep(0.01)
+        self.assertFalse(await aggregator.accept(third, key=key, text=""))
+        self.assertTrue(await owner_task)
+        # 三张图都进了 owner 的消息链，且只结算一次。
+        self.assertEqual(len(media_components(first)), 3)
+        self.assertTrue(second.stopped)
+        # 合并后文本仍是空串（占位由调用方补），图片由 reconstruct 追加。
+        self.assertEqual(first.message_str, "")
+
+    async def test_text_plus_images_keeps_both(self) -> None:
+        aggregator = Aggregator(enabled=True, debounce_seconds=0.05, max_wait_seconds=1.0)
+        key = ("s1", "u1")
+        owner = FakeEvent("看这两张", components=[plain(), image()])
+        follower = FakeEvent("还有这张", components=[plain(), image()])
+        owner_task = asyncio.create_task(aggregator.accept(owner, key=key, text="看这两张"))
+        await asyncio.sleep(0.01)
+        self.assertFalse(await aggregator.accept(follower, key=key, text="还有这张"))
+        self.assertTrue(await owner_task)
+        self.assertIn("看这两张", owner.message_str)
+        self.assertIn("还有这张", owner.message_str)
+        self.assertEqual(len(media_components(owner)), 2)
+
+
+class AggregationWindowDefaultTest(unittest.TestCase):
+    """窗口默认值放宽（真机图片间隔 16–25s）。"""
+
+    def test_config_defaults(self) -> None:
+        cfg = load_config({})
+        self.assertEqual(cfg.topic.aggregation_max_wait_seconds, 30.0)
+        self.assertEqual(cfg.topic.aggregation_adaptive_max_seconds, 15.0)
+
+    def test_schema_matches_defaults(self) -> None:
+        schema = json.loads(
+            (ROOT / "_conf_schema.json").read_text(encoding="utf-8")
+        )
+        topic = schema["topic"]["items"]
+        self.assertEqual(
+            topic["aggregation_max_wait_seconds"]["default"], 30.0
+        )
+        self.assertEqual(
+            topic["aggregation_adaptive_max_seconds"]["default"], 15.0
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

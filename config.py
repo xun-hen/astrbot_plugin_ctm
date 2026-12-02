@@ -75,11 +75,11 @@ class TopicConfig:
     # 消息聚合（连发合并成一轮）
     aggregation_enabled: bool = True
     aggregation_debounce_seconds: float = 2.0
-    aggregation_max_wait_seconds: float = 12.0
+    aggregation_max_wait_seconds: float = 30.0
     # 自适应防抖：按 (会话, 用户) 最近的发消息间隔调整防抖窗口（v0.5.0）
     aggregation_adaptive_enabled: bool = True
     aggregation_adaptive_min_seconds: float = 0.8
-    aggregation_adaptive_max_seconds: float = 6.0
+    aggregation_adaptive_max_seconds: float = 15.0
     # 话题判定（启发式 + 可选 LLM 兜底）
     judge_enabled: bool = True
     judge_provider_id: str = ""
