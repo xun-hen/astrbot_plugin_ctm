@@ -51,6 +51,16 @@ COMMAND_PREFIXES_DEFAULT: tuple[str, ...] = ("/",)
 #: 插件里已是 `ctm doctor`，只比对前缀会漏判，去前缀后仍被当普通消息建话题
 #: （真机已出现 4 条 `ctm doctor` / `ctm purge` 话题，v0.8.0-preview.3 修正）。
 COMMAND_NAMES_DEFAULT: tuple[str, ...] = ("ctm", "topicweave", "话题织机")
+#: 已知子命令。去前缀后只看首个 token 会误伤提问（「ctm 是什么插件」会被当指令），
+#: 要求第二个 token 落在已知子命令里才算指令（2026-12-02 报告 P3-1）。
+COMMAND_SUBCOMMANDS: frozenset[str] = frozenset(
+    {
+        "status", "doctor", "why", "topics", "memory", "longterm", "export",
+        "replay", "switch", "stale", "purge", "topic", "health", "selfcheck",
+        "check", "自检", "new", "off", "on", "forget", "list", "delete",
+        "mark", "rename", "help", "?", "状态", "清理",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -289,8 +299,12 @@ class Perception:
             return False
         if any(stripped.startswith(prefix) for prefix in self._prefixes):
             return True
-        first = stripped.split()[0].lower() if stripped.split() else ""
-        return first in self._command_names
+        parts = stripped.split()
+        first = parts[0].lower() if parts else ""
+        if first not in self._command_names:
+            return False
+        # 只有一个词（「ctm」）算指令；带参数的必须命中已知子命令，避免误伤提问。
+        return len(parts) == 1 or parts[1].lower() in COMMAND_SUBCOMMANDS
 
     def _is_question(self, text: str) -> bool:
         """判断是否提问。"""

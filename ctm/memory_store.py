@@ -85,6 +85,9 @@ class MemoryStore:
             ) < self._cfg.assertion_confidence_threshold:
                 continue
             if memory_type == MemoryType.EPISODE.value:
+                # 太短的情绪句（「烦死了」「气死我了」）没有信息量，直接不进候选。
+                if len(str(row.get("content", "")).strip()) < 8:
+                    continue
                 salience = float(row.get("emotional_salience", 0.0))
                 threshold = self._cfg.episode_salience_threshold
                 if emotion < -0.3:
@@ -197,12 +200,16 @@ class MemoryStore:
         recency = self._recency(float(row.get("created_at", 0.0) or 0.0), now)
         recall_count = int(row.get("recall_count", 0) or 0)
         corrected = int(row.get("corrected_count", 0) or 0)
-        usage = min(1.0, recall_count / 5.0) * (1.0 / (1.0 + corrected))
+        # usage 必须是**衰减**：被注入越多权重越低，否则同分选手永远霸榜
+        # （真机 42 轮里 38 轮注入同样 4 条，见 2026-12-02 报告 P1-2）。
+        usage = (1.0 / (1.0 + recall_count / 5.0)) * (1.0 / (1.0 + corrected))
         weights = self._cfg.weights
         total = weights.total() or 1.0
+        # 情绪显著性要过相关性门控：纯情绪句（relevance≈0）不能靠 salience 单腿霸榜。
+        salience_gated = salience * (0.3 + 0.7 * relevance)
         score = (
             relevance * weights.relevance
-            + salience * weights.salience
+            + salience_gated * weights.salience
             + recency * weights.recency
             + usage * weights.usage
         ) / total

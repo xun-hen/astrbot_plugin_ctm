@@ -284,7 +284,7 @@ class TopicStateMachine:
         被弹下的节点标记为 `archived`（v0.8.0-preview.3）。历史上这里写的是
         `popped`，但全仓没有任何地方读它，而 `list_topics()` 默认只查
         active/archived —— 结果是回溯一次就有若干条真实话题从状态页、导出以外
-        的入口消失（真机出现 9 条孤儿）。`TopicStatus.POPPED` 仅为兼容旧库保留。
+        的入口消失（真机出现 9 条孤儿）。`TopicStatus.POPPED_LEGACY` 仅作为旧库字符串常量保留。
 
         Args:
             signal: 感知信号（保留以对齐调用约定）。

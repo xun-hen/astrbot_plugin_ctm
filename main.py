@@ -49,6 +49,8 @@ from .ctm.topic_state import TOPIC_STACK_LIMIT, TopicStateMachine
 
 MESSAGE_PRIORITY = 1000
 DECISION_EXTRA = "ctm_decision"
+#: 本轮长期记忆注入的统计，随下一轮 decision_json 落库（召回可观测）。
+LT_RECALL_EXTRA = "ctm_lt_recall"
 
 #: 当前活跃实例。**只给页面 API 用**（重载后路由还指着旧对象，会看到陈旧状态）。
 #: 注意：handler 仍然是类方法，不依赖这个指针（v0.4.0 的坑）。
@@ -325,6 +327,15 @@ class CtmPlugin(Star):
                 logger.info(
                     f"[{PLUGIN_NAME}] 已把 {migrated} 条 popped 话题迁回 archived"
                     "（v0.8.0-preview.1/.2 回溯弹栈留下的孤儿状态）"
+                )
+        try:
+            cleaned = self.store.cleanup_command_topics()
+        except Exception as exc:  # noqa: BLE001 - 清理失败不能拖垮启动
+            logger.warning(f"[{PLUGIN_NAME}] 指令残句话题清理失败：{exc}")
+        else:
+            if cleaned:
+                logger.info(
+                    f"[{PLUGIN_NAME}] 已归档 {cleaned} 条指令残句话题（ctm/doctor 之类）"
                 )
         try:
             pruned = self.store.prune_topic_stacks(TOPIC_STACK_LIMIT)
@@ -807,7 +818,9 @@ class CtmPlugin(Star):
                 sticky_hit=self._pending_sticky.pop(session_id, False),
                 occurred_at=time.time(),
                 old_topic_id=self._pending_old_topic.pop(session_id, None),
-                decision_json=json.dumps(decision.to_dict(), ensure_ascii=False),
+                decision_json=json.dumps(
+                    self._decision_payload(decision, event), ensure_ascii=False
+                ),
                 injected_tokens=decision.estimated_tokens,
                 dropped_json=json.dumps(decision.dropped_items, ensure_ascii=False),
                 topic_transcript=self._transcript(session_id),
@@ -1060,12 +1073,41 @@ class CtmPlugin(Star):
         if not text:
             return
         try:
+            stats = {"chars": len(text), "tokens": max(1, len(text) // 4)}
+            event.set_extra(LT_RECALL_EXTRA, stats)
+            self.diag.lt_recalls += 1
+            self.diag.lt_chars += len(text)
+            log_event(
+                LogCode.LONGTERM_RECALL,
+                session_id=event.unified_msg_origin,
+                chars=stats["chars"],
+                tokens=stats["tokens"],
+            )
+        except Exception:  # noqa: BLE001 - 统计失败不影响注入
+            pass
+        try:
             part = TextPart(text=text).mark_as_temp()
             if req.extra_user_content_parts is None:
                 req.extra_user_content_parts = []
             req.extra_user_content_parts.append(part)
         except Exception:  # noqa: BLE001
             req.system_prompt = f"{req.system_prompt or ''}\n{text}"
+
+    @staticmethod
+    def _decision_payload(decision: TurnDecision, event: AstrMessageEvent) -> dict[str, Any]:
+        """decision_json 的落库版本：带上本轮长期记忆注入统计。
+
+        `_inject_longterm()` 在 llm_request 阶段才知道注入了什么，而 decision 在
+        on_message 就生成了；这里从 event extra 里取回并合并（2026-12-02 报告 P2-2）。
+        """
+        payload = decision.to_dict()
+        try:
+            stats = event.get_extra(LT_RECALL_EXTRA)
+        except Exception:  # noqa: BLE001
+            stats = None
+        if isinstance(stats, dict):
+            payload["lt_recall"] = stats
+        return payload
 
     def _observe_longterm(self, event: AstrMessageEvent, response_text: str) -> None:
         if self.lt is None:

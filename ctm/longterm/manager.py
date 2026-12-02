@@ -44,6 +44,8 @@ _PUNCT_RE = re.compile(r"[\s\W_]+", re.UNICODE)
 _CONFIG_SLOT_RE = re.compile(r"^\s*([a-zA-Z][\w.]*)\s*[=:：]\s*.+")
 # 疑似易过期的事实：配置键=值，或含版本号。
 _STALE_FACT_RE = re.compile(r"(?:[a-zA-Z][\w.]*\s*[=:：]\s*\d|(?:^|\s)v?\d+\.\d+)")
+#: 易过期事实（版本/配置类）的默认存活天数；过期后不再召回（真机五条版本事实互相打脸）。
+FACT_TTL_DAYS = 7.0
 
 ProviderGetter = Callable[[str], Awaitable[Any]]
 
@@ -62,7 +64,14 @@ def _fallback_slot(content: str) -> str:
         等号/冒号前的键名（小写）；不匹配时返回空串。
     """
     match = _CONFIG_SLOT_RE.match((content or "").strip())
-    return match.group(1).lower() if match else ""
+    if match:
+        return match.group(1).lower()
+    # 版本类事实（「ctm v0.8.0 已测」「插件版本 0.7.2」）天然是单值属性：
+    # 没有显式槽位时给一个稳定 key，才能走「同槽位覆盖旧值」而不是五条并存。
+    text = (content or "").strip()
+    if _STALE_FACT_RE.search(text) and re.search(r"版本|已装|安装|升级", text):
+        return "plugin_version" if re.search(r"ctm|插件", text, re.IGNORECASE) else "version"
+    return ""
 
 
 def _looks_stale_fact(content: str) -> bool:
@@ -130,6 +139,54 @@ def _has_negation(text: str) -> bool:
     return any(word in lowered for word in _NEGATION_WORDS)
 
 
+def _negation_contexts(text: str, window: int = 2) -> list[str]:
+    """取否定词前后各 `window` 个字符的片段。"""
+    lowered = (text or "").lower()
+    contexts: list[str] = []
+    for word in _NEGATION_WORDS:
+        start = 0
+        while True:
+            index = lowered.find(word, start)
+            if index < 0:
+                break
+            contexts.append(
+                lowered[max(0, index - window) : index + len(word) + window]
+            )
+            start = index + len(word)
+    return contexts
+
+
+def _negation_flip(old: str, new: str) -> bool:
+    """新旧内容是否在**同一个谓词**上翻转了否定。
+
+    只比"有没有否定词"会把「用户不常喝咖啡，喜欢茶」→「用户喜欢茶」也判成翻转，
+    从而丢掉前半句（2026-12-02 报告 P3-2）。这里要求：与否定词**相邻**（前后 1 个
+    字符内）的 2-gram 在另一句里也出现 —— 即确实是同一个谓词被加了/去了否定，
+    而不是"共享主语"就算翻转。
+    """
+    if _has_negation(old) == _has_negation(new):
+        return False
+    negated, positive = (old, new) if _has_negation(old) else (new, old)
+    shared = _bigrams(positive)
+    if not shared:
+        return False
+    cleaned = _PUNCT_RE.sub("", (negated or "").lower())
+    for word in _NEGATION_WORDS:
+        start = 0
+        while True:
+            index = cleaned.find(word, start)
+            if index < 0:
+                break
+            for position in range(
+                max(0, index - 1),
+                min(len(cleaned) - 1, index + len(word) + 1),
+            ):
+                if cleaned[position : position + 2] in shared:
+                    return True
+            start = index + len(word)
+    return False
+
+
 def _should_overwrite(old: str, new: str) -> bool:
     """合并命中时是否用新内容覆盖旧内容。
 
@@ -141,7 +198,7 @@ def _should_overwrite(old: str, new: str) -> bool:
     """
     if new == old:
         return False
-    if _has_negation(old) != _has_negation(new):
+    if _negation_flip(old, new):
         return True
     if len(new) >= len(old):
         return True
@@ -156,7 +213,12 @@ def _dedupe_hash(
     slot_key: str,
     content: str,
 ) -> str:
-    raw = f"{scope_type}|{scope_id}|{kind}|{slot_key or ''}|{_normalize(content)}"
+    # 有槽位时**不把 content 算进 hash**：槽位就是身份，content 只是当前值，
+    # 换措辞也要落到同一行上覆盖（2026-12-02 报告 P2-1）。
+    if slot_key:
+        raw = f"{scope_type}|{scope_id}|{kind}|{slot_key}"
+    else:
+        raw = f"{scope_type}|{scope_id}|{kind}|{_normalize(content)}"
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
 
 
@@ -470,13 +532,17 @@ class LongTermMemory:
                 or int(existing["evidence_count"]) + 1 >= 2
             ):
                 new_status = "active"
-            self.store.update(
-                str(existing["id"]),
-                evidence_count=int(existing["evidence_count"]) + 1,
-                confidence=new_confidence,
-                importance=max(float(existing["importance"]), candidate.importance),
-                status=new_status,
-            )
+            updates: dict[str, Any] = {
+                "evidence_count": int(existing["evidence_count"]) + 1,
+                "confidence": new_confidence,
+                "importance": max(float(existing["importance"]), candidate.importance),
+                "status": new_status,
+            }
+            # 槽位就是身份：同一槽位的新值直接覆盖（旧行只是上一版的值）。
+            old_content = str(existing.get("content") or "")
+            if slot and old_content != content:
+                updates["content"] = content
+            self.store.update(str(existing["id"]), **updates)
             if new_status != existing["status"]:
                 self.store.audit(
                     memory_id=str(existing["id"]),
@@ -565,7 +631,12 @@ class LongTermMemory:
             "created_at": now,
             "updated_at": now,
             "last_used_at": None,
-            "expires_at": None,
+            # 版本/配置类事实会过期（真机五条版本事实互相打脸，见 2026-12-02 报告 P2-1）。
+            "expires_at": (
+                now + FACT_TTL_DAYS * 86400.0
+                if candidate.kind == "fact" and _looks_stale_fact(content)
+                else None
+            ),
         }
         self.store.insert(row)
         self.store.audit(

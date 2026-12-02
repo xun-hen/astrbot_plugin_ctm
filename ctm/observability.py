@@ -35,6 +35,8 @@ class LogCode(str, Enum):
     STORE_ERROR = "ERROR_STORE"
     ARCHIVE_FAILED = "ERROR_ARCHIVE"
     ARCHIVE_DROPPED = "WARN_ARCHIVE_DROPPED"
+    #: 长期记忆召回（条数/字符数/预估 token/记忆 id），用于回答"到底注入了什么"。
+    LONGTERM_RECALL = "INFO_LONGTERM_RECALL"
 
 
 _Emitter = Callable[[str, Mapping[str, Any]], None]
@@ -98,6 +100,9 @@ class Diag:
     injection_errors: int = 0
     archive_failures: int = 0
     adapter_fallbacks: int = 0
+    #: 长期记忆注入次数与字符数（2026-12-02 报告 P2-2：召回此前完全不可观测）。
+    lt_recalls: int = 0
+    lt_chars: int = 0
     # 入口可观测性：`entries` 与 `decisions` 的差值就是"进来了但没产出决策"的量。
     entries: int = 0
     llm_requests: int = 0
