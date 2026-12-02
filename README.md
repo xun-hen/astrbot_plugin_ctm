@@ -1,6 +1,6 @@
 # 对话认知中枢（Cognitive Turn Manager）
 
-> **状态：v0.7.3（稳定版，市场/默认分支装到的就是这个版本）**。长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、
+> **状态：v0.8.5（正式版，市场/默认分支装到的就是这个版本）**。长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、
 > 关系状态与异步归档已实现；`on_message → on_llm_request → on_llm_response`
 > 全链路可用，默认配置即可工作，核心零第三方依赖。
 >
@@ -28,7 +28,7 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 | 人格模式 | daily / comfort / playful / serious，由情绪、张力与粘性命中决定 |
 | 单点注入 | 全插件只在 `on_llm_request` 追加一次，注入量有上限、有日志 |
 | 异步归档 | 单 worker 串行写 SQLite，失败重试并落 `archive_failures` |
-| 可视化页面 | 插件详情页「运行状态」：核心指标、生效配置、聚合进行中、最近决策/话题/记忆、健康检查（只读） |
+| 可视化页面 | 插件详情页「运行状态」：核心指标、生效配置、聚合进行中、最近决策/话题/记忆、健康检查；长期记忆可标过期/删除（仅管理员，预览版起） |
 | 可管理 | `/ctm` 命令 + `memory_search / memory_save / memory_forget` 工具 |
 | 自检 | `/ctm doctor` + 状态页红条：白名单 / handler 绑定 / 入口心跳 / DB / 版本一屏看清 |
 | 可回退 | `basic.enabled=false` 完全停用；长期记忆可单独关闭 |
@@ -41,13 +41,13 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 
 要求 AstrBot `>= 4.26`，Python 3.10+。
 
-## 预览版（v0.8.0-preview.3，未发布市场）
+### 预览分支（可能领先于本版）
 
-稳定版 `v0.7.3` 之后的功能都在 **`preview` 分支**上预览，**没有发布到插件市场**；从市场
-或裸仓库地址 `https://github.com/xun-hen/astrbot_plugin_ctm` 装到的仍是稳定版（`v0.7.3`
-与 `v0.7.2` 代码相同，只是补了本 README 的预览版说明）。
+> 本版 `v0.8.5` 就是原先 `v0.8.0-preview.3` 的内容转正。后续修复继续在 **`preview` 分支**
+> 迭代（未发布市场），需要尝鲜按下面的方式装；从市场或裸仓库地址装到的就是本版 `v0.8.5`。
 
-面板 → 插件 → **从链接安装**，把**完整链接**粘进去，下面两条任选一条：
+**安装 / 升级（AstrBot 4.29.x 实测）**：面板 → 插件 → **从链接安装**，把**完整链接**粘进去，
+下面两条任选一条：
 
 ```
 https://github.com/xun-hen/astrbot_plugin_ctm/tree/preview
@@ -57,12 +57,18 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
 已经装过本插件也**不用先卸载**：AstrBot 会先把包解到临时目录，确认同名插件后**原地替换并备份**，
 `data/plugin_data/astrbot_plugin_ctm/` 里的数据库与记忆不受影响。
 
-- **链接必须粘全**；只粘半截（如 `https://github.com/xun-hen/astrbo`）会弹「请输入有效的 Git 仓库链接」。
-- 裸仓库地址（不带 `/tree/preview`、也不是 zip）装到的是稳定版。
-- 想回到稳定版：把同一入口换成 `…/tree/main` 或 `…/archive/refs/heads/main.zip` 即可。
-- 预览版相对本版新增：回溯弹栈接线、会话缓存 LRU、话题栈上限、长话题分块摘要、记忆适配器
-  （sqlite / living_memory / memory_companion）、新建对话保留 `persona_id`、召回移入线程池、
-  状态页支持标过期/删除长期记忆、CI；细节见 `preview` 分支的 `CHANGELOG.md`。
+注意：
+
+- **链接必须粘全**。只粘半截（如 `https://github.com/xun-hen/astrbo`）会被面板拒绝并弹
+  「请输入有效的 Git 仓库链接」；手机输入框会横向滚动，看起来填满了其实被截断。
+- 裸仓库地址 `https://github.com/xun-hen/astrbot_plugin_ctm`（不带 `/tree/preview`、也不是 zip）
+  装到的是稳定版 `v0.7.2`。
+- 不要用 `POST /api/v1/plugins/{id}/update` 升级预览版：不带 `download_url` 时它拉默认分支 `main`，
+  等于把已装的预览版降回稳定版。
+- `preview` 分支的版本号会继续增长（下一版起 `v0.8.6`）；市场以本 README 对应的 `v0.8.5` 为准。
+- 预览版相对 v0.7.2 的改动：回溯弹栈、会话缓存 LRU、长话题分块摘要、记忆适配器
+  （sqlite/living_memory/memory_companion）、新建对话保留 `persona_id`、召回移入线程池、
+  状态页支持标过期/删除长期记忆、CI。遇到问题请回报，`main` 仍保持稳定版。
 
 ## 配置要点
 
@@ -183,7 +189,7 @@ python tests/eval_topic_detection.py --db ~/.astrbot/data/data_v4.db
 | 第三方依赖 | 无，纯标准库（SQLite 用内置） |
 | 页面 | 需要支持 `astrbot.api.web` 的版本；不支持时页面后端自动降级，`/ctm doctor` 仍可用 |
 | 同装冲突 | **不要**与 `astrbot_plugin_msg_aggregator` / `astrbot_plugin_topic_router_pro` 同装：三者都抢 `priority=1000`，会互相抢占事件、重复判定 |
-| 装完第一步 | 发 `/ctm doctor`，六项全 `ok` 才算真正生效（白名单是最容易漏的一项） |
+| 装完第一步 | 发 `/ctm doctor`，**没有 `[XX]`** 才算真正生效（6 固定项 + 会话内可选第 7 项；白名单是最容易漏的一项） |
 
 ## 常见坑（上架前必读）
 
@@ -198,7 +204,7 @@ python tests/eval_topic_detection.py --db ~/.astrbot/data/data_v4.db
 | 数据库在网络盘/无写权限 | 时好时坏、`database is locked` | `basic.db_path` 指到本地可写目录 |
 | AstrBot < 4.26 | 页面打不开 | 升级；命令能力不受影响 |
 
-装完第一件事：`/ctm doctor`，六项全 `ok` 才算生效。
+装完第一件事：`/ctm doctor`，没有 `[XX]` 才算生效。
 
 ## 排障
 

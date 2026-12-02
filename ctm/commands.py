@@ -8,6 +8,7 @@ from typing import Any
 
 from . import selfcheck
 from .bindings import describe as describe_binding
+from .bounded import bounded_add
 from .injection import InjectionBuilder
 from .observability import LogCode, log_event
 
@@ -134,7 +135,7 @@ class CtmCommands:
             return "已忘记当前话题，下一条消息将重新建档。"
         if action in {"off", "on"}:
             if action == "off":
-                plugin._topic_disabled.add(session_id)  # noqa: SLF001
+                bounded_add(plugin._topic_disabled, session_id)  # noqa: SLF001
                 return "本会话已关闭自动话题判定（长期记忆不受影响）。"
             plugin._topic_disabled.discard(session_id)  # noqa: SLF001
             return "本会话已恢复自动话题判定。"

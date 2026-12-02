@@ -1,7 +1,7 @@
 """memory_companion 适配器（可选）。
 
 memory_companion 通过事件/工具读写记忆包，接口与 LivingMemory 不同：
-它更接近"注入包"而不是"长期存储"，因此这里只对接其公开的读写工具，
+它更接近"注入包"而不是"长期存储"，因此这里只对接其公开的读写方法，
 不复制它的内部表结构。
 
 与 LivingMemory 相同的硬约束：不 import 对方、不假设对方已加载、
@@ -13,10 +13,28 @@ from __future__ import annotations
 from typing import Any
 
 from ..memory_store import RecallItem
+from ._discovery import build_recall_items, call_first, find_star_plugin
+from .base import AdapterUnavailable
+
+PLUGIN_NAMES = ("astrbot_plugin_memory_companion", "memory_companion")
+SAVE_METHODS = (
+    "save_memory",
+    "add_memory",
+    "remember",
+    "upsert_memory",
+    "write_memory",
+)
+RECALL_METHODS = (
+    "search_memory",
+    "recall_memory",
+    "query_memory",
+    "get_relevant_memory",
+    "recall",
+)
 
 
 class MemoryCompanionAdapter:
-    """通过 memory_companion 的工具读写记忆。"""
+    """通过 memory_companion 的公开方法读写记忆。"""
 
     name = "memory_companion"
 
@@ -31,14 +49,8 @@ class MemoryCompanionAdapter:
         self._store = store
 
     def _find_plugin(self) -> Any | None:
-        """查找 memory_companion 插件实例。
-
-        Returns:
-            实例或 None。
-
-        TODO(v0.3): 与 LivingMemoryAdapter 共用查找策略（v0.3 抽到 adapters 包内）。
-        """
-        raise NotImplementedError("v0.3: MemoryCompanionAdapter._find_plugin")
+        """查找 memory_companion 插件实例；未安装返回 None。"""
+        return find_star_plugin(self._context, PLUGIN_NAMES)
 
     async def save_summary(
         self,
@@ -49,46 +61,48 @@ class MemoryCompanionAdapter:
     ) -> None:
         """把摘要写入对方的记忆包。
 
-        Args:
-            session_id: 会话键。
-            topic: 话题标题。
-            summary: 摘要正文。
-            meta: 附加信息。
-
-        Returns:
-            None。
-
         Raises:
             AdapterUnavailable: 插件缺失或调用失败。
-
-        TODO(v0.3): 走对方公开工具；失败包装。
         """
-        raise NotImplementedError("v0.3: MemoryCompanionAdapter.save_summary")
+        target = self._find_plugin()
+        if target is None:
+            raise AdapterUnavailable("memory_companion 插件未加载")
+        text = f"{topic}：{summary}" if topic else summary
+        await call_first(target, SAVE_METHODS, text)
 
     async def recall(self, session_id: str, query: str, limit: int) -> list[RecallItem]:
         """从对方记忆包召回。
 
-        Args:
-            session_id: 会话键。
-            query: 查询文本。
-            limit: 上限。
-
-        Returns:
-            候选列表。
-
         Raises:
             AdapterUnavailable: 插件缺失或调用失败。
-
-        TODO(v0.3): 映射成 RecallItem；外部 score 不可信时统一置 0。
         """
-        raise NotImplementedError("v0.3: MemoryCompanionAdapter.recall")
+        target = self._find_plugin()
+        if target is None:
+            raise AdapterUnavailable("memory_companion 插件未加载")
+        raw = None
+        for args, kwargs in (
+            ((query,), {"limit": limit}),
+            ((query, limit), {}),
+            ((query,), {}),
+        ):
+            try:
+                raw = await call_first(target, RECALL_METHODS, *args, **kwargs)
+                break
+            except AdapterUnavailable:
+                continue
+        if raw is None:
+            raise AdapterUnavailable("memory_companion 召回方法不可用")
+        return build_recall_items(raw, limit)
 
     async def health(self) -> bool:
-        """探活。
-
-        Returns:
-            可用返回 True。
-
-        TODO(v0.3): 捕获所有异常返回 False。
-        """
-        raise NotImplementedError("v0.3: MemoryCompanionAdapter.health")
+        """探活：插件存在且读写方法可调用返回 True。"""
+        try:
+            target = self._find_plugin()
+            if target is None:
+                return False
+            return any(
+                callable(getattr(target, name, None))
+                for name in (*SAVE_METHODS, *RECALL_METHODS)
+            )
+        except Exception:  # noqa: BLE001
+            return False

@@ -23,6 +23,8 @@ BACKOFF_BASE = 0.5
 TURN_LOGS_RETENTION_SECONDS = 30 * 86400
 #: 距上次清理至少这么久才再清一次；上次清理时间持久化在 plugin_meta，重载不归零。
 TURN_LOGS_PURGE_INTERVAL_SECONDS = 24 * 3600
+#: 单块对话最多这么多字；超过就分块摘要再合并（避免超长话题丢早期细节）。
+SUMMARY_CHUNK_CHARS = 3000
 
 _ASSERTION_TEMPLATES = (
     ("我喜欢", 0.85),
@@ -179,19 +181,9 @@ class Archiver:
             transcript = f"用户：{job.user_text[:500]}" if job.user_text else ""
         summary = self._fallback_summary(title, transcript)
         if self._summarizer is not None and transcript:
-            prompt = build_summary_prompt(title, transcript)
-            try:
-                generated = await self._summarizer(prompt, job.session_id)
-            except TypeError:
-                # 兼容只接受一个参数的旧回调
-                try:
-                    generated = await self._summarizer(prompt)
-                except Exception:  # noqa: BLE001
-                    generated = ""
-            except Exception:  # noqa: BLE001
-                generated = ""
-            if isinstance(generated, str) and len(generated.strip()) >= 40:
-                summary = generated.strip()[:1200]
+            generated = await self._generate_summary(title, transcript, job.session_id)
+            if generated:
+                summary = generated
         self._store.update_topic(topic_id, summary=summary)
         # 标题若仍是"消息截断"（如 `cat /etc/resolv …`）或命令文本，用摘要回填一个
         # 可读标题（问题 10）。
@@ -202,6 +194,47 @@ class Archiver:
             job.session_id, topic_id, summary, job.turn_id, importance=0.8
         )
         return summary
+
+    async def _generate_summary(self, title: str, transcript: str, session_id: str) -> str:
+        """生成摘要；超长对话先分块摘要、再合并（避免早期细节丢失）。"""
+        chunks = _split_chunks(transcript)
+        if len(chunks) <= 1:
+            generated = await self._call_summarizer(
+                build_summary_prompt(title, transcript), session_id
+            )
+            return generated.strip()[:1200] if len(generated.strip()) >= 40 else ""
+        partials: list[str] = []
+        for index, chunk in enumerate(chunks, start=1):
+            part = await self._call_summarizer(
+                build_summary_prompt(f"{title}（片段 {index}/{len(chunks)}）", chunk),
+                session_id,
+            )
+            if len(part.strip()) >= 20:
+                partials.append(part.strip())
+        if not partials:
+            return ""
+        if len(partials) == 1:
+            return partials[0][:1200]
+        merged = await self._call_summarizer(
+            build_merge_prompt(title, partials), session_id
+        )
+        if len(merged.strip()) >= 40:
+            return merged.strip()[:1200]
+        return "\n".join(partials)[:1200]
+
+    async def _call_summarizer(self, prompt: str, session_id: str = "") -> str:
+        """调用摘要回调，兼容只接受一个参数的旧签名；失败返回空串。"""
+        if self._summarizer is None:
+            return ""
+        try:
+            try:
+                result = await self._summarizer(prompt, session_id)
+            except TypeError:
+                # 兼容只接受一个参数的旧回调
+                result = await self._summarizer(prompt)  # type: ignore[misc]
+        except Exception:  # noqa: BLE001 - 摘要失败由调用方回退规则摘要
+            return ""
+        return str(result or "")
 
     @staticmethod
     def _fallback_summary(title: str, transcript: str) -> str:
@@ -313,6 +346,31 @@ def build_summary_prompt(title: str, transcript: str) -> str:
         + "\n\n请按系统提示的四段结构输出摘要。"
     )
     return header + body
+
+
+def build_merge_prompt(title: str, partials: list[str]) -> str:
+    """把多段分块摘要拼成"合并成四段式"的 prompt（模块级，便于单测）。"""
+    header = f"话题标题：{title or '（未命名）'}\n"
+    body = (
+        "以下是同一段长对话按时间顺序分块生成的摘要片段，请合并成**一段**四段式摘要"
+        "（在解决什么 / 已确认的结论与参数 / 未完成事项 / 踩过的坑），"
+        "保留所有具体信息（文件名、配置项、数字、版本号），不要重复、不要编造。\n\n"
+        + "\n\n".join(
+            f"【片段 {index}】\n{text}" for index, text in enumerate(partials, start=1)
+        )
+        + "\n\n只输出合并后的摘要正文。"
+    )
+    return header + body
+
+
+def _split_chunks(text: str, size: int = SUMMARY_CHUNK_CHARS) -> list[str]:
+    """把长文本按固定长度切块（供分块摘要）。"""
+    value = text or ""
+    if not value:
+        return []
+    if len(value) <= size:
+        return [value]
+    return [value[index : index + size] for index in range(0, len(value), size)]
 
 
 def _clip_title(text: str, limit: int = 24) -> str:

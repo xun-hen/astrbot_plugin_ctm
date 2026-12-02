@@ -46,6 +46,11 @@ POSITIVE_WORDS: tuple[str, ...] = (
 )
 
 COMMAND_PREFIXES_DEFAULT: tuple[str, ...] = ("/",)
+#: 本插件注册的指令名（含别名）。
+#: AstrBot 的 waking_check 在进入插件前就把唤醒前缀剥掉了，`/ctm doctor` 到
+#: 插件里已是 `ctm doctor`，只比对前缀会漏判，去前缀后仍被当普通消息建话题
+#: （真机已出现 4 条 `ctm doctor` / `ctm purge` 话题，v0.8.0-preview.3 修正）。
+COMMAND_NAMES_DEFAULT: tuple[str, ...] = ("ctm", "topicweave", "话题织机")
 
 
 @dataclass(frozen=True)
@@ -98,15 +103,18 @@ class Perception:
         self,
         cfg: TopicConfig,
         command_prefixes: Sequence[str] = COMMAND_PREFIXES_DEFAULT,
+        command_names: Sequence[str] = COMMAND_NAMES_DEFAULT,
     ) -> None:
         """初始化并预编译粘性正则；坏正则跳过，不影响启动。
 
         Args:
             cfg: 话题配置。
             command_prefixes: 指令前缀。
+            command_names: 指令名（用于识别被框架剥掉前缀后的指令消息）。
         """
         self._cfg = cfg
         self._prefixes = tuple(command_prefixes)
+        self._command_names = tuple(name.lower() for name in command_names if name)
         self._sticky_regexes: list[re.Pattern[str]] = []
         for pattern in cfg.sticky_regex:
             try:
@@ -198,11 +206,20 @@ class Perception:
         return bool(hits), tuple(hits)
 
     def _looks_like_command(self, text: str) -> bool:
-        """判断是否指令消息。"""
+        """判断是否指令消息。
+
+        两种命中方式：
+        1. 文本以配置的前缀开头（`/ctm status`）；
+        2. 框架已剥掉唤醒前缀，首个 token 就是本插件的指令名
+           （`ctm status` / `topicweave ...`），见 `COMMAND_NAMES_DEFAULT`。
+        """
         stripped = (text or "").lstrip()
         if not stripped:
             return False
-        return any(stripped.startswith(prefix) for prefix in self._prefixes)
+        if any(stripped.startswith(prefix) for prefix in self._prefixes):
+            return True
+        first = stripped.split()[0].lower() if stripped.split() else ""
+        return first in self._command_names
 
     def _is_question(self, text: str) -> bool:
         """判断是否提问。"""

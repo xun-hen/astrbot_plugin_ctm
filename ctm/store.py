@@ -75,6 +75,80 @@ class Store:
                     time.sleep(0.2 * (attempt + 1))
             self._conn = conn
             self.migrate()
+        # 数据迁移要在锁外调用（migrate_popped_topics 自己加锁）。
+        try:
+            self.migrate_popped_topics()
+        except sqlite3.Error:
+            pass
+
+    def migrate_popped_topics(self) -> int:
+        """把历史上被错误置为 `popped` 的话题迁回 `archived`（幂等）。
+
+        v0.8.0-preview.1/.2 的回溯弹栈会写 `popped`，但没有任何读取方，且
+        `list_topics()` 默认只查 active/archived，导致这些真实话题在状态页和
+        `/ctm topics` 里凭空消失（真机 9 条）。这里一次性改回 `archived`。
+
+        Returns:
+            被迁移的行数。
+        """
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute(
+                "UPDATE topics SET status = 'archived' WHERE status = 'popped'"
+            )
+            conn.commit()
+            return int(cursor.rowcount or 0)
+
+    def max_topic_stack_depth(self) -> int:
+        """返回所有会话里最深的话题栈层数（自检用）。"""
+        with self._lock:
+            row = self._require().execute(
+                "SELECT COALESCE(MAX(c), 0) AS depth FROM "
+                "(SELECT COUNT(*) AS c FROM topic_stack GROUP BY session_id)"
+            ).fetchone()
+        return int(row["depth"] or 0) if row is not None else 0
+
+    def prune_topic_stacks(self, limit: int) -> int:
+        """把每个会话的话题栈裁到最近 `limit` 层，返回删除的行数。
+
+        软切只压栈不出栈，旧库可能已经堆到十几层；`load()` 会在内存里截断，
+        但库里的行要等下一次保存才收敛。启动时先裁一次，`/ctm doctor` 的栈深
+        才不会一直报超限。
+
+        Args:
+            limit: 每个会话保留的最大层数。
+
+        Returns:
+            删除的行数。
+        """
+        if limit < 1:
+            return 0
+        removed = 0
+        with self._lock:
+            conn = self._require()
+            sessions = conn.execute(
+                "SELECT session_id FROM topic_stack GROUP BY session_id HAVING COUNT(*) > ?",
+                (int(limit),),
+            ).fetchall()
+            for row in sessions:
+                session_id = row["session_id"]
+                keep = [
+                    item["topic_id"]
+                    for item in conn.execute(
+                        "SELECT topic_id FROM topic_stack WHERE session_id = ? "
+                        "ORDER BY position DESC LIMIT ?",
+                        (session_id, int(limit)),
+                    ).fetchall()
+                ]
+                placeholders = ",".join("?" for _ in keep)
+                cursor = conn.execute(
+                    f"DELETE FROM topic_stack WHERE session_id = ? "
+                    f"AND topic_id NOT IN ({placeholders})",
+                    (session_id, *keep),
+                )
+                removed += int(cursor.rowcount or 0)
+            conn.commit()
+        return removed
 
     def migrate(self) -> None:
         """按 `PRAGMA user_version` 应用 DDL（逐版本迁移，幂等）。"""
@@ -263,9 +337,14 @@ class Store:
         session_id: str,
         *,
         limit: int = 10,
-        statuses: Sequence[str] = ("active", "archived"),
+        statuses: Sequence[str] = ("active", "archived", "popped"),
     ) -> list[dict[str, Any]]:
-        """列出会话的最近话题。"""
+        """列出会话的最近话题。
+
+        默认带上 `popped`：旧版本回溯时写过这个状态而没有任何读取方，若不让它
+        出现在列表里，被回溯弹下的话题就会从状态页/`/ctm topics` 里消失
+        （v0.8.0-preview.3 起新数据不再写 `popped`，这里只为兼容旧库）。
+        """
         statuses = tuple(statuses)
         if not statuses:
             return []

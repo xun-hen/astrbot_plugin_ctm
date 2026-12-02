@@ -1,0 +1,27 @@
+name: tests
+
+on:
+  push:
+    branches: [main, preview]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  unittest:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 静态检查（语法 + 配置 schema）
+        run: |
+          python -m compileall -q .
+          python -m json.tool _conf_schema.json > /dev/null
+
+      - name: 单元测试（纯标准库子集）
+        # 无 AstrBot 运行时：约 20 项接线层用例会 skip，其余必须全绿。
+        run: python -m unittest discover -s tests -p "test_*.py"

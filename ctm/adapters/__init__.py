@@ -17,7 +17,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...config import AdapterConfig
+from ...config import (
+    BACKEND_LIVING_MEMORY,
+    BACKEND_MEMORY_COMPANION,
+    AdapterConfig,
+)
+from ..observability import LogCode, log_event
 from .base import AdapterUnavailable, MemoryAdapter
 from .living_memory_adapter import LivingMemoryAdapter
 from .memory_companion_adapter import MemoryCompanionAdapter
@@ -29,12 +34,13 @@ __all__ = [
     "SQLiteAdapter",
     "LivingMemoryAdapter",
     "MemoryCompanionAdapter",
+    "build_adapter",
     "create_adapter",
 ]
 
 
-def create_adapter(cfg: AdapterConfig, store: Any, context: Any = None) -> MemoryAdapter:
-    """按配置创建适配器。
+def build_adapter(cfg: AdapterConfig, store: Any, context: Any = None) -> MemoryAdapter:
+    """按配置构造适配器（不探测健康，外部后端首次调用失败时再回退）。
 
     Args:
         cfg: 适配器配置。
@@ -42,13 +48,44 @@ def create_adapter(cfg: AdapterConfig, store: Any, context: Any = None) -> Memor
         context: AstrBot Context（外部适配器需要）。
 
     Returns:
-        可用的 MemoryAdapter；外部后端不可用时返回 SQLiteAdapter。
-
-    TODO(v0.1):
-        1. backend == sqlite → SQLiteAdapter；
-        2. living_memory / memory_companion → 构造后 `await health()` 探测；
-        3. 探测失败且 fallback_sqlite → SQLiteAdapter + WARN_ADAPTER_FALLBACK；
-        4. 探测失败且未开回退 → 仍返回 SQLiteAdapter（文档 §3.8 的"保证不崩"），
-           但把配置有效性标为 false（由 /ctm health 展示）。
+        构造好的适配器；sqlite 或未知 backend 返回 `SQLiteAdapter`。
     """
-    raise NotImplementedError("v0.1: create_adapter")
+    if cfg.backend == BACKEND_LIVING_MEMORY:
+        return LivingMemoryAdapter(context, store)
+    if cfg.backend == BACKEND_MEMORY_COMPANION:
+        return MemoryCompanionAdapter(context, store)
+    return SQLiteAdapter(store)
+
+
+async def create_adapter(
+    cfg: AdapterConfig, store: Any, context: Any = None
+) -> MemoryAdapter:
+    """按配置创建适配器并探测健康；外部后端不可用时回退 SQLite。
+
+    Args:
+        cfg: 适配器配置。
+        store: SQLite 持久层（回退用）。
+        context: AstrBot Context（外部适配器需要）。
+
+    Returns:
+        可用的 MemoryAdapter。本函数不抛异常。
+    """
+    adapter = build_adapter(cfg, store, context)
+    if isinstance(adapter, SQLiteAdapter):
+        return adapter
+    try:
+        healthy = bool(await adapter.health())
+    except Exception:  # noqa: BLE001 - 探测失败按不可用处理
+        healthy = False
+    if healthy:
+        return adapter
+    try:
+        log_event(
+            LogCode.ADAPTER_FALLBACK,
+            backend=cfg.backend,
+            reason="health_failed",
+            fallback=cfg.fallback_sqlite,
+        )
+    except Exception:  # noqa: BLE001
+        pass
+    return SQLiteAdapter(store)

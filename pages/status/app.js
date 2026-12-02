@@ -258,12 +258,43 @@ function renderMemories(data) {
       cell(content || "–", "wrap"),
       cell(String(row.importance ?? "–"))
     );
+    const actions = document.createElement("td");
+    actions.className = "actions";
+    if (row.id) {
+      const staleBtn = document.createElement("button");
+      staleBtn.type = "button";
+      staleBtn.className = "link";
+      staleBtn.textContent = "标过期";
+      staleBtn.addEventListener("click", () =>
+        writeAction("longterm/stale", { id: row.id }, "已标为过期（不再注入）")
+      );
+      const delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "link danger";
+      delBtn.textContent = "删除";
+      delBtn.addEventListener("click", () => {
+        if (!window.confirm("确定删除这条长期记忆？删除后不可恢复。")) return;
+        writeAction("longterm/delete", { id: row.id }, "已删除");
+      });
+      actions.append(staleBtn, delBtn);
+    }
+    tr.append(actions);
     el.memoryRows.appendChild(tr);
   }
   if (data.enabled === false) {
     el.memoryEmpty.textContent = "长期记忆未启用";
   }
   toggleEmpty(el.memoryEmpty, items.length > 0);
+}
+
+async function writeAction(name, body, okText) {
+  try {
+    await apiPost(name, body);
+    el.live.textContent = okText || "已更新";
+    await loadAll();
+  } catch (error) {
+    setFatal(`操作失败：${error && error.message ? error.message : error}`);
+  }
 }
 
 function renderHealth(data) {
@@ -283,6 +314,13 @@ async function apiGet(name, params) {
     throw new Error("页面 bridge 不可用（请从 AstrBot 插件页打开）");
   }
   return bridge.apiGet(name, params);
+}
+
+async function apiPost(name, body) {
+  if (!bridge || typeof bridge.apiPost !== "function") {
+    throw new Error("页面 bridge 不支持写操作（请从 AstrBot 插件页打开）");
+  }
+  return bridge.apiPost(name, body || {});
 }
 
 async function loadAll() {

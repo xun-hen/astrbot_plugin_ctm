@@ -1,7 +1,7 @@
 # 测试流程手册（CTM）
 
 > 目标：**任何一层改动都能用同一套流程验证**，避免"改了没测 / 测了没验真机 / 验了没看数据"。
-> 对应插件 **v0.7.3**（HEAD 见 `git log`）。
+> 对应插件 **v0.8.5**（HEAD 见 `git log`）。
 > 关联文档：[README.md](../README.md)、[排障手册](TROUBLESHOOTING.md)、[设计说明](DESIGN.md)、
 > [tests/README.md](../tests/README.md)。
 
@@ -12,9 +12,9 @@
 | 层 | 名称 | 做什么 | 耗时 | 通过标准 | 失败怎么办 |
 | --- | --- | --- | --- | --- | --- |
 | **L0** | 静态检查 | 语法 + 配置 schema | <10s | `compileall` / `json.tool` 无输出 | 修语法/JSON |
-| **L1** | 单元测试 | 全量 138 项 | 6s（纯标准库）/ 10–180s（带 AstrBot） | `Ran 138 tests ... OK` | 单跑失败用例定位 |
+| **L1** | 单元测试 | 全量 151 项 | 6s（纯标准库）/ 10–180s（带 AstrBot） | `Ran 151 tests ... OK` | 单跑失败用例定位 |
 | **L2** | 功能验收 | 逐条功能用例（本地/探针） | 20–40min | 第 4 节用例全绿 | 按下表"失败排查" |
-| **L3** | 真机部署验收 | 发布 → update → `/ctm doctor` | 10min | 自检 6/6 + 版本一致 | 见 HANDOVER §0.10 |
+| **L3** | 真机部署验收 | 发布 → update → `/ctm doctor` | 10min | 自检 0 个 `[XX]` + 版本一致 | 见 HANDOVER §0.10 |
 | **L4** | 故障注入 | 模拟 provider 挂/DB 锁/白名单缺失 | 15min | 降级但不阻塞回复 | 第 6 节 |
 | **L5** | 24h 观察 | 看真机计数与数据 | 24h | 第 7 节阈值内 | 回滚（第 10 节） |
 
@@ -44,7 +44,7 @@ APP="C:/Users/Administrator/AppData/Local/AstrBot/backend/app"
 | --- | --- | --- | --- |
 | Python | 3.12.12（AstrBot 自带） | 同 | 只用标准库，零第三方依赖 |
 | AstrBot | **4.26.5** | **4.29.4** | `astrbot_version: ">=4.26"` |
-| 插件版本 | v0.7.3 | 以市场为准 | 发版必须 bump `metadata.yaml` |
+| 插件版本 | v0.8.5 | 以市场为准 | 发版必须 bump `metadata.yaml` |
 | DB schema | `user_version=2` | 同（迁移自动） | v0.6.1 起有 `plugin_meta` 表 |
 
 ### 1.3 凭据（**绝不进仓库**）
@@ -84,7 +84,7 @@ cd "$CTM"
 PYTHONPATH="$WS;$APP" "$PY" -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：`Ran 138 tests in ... OK`。
+**期望**：`Ran 151 tests in ... OK`。
 
 ### 3.2 纯标准库子集（无 AstrBot 时，CI 用）
 
@@ -113,12 +113,13 @@ PYTHONPATH="$WS" "$PY" -m unittest tests.test_archiver_summary -v    # 摘要链
 | `test_adaptive.py` | 自适应防抖窗口学习 |
 | `test_topic_features.py` | 消息聚合、启发式判定各分支 |
 | `test_archiver_summary.py` | 四段式摘要、整段 transcript、回填 |
-| `test_selfcheck.py` | 六项自检判定 |
+| `test_selfcheck.py` | 自检判定（6 固定项 + 1 可选会话项） |
 | `test_entry_and_fallback.py` | 入口/兜底/注入端到端（需 AstrBot） |
 | `test_v060_improvements.py` | 相似度、stale、fallback slot、召回切分、episode、标题回填、清理持久化 |
 | `test_v070_improvements.py` | 短消息上下文、同义合并、测试会话清理、`/ctm why`、共享预算 |
 | `test_v071_fixes.py` | 合并覆盖旧值、purge 管理员门、标题标点收尾、兜底 Overlap |
 | `test_v072_fixes.py` | 历史脏标题启动回填（幂等）、合并覆盖护栏（简略新句不冲掉更全旧句） |
+| `test_v080_features.py` | 长话题分块摘要、记忆适配器（sqlite/外部/工厂回退）、回溯弹栈、会话缓存上限 |
 
 ### 3.4 定位失败
 
@@ -181,14 +182,14 @@ PYTHONPATH="$WS;$APP" "$PY" -m unittest tests.test_v070_improvements.SimilarMerg
 
 | # | 用例 | 期望 |
 | --- | --- | --- |
-| E1 | `/ctm doctor` | 六项全 `[OK]` |
+| E1 | `/ctm doctor` | 6 固定项全 `[OK]`：**消息入口 / 全局白名单 / handler 绑定 / 数据库 / 消息聚合 / 版本**；会话内另加第 7 项**本会话**（该会话执行过 `/ctm topic off` 时为 `[!!]`）|
 | E2 | `/ctm why` | 显示上一轮动作/相似度/来源/理由 |
 | E3 | `/ctm status` | 话题栈、关系、预算、长期记忆统计 |
 | E4 | `/ctm purge <前缀>` | 前缀 <4 字报错；合法前缀返回删除行数 |
 | E5 | `/ctm export` | 私有会话可用；群聊非管理员被拒 |
 | E6 | `/ctm replay <turn_id>` | 回放该轮决策 |
 | E7 | `/topicweave` 别名 | 与 `/ctm` 等价 |
-| E8 | 页面 | 顶部自检红条 + 六项 + 聚合窗口 + 最近决策 |
+| E8 | 页面 | 顶部自检红条 + 自检项清单（页面 API 无会话上下文，为 6 固定项）+ 聚合窗口 + 最近决策 |
 
 ### F. 生命周期
 
@@ -208,7 +209,7 @@ PYTHONPATH="$WS;$APP" "$PY" -m unittest tests.test_v070_improvements.SimilarMerg
 2. `git push origin main`（**不要**推 `docs/HANDOVER.md`）。
 3. 用户在 `cloud.astrbot.app` **发布新版本**（AI 无法代登录）。
 4. 真机（面板或 OpenAPI）点更新 / 调 `update` 接口。
-5. 重载后跑 `/ctm doctor`，**6/6 全绿**才算成功。
+5. 重载后跑 `/ctm doctor`，按 §5.2 的**两级通过标准**判定（**发版门槛 = 0 个 `[XX]`**）。
 
 ### 5.2 OpenAPI 巡检
 
@@ -226,7 +227,12 @@ curl -s -H "Authorization: Bearer $K" \
   "$B/api/v1/plugins/extensions/astrbot_plugin_ctm/overview"
 ```
 
-**通过标准**：`version` = 本次发版号；selfcheck `ok:true`；`install_method` 与预期一致。
+**通过标准**（两级，§5.1 与本处引用同一口径）：
+
+- **① 发版门槛**：`version` = 本次发版号；`install_method` 与预期一致；selfcheck `ok:true`，即 **0 个 `[XX]`**。
+- **② 理想状态**：全部项为 `[OK]`（`[!!]` / `[--]` / `[XX]` 均为 0）。
+
+> `ok` 只统计 `[XX]`（`selfcheck.py`：`ok = counts[LEVEL_ERROR] == 0`）。`[!!]` 警告**不算失败但必须逐条记录**（典型：消息聚合异常、AstrBot 版本偏低、本会话已 `/ctm topic off`）。
 
 ### 5.3 失败处理
 
@@ -307,7 +313,9 @@ SELECT DISTINCT session_id FROM sessions WHERE session_id LIKE '%probe%';
 | v0.7.0 | 短消息上下文、同义合并、`/ctm why`、`/ctm purge`、共享预算 | B5、D3、E2/E4、D5、L1 全量 |
 | v0.7.1 | 合并覆盖旧值、purge 管理员门、标题标点收尾、兜底 Overlap | D3、E4、C2、B3、L1 全量 |
 | v0.7.2 | 历史脏标题启动回填、合并覆盖护栏 | C2/C3、D3、L1 全量 + 启动日志「已回填 N 条」 |
-| v0.7.3 | 纯文档版（README 预览版入口），代码同 v0.7.2 | L1 全量即可；重点看市场更新是否识别到 0.7.3 |
+| v0.8.0-preview.1 | 回溯弹栈、缓存 LRU、分块摘要、适配器、persona、线程池、页面写、CI | B4/B5、C1/C3、D3、E2/E4/E8、F1、L1 全量 |
+| v0.8.0-preview.2 | 回溯整栈定位 + 三道防抖护栏、CI 覆盖 preview、适配器不再吞 TypeError | B4/B5、L1 全量 |
+| v0.8.0-preview.3 | 话题栈上限、popped 迁移、弹栈状态、极性覆盖、去前缀指令、栈深自检 | B4/B5、C2、D3、E2、L1 全量 |
 
 ---
 
@@ -331,7 +339,7 @@ SELECT DISTINCT session_id FROM sessions WHERE session_id LIKE '%probe%';
 - L0 静态：✅ / ❌
 - L1 单测：Ran ___ tests，__ 跳过，结果 ___
 - L2 用例：A1..A3 ___ / B1..B6 ___ / C1..C4 ___ / D1..D6 ___ / E1..E8 ___ / F1..F3 ___
-- L3 真机：selfcheck ok=___ / 6，版本 ___
+- L3 真机：selfcheck ok=___（门槛 0 个 `[XX]`）/[!!] ___ 项，版本 ___
 - L4 故障注入：___
 - L5 观察：entries=___ recall_items=___ archive_failures=___
 - 数据核对（第 8 节）：___

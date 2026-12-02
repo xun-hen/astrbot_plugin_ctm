@@ -20,6 +20,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .topic_state import TOPIC_STACK_LIMIT
+
 LEVEL_OK = "ok"
 LEVEL_INFO = "info"
 LEVEL_WARN = "warn"
@@ -186,12 +188,25 @@ def _check_store(plugin: Any) -> dict[str, str]:
         return _check("store", LEVEL_ERROR, "数据库", f"检查失败：{exc}", "重载插件；仍失败请查看数据目录权限。")
     if health.get("ok"):
         size = float(health.get("size_bytes") or 0) / 1024.0
-        return _check(
-            "store",
-            LEVEL_OK,
-            "数据库",
-            f"{health.get('path')}（{size:.1f} KB，{health.get('tables')} 张表）",
+        depth = 0
+        try:
+            depth = int(plugin.store.max_topic_stack_depth() or 0)
+        except Exception:  # noqa: BLE001 - 深度探测失败不影响数据库结论
+            depth = 0
+        detail = (
+            f"{health.get('path')}（{size:.1f} KB，{health.get('tables')} 张表）"
+            f"，最深话题栈 {depth} 层"
         )
+        if depth > TOPIC_STACK_LIMIT:
+            return _check(
+                "store",
+                LEVEL_WARN,
+                "数据库",
+                detail,
+                f"话题栈超过上限 {TOPIC_STACK_LIMIT} 层：软切只压栈未截断。"
+                "升级到 v0.8.0-preview.3 后会在读写时自动截断；若仍增长请反馈。",
+            )
+        return _check("store", LEVEL_OK, "数据库", detail)
     return _check(
         "store",
         LEVEL_ERROR,

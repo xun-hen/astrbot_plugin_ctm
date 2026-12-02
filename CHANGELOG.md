@@ -1,4 +1,147 @@
+## v0.8.5（正式版，市场可装）
+
+把 `v0.8.0-preview.3` 的内容转正发布，版本号跳过中间号（0.8.1–0.8.4），便于市场识别更新。
+
+### 内容
+
+- 回溯整栈定位（多级栈一次回到正确话题）+ 三道防抖护栏；
+- 话题栈 8 层上限、启动裁剪、`popped → archived` 迁移（救回孤儿话题）；
+- 长话题分块摘要、会话缓存 LRU、话题栈深度自检；
+- 否定极性翻转覆盖旧记忆、去前缀指令（`ctm doctor`）不再建话题；
+- 预览期两轮真机报告里 B1/B2/B3 与 P3-1/P3-2 的修复全部包含在本版。
+
+### 说明
+
+- 本版**不含**多图聚合修复：那条修正在 `preview` 分支继续开发（下一版 `v0.8.6`）。
+
+---
+
 # CHANGELOG
+
+## v0.8.0-preview.3（预览版，未发布市场）
+
+按真机测试报告（2026-11-30）修 3 个 P1/P2 与 2 个 P3。
+
+### 问题修复
+
+- **B1 话题栈无上限**：`soft_boundary()` 只压栈不出栈，长会话的栈会一路长到该会话的全部
+  历史话题（真机 QQ 会话 11 层），回溯一旦命中早期话题就一次弹掉十几层。
+  新增 `topic_state.TOPIC_STACK_LIMIT = 8`：软切后超出即丢弃最早节点（它们早已 `archived`，
+  摘要不受影响）；`load()` 对旧长栈同样截断并在下次保存时落库。
+- **B2 `popped` 是死状态**：回溯弹栈写 `popped`，但全仓没有任何读取方，而
+  `list_topics()` 默认只查 active/archived —— 真机上 9 条真实话题因此从状态页和
+  `/ctm topics` 消失。现在弹栈改标 `archived`；新增 `Store.migrate_popped_topics()`，
+  插件启动时把旧库里的 `popped` 一次性迁回 `archived`（真机 9 条自动救回）；
+  `list_topics()` 默认仍包含 `popped`，兼容未迁移或回滚到旧版的库。
+- **B3 多级弹栈只归档栈顶**：`pop_to_previous()` 改为返回被弹节点列表，
+  `_maybe_backtrack()` 记 `popped=N`；中间层节点在它们各自那次软切时就已归档并生成过摘要
+  （`turn_logs` 没有 `topic_id`，事后无法重建），因此仍只为栈顶记一次摘要，行为已在
+  代码注释与本文件写明。
+- **P3-1 否定极性不覆盖**：`_should_overwrite()` 增加极性判定。
+  「用户喜欢喝咖啡 → 用户不喜欢喝咖啡」「已开启 TLS → 已关闭 TLS」现在会覆盖旧值，
+  不再把翻转后的错误事实留在库里。
+- **P3-2 去前缀指令被当普通消息**：AstrBot 的 `waking_check` 在进入插件前就剥掉了唤醒前缀，
+  插件里看到的是 `ctm doctor`。`Perception._looks_like_command()` 增加指令名识别
+  （`ctm` / `topicweave` / `话题织机`），不再用指令建话题。
+
+### 可观测性
+
+- `/ctm doctor` 的数据库项现在会显示「最深话题栈 N 层」，超过 `TOPIC_STACK_LIMIT` 时
+  该检查降级为 `[!!]` 并给出修复提示（不再静默）。
+
+### 测试
+
+- 新增 `tests/test_v083_fixes.py`（13 项）：栈上限与旧长栈截断、弹栈状态与 `popped` 迁移、
+  去前缀指令识别、极性覆盖、自检栈深告警。
+
+---
+
+## v0.8.0-preview.2（预览版，未发布市场）
+
+修 v0.8.0-preview.1 回溯接线的三处问题。
+
+### 问题修复
+
+- **多级栈回溯会回到错误话题**：`should_pop_back` 在整条栈里找最相似的旧话题，
+  但 `pop_to_previous` 固定只弹栈顶一层。栈深 ≥3 时，第一轮会停在"被弹话题的上一层"，
+  与命中话题不符，且把中间话题当成被替换话题归档。
+  现在新增 `backtrack_target()` 返回命中下标，`pop_to_previous(target_index=...)`
+  一次弹掉目标之上的所有节点，任意深度都能一步回到正确话题。
+- **回溯缺少防抖护栏**：刚软切到新话题、下一句与旧话题略微相似就会被立刻弹回，
+  两个话题之间来回跳。`backtrack_target()` 增加三道护栏：
+  1. 当前话题上至少待过 `BACKTRACK_MIN_TURNS`（1）轮；
+  2. 旧话题相似度必须比当前话题高 `BACKTRACK_MARGIN`（0.15）；
+  3. 距上次切换不足 `switch_cooldown_seconds` 时，余量收紧到
+     `BACKTRACK_MARGIN_IN_COOLDOWN`（0.30），要求更明确的证据。
+  另外补齐了与软切一致的跳过条件（指令消息、粘性命中、新意图标记）。
+- **CI 没有覆盖开发分支**：`.github/workflows/test.yml` 的 `push` 只监听 `main`，
+  而预览版开发都在 `preview`，等于推送不跑测试。现改为 `[main, preview]`。
+- **适配器调用吞掉真实异常**：`ctm/adapters/_discovery.py::call_first` 原来把任何
+  `TypeError` 都当成"签名不符"并静默换下一个候选名，方法内部抛的 `TypeError`
+  会被掩盖。现在先用 `inspect.signature().bind()` 判定签名，签名匹配后再调用，
+  内部异常统一转成 `AdapterUnavailable` 上报。
+
+### 测试
+
+- 新增 `tests/test_v082_fixes.py`：多级栈一次回溯到位、三道护栏各自生效、
+  适配器签名匹配与内部异常上报。
+
+---
+
+## v0.8.0-preview.1（预览版，未发布市场）
+
+补齐 `ctm-改进清单.md` 之外的工程/能力缺口（此前 HANDOVER §10 的已知缺口）。
+
+### 回溯接线（DESIGN GAP-2 A 方案）
+
+用户明显说回更早的话题时弹栈恢复：`TopicStateMachine.should_pop_back` 判定（当前话题相似度低、
+更早话题相似度高），`main._maybe_backtrack` 在判定前执行 `pop_to_previous`，并把被弹下的旧话题
+纳入归档摘要，避免内容丢失。仅 `auto_switch_enabled` 且栈深 ≥2 时生效。
+
+### 会话级缓存上限（LRU）
+
+新增 `ctm/bounded.py`：`bounded_put` / `bounded_add` 给 `_recent` / `_last_assistant` /
+`_turn_buffer` / `_topic_disabled` 加 512 条上限，超出淘汰最早插入的会话，避免长期运行内存无限增长。
+
+### 长话题分块摘要
+
+`archiver._generate_summary`：对话超过 `SUMMARY_CHUNK_CHARS`（3000 字）时按块摘要，再合并成
+四段式摘要（`build_merge_prompt`）；`TRANSCRIPT_MAX_TURNS` 提到 60 / 12000 字，超长话题早期
+细节不再被直接截断丢弃。
+
+### 记忆适配器（可插拔后端）
+
+`ctm/adapters/` 从骨架补成可用实现：
+- `SQLiteAdapter`：委托本地库（基准实现）；
+- `LivingMemoryAdapter` / `MemoryCompanionAdapter`：通过 `context.get_all_stars()` / `star_map`
+  发现目标插件并调用其公开方法，找不到或调用失败抛 `AdapterUnavailable`；
+- `create_adapter`：探测健康后自动回退 SQLite，并记 `WARN_ADAPTER_FALLBACK`。
+注：当前主链路仍直接用内置 SQLite，适配器为可选后端（配置 `adapter.backend`）。
+
+### 新建对话保留人格
+
+`_auto_new_conversation` / `manual_new_topic` 新建对话前读取当前 `persona_id` 并传给
+`conversation_manager.new_conversation`，避免切换后回落默认人格。
+
+### 召回移入线程池
+
+`LongTermMemory.recall` 用 `asyncio.to_thread` 执行同步 SQLite 读，避免大库阻塞事件循环
+（仍保留 `recall_timeout_ms` 超时兜底与单一预算 `max_tokens`）。
+
+### 状态页支持写操作
+
+`web_api` 新增 4 个 POST 路由：长期记忆 标过期 / 删除、短期记忆 删除 / 修正；状态页「最近长期
+记忆」表加「操作」列（`apiPost`），页脚注明仅管理员可写。
+
+### CI
+
+新增 `.github/workflows/test.yml`：Python 3.12，跑静态检查 + 纯标准库单测子集（无 AstrBot
+时约 20 项接线层用例跳过）。
+
+### 测试
+
+- 新增 `tests/test_v080_features.py`（13 项）：分块摘要、适配器、回溯弹栈、会话缓存上限。
+- 全量 **151 tests OK**（含 AstrBot 0 skipped；纯标准库 skipped=20）。
 
 ## v0.7.3
 
@@ -6,12 +149,10 @@
 
 ### 文档
 
-- README 状态行标明：本版是稳定版（市场/默认分支装到的版本），预览版 `v0.8.0-preview.3` 在
-  `preview` 分支、未上市场。
+- README 状态行标明稳定版与预览版（`preview` 分支）的关系。
 - 新增「预览版」章节：面板「从链接安装」粘完整链接（`…/tree/preview` 或 `…/preview.zip`）、
   已装同名插件不用卸载、半截链接会报「请输入有效的 Git 仓库链接」、回滚到 `main` 的方法。
-- 发这一版是为了让市场能识别到更新：市场线上一版是 0.5.2，稳定版代码仍是 v0.7.2，
-  仅靠改 README 无法触发市场更新，因此 bump 到 0.7.3。
+- 发这一版是为了让市场能识别到更新：市场线上一版是 0.5.2，稳定版代码仍是 v0.7.2。
 
 ---
 

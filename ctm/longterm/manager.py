@@ -105,14 +105,44 @@ def _value_tokens(text: str) -> set[str]:
     return set(_VALUE_RE.findall((text or "").lower()))
 
 
+#: 否定/极性词（v0.8.0-preview.3）。
+#: 合并只看长度和"值 token"时，「喜欢喝咖啡」→「不喜欢喝咖啡」这种**翻转**
+#: 会被当成"更简略的新句"拒绝覆盖，错误旧事实就一直留在库里。
+#: 只收不会被普通名词误伤的词（如"无锡""无线"里的"无"不收）。
+_NEGATION_WORDS = (
+    "不",
+    "没",
+    "未",
+    "别",
+    "取消",
+    "关闭",
+    "禁用",
+    "停用",
+    "禁止",
+    "无需",
+    "勿",
+)
+
+
+def _has_negation(text: str) -> bool:
+    """文本是否带否定/取消类表述。"""
+    lowered = (text or "").lower()
+    return any(word in lowered for word in _NEGATION_WORDS)
+
+
 def _should_overwrite(old: str, new: str) -> bool:
     """合并命中时是否用新内容覆盖旧内容。
 
     旧内容更丰富（更长）且新内容没带来任何新「值」时**不覆盖**，避免
     「更简略的新句覆盖信息更全的旧句」把端口/路径/TLS 等细节冲掉（复核 P2）。
+
+    例外（v0.8.0-preview.3）：新旧内容**否定极性不同**时必须覆盖，否则
+    「用户喜欢喝咖啡」→「用户不喜欢喝咖啡」会被判成"没带来新值"而丢弃。
     """
     if new == old:
         return False
+    if _has_negation(old) != _has_negation(new):
+        return True
     if len(new) >= len(old):
         return True
     # 新内容更短：只有引入了旧内容缺的「值」（路径/版本/数字）才覆盖。
@@ -206,8 +236,10 @@ class LongTermMemory:
         if len(query or "") < 2:
             return None
         try:
+            # 召回是同步 SQLite 读；放到线程池执行，避免大库阻塞事件循环（问题：同步 SQL）。
             return await asyncio.wait_for(
-                self._build_recall_text(
+                asyncio.to_thread(
+                    self._build_recall_text,
                     platform_id=platform_id,
                     sender_id=sender_id,
                     group_id=group_id,
@@ -222,7 +254,7 @@ class LongTermMemory:
         except Exception:  # noqa: BLE001 - 召回绝不影响回复
             return None
 
-    async def _build_recall_text(
+    def _build_recall_text(
         self,
         *,
         platform_id: str,

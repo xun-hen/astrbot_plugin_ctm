@@ -51,6 +51,23 @@ def _decode_decision(raw: str | None) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+async def _read_body() -> dict[str, Any]:
+    """读取 POST body（JSON）；失败返回空 dict，不抛异常。"""
+    try:
+        data = await request.json({})
+    except Exception:  # noqa: BLE001 - body 非法按空处理
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _as_id(value: Any) -> str:
+    """把 body 里的 id 归一化成非空字符串；非法返回空串。"""
+    if value is None:
+        return ""
+    text = str(value).strip()
+    return text
+
+
 class PageApi:
     """页面只读视图。
 
@@ -186,18 +203,92 @@ class PageApi:
             return error_response(str(exc), status_code=400)
         rows = [
             {
-                "id": str(row.get("id", ""))[:8],
+                "id": str(row.get("id", "")),
+                "id_short": str(row.get("id", ""))[:8],
                 "scope": f"{row.get('scope_type')}:{row.get('scope_id')}",
                 "kind": str(row.get("kind", "")),
                 "slot_key": str(row.get("slot_key") or ""),
                 "content": str(row.get("content") or "")[:200],
                 "importance": round(float(row.get("importance") or 0), 2),
                 "confidence": round(float(row.get("confidence") or 0), 2),
+                "status": str(row.get("status") or ""),
                 "at": float(row.get("updated_at") or 0),
             }
             for row in self.plugin.lt.store.recent_items(limit)
         ]
         return json_response({"items": rows, "enabled": True})
+
+    # ------------------------------------------------------------------ 写操作
+    async def api_longterm_delete(self) -> Any:
+        """删除一条长期记忆（写操作）。"""
+        if self.plugin.lt is None:
+            return error_response("longterm disabled", status_code=400)
+        body = await _read_body()
+        item_id = _as_id(body.get("id"))
+        if not item_id:
+            return error_response("id required", status_code=400)
+        try:
+            deleted = self.plugin.lt.store.delete(item_id)
+            self.plugin.lt.store.audit(
+                memory_id=item_id, action="forget", actor="page"
+            )
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"delete failed: {exc}", status_code=500)
+        return json_response({"deleted": bool(deleted)})
+
+    async def api_longterm_stale(self) -> Any:
+        """把一条长期记忆标为 stale（不再注入，写操作）。"""
+        if self.plugin.lt is None:
+            return error_response("longterm disabled", status_code=400)
+        body = await _read_body()
+        item_id = _as_id(body.get("id"))
+        if not item_id:
+            return error_response("id required", status_code=400)
+        try:
+            row = self.plugin.lt.store.get(item_id)
+            if row is None:
+                return error_response("not found", status_code=404)
+            self.plugin.lt.store.set_status(item_id, "stale")
+            self.plugin.lt.store.audit(
+                memory_id=item_id,
+                scope_type=str(row.get("scope_type") or ""),
+                scope_id=str(row.get("scope_id") or ""),
+                action="stale",
+                actor="page",
+            )
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"stale failed: {exc}", status_code=500)
+        return json_response({"status": "stale"})
+
+    async def api_memory_delete(self) -> Any:
+        """删除一条短期记忆（写操作）。"""
+        body = await _read_body()
+        try:
+            memory_id = int(_as_id(body.get("id")))
+        except (TypeError, ValueError):
+            return error_response("id must be an integer", status_code=400)
+        try:
+            deleted = self.plugin.store.delete_memory(memory_id)
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"delete failed: {exc}", status_code=500)
+        return json_response({"deleted": bool(deleted)})
+
+    async def api_memory_edit(self) -> Any:
+        """修正一条短期记忆正文（写操作，降权 + 记录 corrected_count）。"""
+        body = await _read_body()
+        try:
+            memory_id = int(_as_id(body.get("id")))
+        except (TypeError, ValueError):
+            return error_response("id must be an integer", status_code=400)
+        content = str(body.get("content") or "").strip()
+        if not content:
+            return error_response("content required", status_code=400)
+        try:
+            self.plugin.store.mark_corrected(memory_id)
+            self.plugin.store.update_memory_content(memory_id, content)
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"edit failed: {exc}", status_code=500)
+        return json_response({"updated": True})
 
     async def api_health(self) -> Any:
         """健康检查。"""
@@ -227,6 +318,11 @@ ROUTES = (
     ("/{plugin}/memories", "api_memories", ("GET",), "Recent long-term memories"),
     ("/{plugin}/health", "api_health", ("GET",), "Health"),
     ("/{plugin}/selfcheck", "api_selfcheck", ("GET",), "Self check"),
+    # 写操作（页面从 bridge 的 apiPost 调用）
+    ("/{plugin}/longterm/delete", "api_longterm_delete", ("POST",), "Delete long-term memory"),
+    ("/{plugin}/longterm/stale", "api_longterm_stale", ("POST",), "Mark long-term memory stale"),
+    ("/{plugin}/memory/delete", "api_memory_delete", ("POST",), "Delete short-term memory"),
+    ("/{plugin}/memory/edit", "api_memory_edit", ("POST",), "Edit short-term memory"),
 )
 
 
