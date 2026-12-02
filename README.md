@@ -62,13 +62,13 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
 - **链接必须粘全**。只粘半截（如 `https://github.com/xun-hen/astrbo`）会被面板拒绝并弹
   「请输入有效的 Git 仓库链接」；手机输入框会横向滚动，看起来填满了其实被截断。
 - 裸仓库地址 `https://github.com/xun-hen/astrbot_plugin_ctm`（不带 `/tree/preview`、也不是 zip）
-  装到的是稳定版 `v0.7.2`。
+  装到的是**本版 `v0.8.5`**（市场稳定版）。
 - 不要用 `POST /api/v1/plugins/{id}/update` 升级预览版：不带 `download_url` 时它拉默认分支 `main`，
   等于把已装的预览版降回稳定版。
-- `preview` 分支的版本号会继续增长（下一版起 `v0.8.6`）；市场以本 README 对应的 `v0.8.5` 为准。
-- 预览版相对 v0.7.2 的改动：回溯弹栈、会话缓存 LRU、长话题分块摘要、记忆适配器
-  （sqlite/living_memory/memory_companion）、新建对话保留 `persona_id`、召回移入线程池、
-  状态页支持标过期/删除长期记忆、CI。遇到问题请回报，`main` 仍保持稳定版。
+- 预览版用 semver 预发布号（如 `v0.8.6-preview.1`）：低于将来的 `v0.8.6`、高于本版 `v0.8.5`，
+  所以装预览版不会被市场 `0.8.5` 覆盖，将来正式版也能正常提示升级。
+- 预览版相对本版的改动：多图消息聚合修复、记忆召回多样性、长期记忆槽位与事实 TTL、
+  指令残句话题清理、长期记忆召回可观测。遇到问题请回报，`main` 保持市场版。
 
 ## 配置要点
 
