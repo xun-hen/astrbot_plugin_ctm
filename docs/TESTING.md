@@ -316,6 +316,7 @@ SELECT DISTINCT session_id FROM sessions WHERE session_id LIKE '%probe%';
 | v0.8.0-preview.1 | 回溯弹栈、缓存 LRU、分块摘要、适配器、persona、线程池、页面写、CI | B4/B5、C1/C3、D3、E2/E4/E8、F1、L1 全量 |
 | v0.8.0-preview.2 | 回溯整栈定位 + 三道防抖护栏、CI 覆盖 preview、适配器不再吞 TypeError | B4/B5、L1 全量 |
 | v0.8.0-preview.3 | 话题栈上限、popped 迁移、弹栈状态、极性覆盖、去前缀指令、栈深自检 | B4/B5、C2、D3、E2、L1 全量 |
+| v0.8.5 | 把 preview.1–.3 内容转正发布（不含多图修复） | 市场安装 + L1 全量（176 项） |
 
 ---
 
