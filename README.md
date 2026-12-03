@@ -1,6 +1,6 @@
 # 与你的记忆相伴（Cognitive Turn Manager）
 
-> **状态：v0.8.6-preview.2（预览版，未上市场）**。市场/默认分支装到的是 `v0.8.5` 正式版；
+> **状态：v0.8.6-preview.3（预览版，未上市场）**。市场/默认分支装到的是 `v0.8.5` 正式版；
 > 本分支在市场版之上修多图聚合、记忆召回同质化、长期记忆槽位与指令残句清理。
 > 长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、关系状态与异步归档已实现；
 > `on_message → on_llm_request → on_llm_response` 全链路可用，默认配置即可工作，核心零第三方依赖，
@@ -40,7 +40,7 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 
 要求 AstrBot `>= 4.26`，Python 3.10+。
 
-### 预览版（v0.8.6-preview.2）安装
+### 预览版（v0.8.6-preview.3）安装
 
 > 当前市场版 `v0.8.5` 是原先 `v0.8.0-preview.3` 的内容转正。后续修复继续在 **`preview` 分支**
 > 迭代（未发布市场），需要尝鲜按下面的方式装；从市场或裸仓库地址装到的就是 `v0.8.5`。
@@ -64,7 +64,7 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
   装到的是**市场稳定版 `v0.8.5`**。
 - 不要用 `POST /api/v1/plugins/{id}/update` 升级预览版：不带 `download_url` 时它拉默认分支 `main`，
   等于把已装的预览版降回稳定版。
-- 预览版用 semver 预发布号：`v0.8.6-preview.2` **低于**将来的 `v0.8.6`、**高于**市场版 `v0.8.5`。
+- 预览版用 semver 预发布号：`v0.8.6-preview.3` **低于**将来的 `v0.8.6`、**高于**市场版 `v0.8.5`。
   所以装预览版不会被市场 `0.8.5` 覆盖升级，将来 `0.8.6` 正式版也能正常提示升级。
 - 本预览版相对市场版 `v0.8.5` 的改动：多图消息聚合修复、记忆召回多样性（usage 衰减/显著性门控）、
   长期记忆槽位与事实 TTL、指令残句话题清理、长期记忆召回可观测。遇到问题请回报，`main` 保持市场版。
@@ -75,11 +75,13 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
-| `topic.aggregation_enabled` | `true` | 连发消息合并（总等待上限 12s） |
+| `topic.aggregation_enabled` | `true` | 连发消息合并（纯文本总等待上限 30s） |
 | `topic.aggregation_adaptive_enabled` | `true` | 自适应防抖：按用户节奏在 `adaptive_min`–`adaptive_max` 间浮动 |
 | `topic.aggregation_adaptive_min_seconds` | `0.8` | 自适应窗口下限（习惯单发的用户走这里） |
-| `topic.aggregation_adaptive_max_seconds` | `6.0` | 自适应窗口上限 |
-| `topic.aggregation_debounce_seconds` | `2.0` | 基础/冷启动窗口：样本不足时用它 |
+| `topic.aggregation_adaptive_max_seconds` | `15.0` | 自适应窗口上限 |
+| `topic.aggregation_debounce_seconds` | `5.0` | 基础/冷启动窗口：样本不足时用它 |
+| `topic.aggregation_media_window_seconds` | `20.0` | 含媒体轮次的安静期窗口（相册间隔 16–25s） |
+| `topic.aggregation_media_max_wait_seconds` | `60.0` | 含媒体轮次的总等待上限 |
 | `topic.judge_enabled` | `true` | 话题判定；`judge_provider_id` 留空沿用当前模型 |
 | `topic.judge_max_checks_per_hour` | `30` | 每会话每小时模型判定上限 |
 | `topic.judge_min_message_length` | `2` | 短于此按延续处理；中文短句信息密度高，默认 2 |

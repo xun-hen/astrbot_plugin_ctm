@@ -21,7 +21,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parent))
 
 from astrbot_plugin_ctm.config import load_config  # noqa: E402
-from astrbot_plugin_ctm.ctm.aggregation import Aggregator  # noqa: E402
+from astrbot_plugin_ctm.ctm.aggregation import Aggregator, Round  # noqa: E402
 from astrbot_plugin_ctm.ctm.perception import (  # noqa: E402
     MEDIA_TYPES,
     Perception,
@@ -134,7 +134,13 @@ class PureImageAggregationTest(unittest.IsolatedAsyncioTestCase):
     """纯图消息能进聚合器，并合并进同一轮。"""
 
     async def test_three_pure_images_merge_into_one_round(self) -> None:
-        aggregator = Aggregator(enabled=True, debounce_seconds=0.05, max_wait_seconds=1.0)
+        aggregator = Aggregator(
+            enabled=True,
+            debounce_seconds=0.05,
+            max_wait_seconds=1.0,
+            media_window_seconds=0.05,
+            media_max_wait_seconds=1.0,
+        )
         key = ("s1", "u1")
         first = FakeEvent("", components=[image()])
         second = FakeEvent("", components=[image()])
@@ -152,7 +158,13 @@ class PureImageAggregationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(first.message_str, "")
 
     async def test_text_plus_images_keeps_both(self) -> None:
-        aggregator = Aggregator(enabled=True, debounce_seconds=0.05, max_wait_seconds=1.0)
+        aggregator = Aggregator(
+            enabled=True,
+            debounce_seconds=0.05,
+            max_wait_seconds=1.0,
+            media_window_seconds=0.05,
+            media_max_wait_seconds=1.0,
+        )
         key = ("s1", "u1")
         owner = FakeEvent("看这两张", components=[plain(), image()])
         follower = FakeEvent("还有这张", components=[plain(), image()])
@@ -211,7 +223,13 @@ class RealComponentWiringTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(component_type(event.message_obj.message[0]), "plain")
 
     async def test_real_plain_follower_not_duplicated_into_extra(self) -> None:
-        aggregator = Aggregator(enabled=True, debounce_seconds=0.05, max_wait_seconds=1.0)
+        aggregator = Aggregator(
+            enabled=True,
+            debounce_seconds=0.05,
+            max_wait_seconds=1.0,
+            media_window_seconds=0.05,
+            media_max_wait_seconds=1.0,
+        )
         key = ("s1", "u1")
         owner = FakeEvent("第一句", components=[RealPlain(text="第一句")])
         follower = FakeEvent("第二句", components=[RealPlain(text="第二句")])
@@ -269,6 +287,121 @@ class AggregationWindowDefaultTest(unittest.TestCase):
         self.assertEqual(
             topic["aggregation_adaptive_max_seconds"]["default"], 15.0
         )
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class _Clock:
+    """可推进的假时钟（聚合器支持注入）。"""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+class MediaWindowTest(unittest.IsolatedAsyncioTestCase):
+    """媒体轮独立长窗口 + 尾部防抖（2026-12-03 聚合窗口策略报告）。"""
+
+    def _agg(self, clock: _Clock) -> Aggregator:
+        return Aggregator(
+            enabled=True,
+            debounce_seconds=5.0,
+            max_wait_seconds=30.0,
+            media_window_seconds=20.0,
+            media_max_wait_seconds=60.0,
+            clock=clock,
+        )
+
+    async def _open_round(self, agg: Aggregator, event: FakeEvent, text: str = ""):
+        task = asyncio.create_task(agg.accept(event, key=("s1", "u1"), text=text))
+        await asyncio.sleep(0)
+        rounds = agg.active_rounds()
+        return task, rounds[0] if rounds else {}
+
+    async def _cleanup(self, agg: Aggregator, task) -> None:
+        agg._rounds.pop(("s1", "u1"), None)  # noqa: SLF001 - 测试清理
+        task.cancel()
+        try:
+            await task
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+
+    async def test_media_round_uses_media_window(self) -> None:
+        clock = _Clock()
+        agg = self._agg(clock)
+        event = FakeEvent("", components=[image()])
+        task, info = await self._open_round(agg, event)
+        self.assertEqual(info["window_kind"], "media")
+        self.assertEqual(info["window_seconds"], 20.0)
+        self.assertEqual(info["max_wait_seconds"], 60.0)
+        await self._cleanup(agg, task)
+
+    async def test_text_round_uses_base_window(self) -> None:
+        clock = _Clock()
+        agg = self._agg(clock)
+        event = FakeEvent("你好", components=[plain()])
+        task, info = await self._open_round(agg, event, text="你好")
+        self.assertEqual(info["window_kind"], "text")
+        self.assertEqual(info["window_seconds"], 5.0)
+        self.assertEqual(info["max_wait_seconds"], 30.0)
+        await self._cleanup(agg, task)
+
+    async def test_media_follower_upgrades_text_round(self) -> None:
+        clock = _Clock()
+        agg = self._agg(clock)
+        owner = FakeEvent("先说一句", components=[plain()])
+        task, info = await self._open_round(agg, owner, text="先说一句")
+        self.assertEqual(info["window_kind"], "text")
+        follower = FakeEvent("", components=[image()])
+        self.assertFalse(await agg.accept(follower, key=("s1", "u1"), text=""))
+        upgraded = agg.active_rounds()[0]
+        self.assertEqual(upgraded["window_kind"], "media")
+        self.assertEqual(upgraded["window_seconds"], 20.0)
+        self.assertEqual(upgraded["max_wait_seconds"], 60.0)
+        await self._cleanup(agg, task)
+
+    async def test_tail_debounce_and_total_cap(self) -> None:
+        clock = _Clock()
+        agg = self._agg(clock)
+        rnd = Round(
+            key=("s1", "u1"),
+            owner_event=None,
+            created_at=0.0,
+            last_at=15.0,
+            wait_seconds=20.0,
+            max_wait_seconds=60.0,
+            has_media=True,
+        )
+        # 安静期从最后一条算：now=20 → 20 - (20-15) = 15
+        self.assertEqual(agg._next_wait(rnd, now=20.0), 15.0)  # noqa: SLF001
+        # 总上限优先：now=59 → remaining=1 < quiet
+        rnd.last_at = 59.0
+        self.assertEqual(agg._next_wait(rnd, now=59.0), 1.0)  # noqa: SLF001
+        # 超过总上限 → 立即结算
+        self.assertEqual(agg._next_wait(rnd, now=70.0), 0.0)  # noqa: SLF001
+
+
+class MediaWindowConfigTest(unittest.TestCase):
+    """配置项与默认值。"""
+
+    def test_defaults(self) -> None:
+        cfg = load_config({}).topic
+        self.assertEqual(cfg.aggregation_debounce_seconds, 5.0)
+        self.assertEqual(cfg.aggregation_media_window_seconds, 20.0)
+        self.assertEqual(cfg.aggregation_media_max_wait_seconds, 60.0)
+
+    def test_schema_has_media_window(self) -> None:
+        schema = json.loads((ROOT / "_conf_schema.json").read_text(encoding="utf-8"))
+        topic = schema["topic"]["items"]
+        self.assertEqual(topic["aggregation_media_window_seconds"]["default"], 20.0)
+        self.assertEqual(topic["aggregation_media_max_wait_seconds"]["default"], 60.0)
 
 
 if __name__ == "__main__":

@@ -80,12 +80,15 @@ class TopicConfig:
     new_conversation_notice: bool = False
     # 消息聚合（连发合并成一轮）
     aggregation_enabled: bool = True
-    aggregation_debounce_seconds: float = 2.0
+    aggregation_debounce_seconds: float = 5.0
     aggregation_max_wait_seconds: float = 30.0
     # 自适应防抖：按 (会话, 用户) 最近的发消息间隔调整防抖窗口（v0.5.0）
     aggregation_adaptive_enabled: bool = True
     aggregation_adaptive_min_seconds: float = 0.8
     aggregation_adaptive_max_seconds: float = 15.0
+    #: 含媒体轮次的独立窗口：相册间隔实测 16–25s，远慢于打字节奏。
+    aggregation_media_window_seconds: float = 20.0
+    aggregation_media_max_wait_seconds: float = 60.0
     # 话题判定（启发式 + 可选 LLM 兜底）
     judge_enabled: bool = True
     judge_provider_id: str = ""
@@ -458,6 +461,20 @@ def load_config(raw: dict[str, Any] | None) -> Config:
                 defaults.topic.aggregation_adaptive_max_seconds,
                 0.1,
                 60.0,
+            ),
+            aggregation_media_window_seconds=_float(
+                topic_raw,
+                "aggregation_media_window_seconds",
+                defaults.topic.aggregation_media_window_seconds,
+                0.1,
+                120.0,
+            ),
+            aggregation_media_max_wait_seconds=_float(
+                topic_raw,
+                "aggregation_media_max_wait_seconds",
+                defaults.topic.aggregation_media_max_wait_seconds,
+                0.1,
+                600.0,
             ),
             judge_enabled=_bool(
                 topic_raw, "judge_enabled", defaults.topic.judge_enabled

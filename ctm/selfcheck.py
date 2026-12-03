@@ -238,6 +238,11 @@ def _check_aggregation(plugin: Any) -> dict[str, str]:
             f"固定防抖 {cfg.aggregation_debounce_seconds}s，总等待上限 "
             f"{cfg.aggregation_max_wait_seconds}s"
         )
+    detail += (
+        "；媒体轮 "
+        f"{getattr(cfg, 'aggregation_media_window_seconds', 20.0)}s/上限 "
+        f"{getattr(cfg, 'aggregation_media_max_wait_seconds', 60.0)}s"
+    )
     if anomalies:
         return _check(
             "aggregation",

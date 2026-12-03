@@ -144,6 +144,10 @@ class CtmPlugin(Star):
             enabled=self.cfg.topic.aggregation_enabled,
             debounce_seconds=self.cfg.topic.aggregation_debounce_seconds,
             max_wait_seconds=self.cfg.topic.aggregation_max_wait_seconds,
+            media_window_seconds=self.cfg.topic.aggregation_media_window_seconds,
+            media_max_wait_seconds=(
+                self.cfg.topic.aggregation_media_max_wait_seconds
+            ),
             clock=time.monotonic,
             on_anomaly=self._agg_anomaly,
             adaptive=self.adaptive
@@ -332,6 +336,16 @@ class CtmPlugin(Star):
                     f"[{PLUGIN_NAME}] 已把 {migrated} 条 popped 话题迁回 archived"
                     "（v0.8.0-preview.1/.2 回溯弹栈留下的孤儿状态）"
                 )
+        if (
+            self.cfg.topic.aggregation_enabled
+            and self.cfg.topic.aggregation_debounce_seconds < 3.0
+        ):
+            logger.warning(
+                f"[{PLUGIN_NAME}] 聚合基础窗口只有 "
+                f"{self.cfg.topic.aggregation_debounce_seconds}s：真机上大部分连发间隔"
+                " > 5s，窗口太小会让连发各开一轮。建议面板里调到 5–6s"
+                "（含媒体的轮次会自动用 media_window，不受这里影响）。"
+            )
         try:
             cleaned = self.store.cleanup_command_topics()
         except Exception as exc:  # noqa: BLE001 - 清理失败不能拖垮启动
