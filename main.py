@@ -41,7 +41,11 @@ from .ctm.longterm.manager import LongTermMemory
 from .ctm.longterm.store import LongTermStore
 from .ctm.memory_store import MemoryStore
 from .ctm.observability import Diag, LogCode, configure, log_event
-from .ctm.perception import Perception, with_media_placeholder
+from .ctm.perception import (
+    Perception,
+    component_types,
+    with_media_placeholder,
+)
 from .ctm.relationship import RelationshipManager
 from .ctm.store import Store
 from .ctm.topic_judge import TopicJudge
@@ -76,7 +80,7 @@ SUMMARY_SYSTEM_PROMPT = """你是对话归档员。把给定的对话片段压�
 
 
 class CtmPlugin(Star):
-    """对话认知中枢插件主体。"""
+    """与你的记忆相伴插件主体（原「对话认知中枢」）。"""
 
     def __init__(self, context: Context, config: dict | None = None) -> None:
         """初始化（只装配，不连接数据库）。
@@ -481,6 +485,8 @@ class CtmPlugin(Star):
                     getattr(event, "message_str", None)
                 ).__name__,
                 has_message_obj=hasattr(event, "message_obj"),
+                media_count=signal.media_count,
+                component_types=component_types(event),
             )
             return
         if self.cfg.topic.aggregation_enabled:
@@ -498,7 +504,12 @@ class CtmPlugin(Star):
             # owner 恢复后事件正文已合并，重新感知一次。
             signal = self.perception.extract(event)
             if not signal.text and not signal.media_count:
-                self._skip("empty_after_aggregate", session_id=signal.session_id)
+                self._skip(
+                    "empty_after_aggregate",
+                    session_id=signal.session_id,
+                    media_count=signal.media_count,
+                    component_types=component_types(event),
+                )
                 return
         # 纯图/纯文件消息没有文本：补占位文本，让话题判定、标题、摘要都拿得到输入。
         signal = with_media_placeholder(event, signal)

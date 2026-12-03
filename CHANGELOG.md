@@ -1,5 +1,53 @@
 # CHANGELOG
 
+## v0.8.6-preview.2（预览版，未发布市场）
+
+按 `ctm-多图修复复核-2026-12-03.md` 修两处"代码对了但真机没生效"，并完成更名。
+
+### 问题修复：真实组件识别（根因）
+
+真机上 `media_count` 恒为 0，因为 AstrBot 真实组件的 `type` 是 `ComponentType.Image`
+这类**枚举**、`.value` 是首字母大写的 `"Image"`；此前 `str(getattr(c, "type"))`
+得到 `"ComponentType.Image"`，永远匹配不上小写的 `MEDIA_TYPES`。
+
+- `ctm/perception.py`：新增 `component_type()` 统一归一化（枚举取 value、转小写），
+  `media_components()` 改用它；新增 `component_types()` 供日志诊断。
+- `ctm/aggregation.py`：`_append_extra_components()` 同样改为归一化比较，
+  避免 `ComponentType.Plain` 被当成"非纯文本"重复塞进 owner 消息链。
+- 新增真实组件测试（能 import AstrBot 才跑，否则 skip）：`Image`/`Plain` 的识别、
+  纯文本 follower 不会被重复追加。纯标准库 CI 仍为 skipped。
+
+### 可观测性
+
+- 三处空文本跳过（`empty_text` / `empty_after_aggregate`）的日志增加
+  `media_count=` 与 `component_types=[...]`，下次发图直接能判定是"平台没带图上来"
+  还是"类型对不上"。
+
+### 配置
+
+- **旧默认值自动升级**：已保存配置里的 `aggregation_max_wait_seconds=12` /
+  `aggregation_adaptive_max_seconds=6` 是 v0.8.6 之前的默认值，会盖住新默认并让
+  图片连发被 12 秒硬上限切成一图一轮。`load_config()` 现在仅在**两项都精确等于旧默认值**
+  时升级到 30/15；面板里改过任一项则保持原值。
+
+### 表情包过滤
+
+- `is_sticker()`：`summary`/`sub_type`/`_type` 含表情特征（`表情`、`sticker`、`mface`）
+  的图片不计入媒体，避免 30 秒窗口把斗图表情塞进同一轮；取不到特征时按普通图片处理。
+
+### 更名
+
+- 插件显示名：`与你的记忆相伴`（`metadata.yaml display_name`，原「对话认知中枢 · 长期记忆」）。
+- 状态页标题：`同行空间`（`pages/status/index.html` 的 `<title>` 与页头）。
+- README / DESIGN 标题同步；内部包名、路由、数据库路径**未改**，升级不丢数据。
+
+### 测试
+
+- `tests/test_v085_media.py` 增加组件归一化、表情包过滤、真实组件接线、旧配置升级用例。
+- 全量 **211 项 OK**（纯标准库 `skipped=23`，其中 3 项是真实组件测试）。
+
+---
+
 ## v0.8.6-preview.1（预览版，未发布市场）
 
 预览版版本号改为 `v0.8.6-preview.1`（semver 预发布：低于将来的 0.8.6，高于市场版 0.8.5）。

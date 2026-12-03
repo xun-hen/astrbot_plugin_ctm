@@ -25,10 +25,22 @@ from astrbot_plugin_ctm.ctm.aggregation import Aggregator  # noqa: E402
 from astrbot_plugin_ctm.ctm.perception import (  # noqa: E402
     MEDIA_TYPES,
     Perception,
+    component_type,
+    component_types,
+    is_sticker,
     media_components,
     media_placeholder,
     with_media_placeholder,
 )
+
+try:  # 真实 AstrBot 组件：CI 里没有运行时，能 import 才测（2026-12-03 复核要求）
+    from astrbot.core.message.components import ComponentType, Image as RealImage
+    from astrbot.core.message.components import Plain as RealPlain
+
+    HAS_ASTRBOT_COMPONENTS = True
+except Exception:  # noqa: BLE001
+    HAS_ASTRBOT_COMPONENTS = False
+    ComponentType = RealImage = RealPlain = None  # type: ignore[assignment]
 
 
 class FakeEvent:
@@ -153,6 +165,66 @@ class PureImageAggregationTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(media_components(owner)), 2)
 
 
+class ComponentTypeNormalizationTest(unittest.TestCase):
+    """真机组件是枚举/首字母大写；早期 str(type) 会让 media_count 恒为 0。"""
+
+    def test_enum_like_type_is_lowercased(self) -> None:
+        enum_like = SimpleNamespace(value="Image")
+        self.assertEqual(component_type(SimpleNamespace(type=enum_like)), "image")
+        self.assertEqual(component_type(SimpleNamespace(type="Image")), "image")
+        self.assertEqual(component_type(SimpleNamespace(type="Plain")), "plain")
+        self.assertEqual(component_type(SimpleNamespace()), "")
+
+    def test_uppercase_image_counts_as_media(self) -> None:
+        event = FakeEvent("", components=[SimpleNamespace(type="Image")])
+        self.assertEqual(len(media_components(event)), 1)
+        self.assertEqual(media_placeholder(event), "[图片×1]")
+        self.assertEqual(component_types(event), ["Image"])
+
+    def test_plain_uppercase_is_not_media(self) -> None:
+        event = FakeEvent("", components=[SimpleNamespace(type="Plain")])
+        self.assertEqual(media_components(event), [])
+        self.assertTrue(with_media_placeholder(event, _perception().extract(event)).text == "")
+
+    def test_sticker_is_excluded(self) -> None:
+        sticker = SimpleNamespace(type="Image", summary="[动画表情]")
+        normal = SimpleNamespace(type="Image")
+        self.assertTrue(is_sticker(sticker))
+        self.assertFalse(is_sticker(normal))
+        event = FakeEvent("", components=[sticker])
+        self.assertEqual(media_components(event), [])
+
+
+@unittest.skipUnless(HAS_ASTRBOT_COMPONENTS, "AstrBot runtime not installed")
+class RealComponentWiringTest(unittest.IsolatedAsyncioTestCase):
+    """用真实 AstrBot 组件验证接线（不再只用 SimpleNamespace 假对象）。"""
+
+    def test_real_image_detected(self) -> None:
+        event = FakeEvent("", components=[RealImage(file="http://example.com/a.png")])
+        self.assertEqual(component_type(event.message_obj.message[0]), "image")
+        self.assertEqual(len(media_components(event)), 1)
+        self.assertEqual(_perception().extract(event).media_count, 1)
+
+    def test_real_plain_not_media(self) -> None:
+        event = FakeEvent("你好", components=[RealPlain(text="你好")])
+        self.assertEqual(media_components(event), [])
+        self.assertEqual(component_type(event.message_obj.message[0]), "plain")
+
+    async def test_real_plain_follower_not_duplicated_into_extra(self) -> None:
+        aggregator = Aggregator(enabled=True, debounce_seconds=0.05, max_wait_seconds=1.0)
+        key = ("s1", "u1")
+        owner = FakeEvent("第一句", components=[RealPlain(text="第一句")])
+        follower = FakeEvent("第二句", components=[RealPlain(text="第二句")])
+        owner_task = asyncio.create_task(aggregator.accept(owner, key=key, text="第一句"))
+        await asyncio.sleep(0.01)
+        self.assertFalse(await aggregator.accept(follower, key=key, text="第二句"))
+        self.assertTrue(await owner_task)
+        # 文本合并进 message_str 即可；plain 组件不应被当成 extra 重复追加。
+        self.assertEqual(len(owner.message_obj.message), 1)
+        self.assertIn("第一句", owner.message_str)
+        self.assertIn("第二句", owner.message_str)
+
+
 class AggregationWindowDefaultTest(unittest.TestCase):
     """窗口默认值放宽（真机图片间隔 16–25s）。"""
 
@@ -160,6 +232,31 @@ class AggregationWindowDefaultTest(unittest.TestCase):
         cfg = load_config({})
         self.assertEqual(cfg.topic.aggregation_max_wait_seconds, 30.0)
         self.assertEqual(cfg.topic.aggregation_adaptive_max_seconds, 15.0)
+
+    def test_legacy_saved_values_are_upgraded(self) -> None:
+        """老配置里的 12/6 是旧默认值，保存值会盖住新默认，必须升级（2026-12-03 复核卡点 1）。"""
+        cfg = load_config(
+            {
+                "topic": {
+                    "aggregation_max_wait_seconds": 12.0,
+                    "aggregation_adaptive_max_seconds": 6.0,
+                }
+            }
+        )
+        self.assertEqual(cfg.topic.aggregation_max_wait_seconds, 30.0)
+        self.assertEqual(cfg.topic.aggregation_adaptive_max_seconds, 15.0)
+
+    def test_custom_values_are_not_touched(self) -> None:
+        cfg = load_config(
+            {
+                "topic": {
+                    "aggregation_max_wait_seconds": 12.0,
+                    "aggregation_adaptive_max_seconds": 10.0,
+                }
+            }
+        )
+        self.assertEqual(cfg.topic.aggregation_max_wait_seconds, 12.0)
+        self.assertEqual(cfg.topic.aggregation_adaptive_max_seconds, 10.0)
 
     def test_schema_matches_defaults(self) -> None:
         schema = json.loads(

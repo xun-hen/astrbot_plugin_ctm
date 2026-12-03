@@ -33,6 +33,12 @@ BACKEND_LIVING_MEMORY = "living_memory"
 BACKEND_MEMORY_COMPANION = "memory_companion"
 
 
+#: v0.8.5 及更早版本写进面板的聚合窗口默认值；v0.8.6 起改为 30/15。
+#: 老配置会盖住新默认值，导致图片连发仍被 12 秒硬上限切成一图一轮。
+LEGACY_AGGREGATION_MAX_WAIT = 12.0
+LEGACY_AGGREGATION_ADAPTIVE_MAX = 6.0
+
+
 @dataclass(frozen=True)
 class TopicConfig:
     """话题状态机配置（对应 schema.topic）。
@@ -357,7 +363,7 @@ def load_config(raw: dict[str, Any] | None) -> Config:
     ):
         backend = BACKEND_SQLITE
 
-    return Config(
+    cfg = Config(
         enabled=_bool(basic, "enabled", defaults.enabled),
         db_path=_str(basic, "db_path", defaults.db_path) or defaults.db_path,
         timezone=_str(basic, "timezone", defaults.timezone) or defaults.timezone,
@@ -644,3 +650,23 @@ def load_config(raw: dict[str, Any] | None) -> Config:
         ),
         longterm=LongTermConfig.from_dict(_group(raw, "longterm")),
     )
+    # 仅当两项都还是旧默认值时自动升级到 30/15；面板里改过任一项就不动。
+    new_defaults = TopicConfig()
+    if (
+        cfg.topic.aggregation_max_wait_seconds == LEGACY_AGGREGATION_MAX_WAIT
+        and cfg.topic.aggregation_adaptive_max_seconds
+        == LEGACY_AGGREGATION_ADAPTIVE_MAX
+    ):
+        cfg = replace(
+            cfg,
+            topic=replace(
+                cfg.topic,
+                aggregation_max_wait_seconds=(
+                    new_defaults.aggregation_max_wait_seconds
+                ),
+                aggregation_adaptive_max_seconds=(
+                    new_defaults.aggregation_adaptive_max_seconds
+                ),
+            ),
+        )
+    return cfg

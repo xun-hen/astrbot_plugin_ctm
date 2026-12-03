@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .adaptive import AdaptiveDebounce
+from .perception import component_type
 
 DEFAULT_SEPARATOR = "\n"
 MAX_ROUNDS = 256
@@ -209,7 +210,8 @@ class Aggregator:
         if not isinstance(components, list):
             return
         for component in components:
-            if getattr(component, "type", "") != "plain":
+            # 真实组件的 type 是枚举（ComponentType.Plain），不能拿字符串比较。
+            if component_type(component) != "plain":
                 rnd.extra_components.append(component)
 
     def _arm(self, rnd: Round) -> None:

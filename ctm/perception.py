@@ -95,7 +95,36 @@ class PerceptionConfig:
 
 
 #: 视为"媒体"的消息组件类型；纯媒体消息的文本是空串。
+#: 注意：AstrBot 真实组件的 `type` 是 `ComponentType.Image` 这类**枚举**，
+#: `.value` 是首字母大写的 `"Image"`；早期实现直接 `str(type)` 会得到
+#: `"ComponentType.Image"`，导致真机 media_count 恒为 0（2026-12-03 复核的根因）。
 MEDIA_TYPES = frozenset({"image", "file", "record", "video"})
+
+#: 表情包/斗图特征：命中就不计入媒体，避免一轮塞进十几张表情。
+_STICKER_HINTS = ("表情", "sticker", "mface")
+
+
+def component_type(component: Any) -> str:
+    """把组件的类型归一化成小写字符串（枚举取 value，`Image` → `image`）。"""
+    raw = getattr(component, "type", "")
+    value = getattr(raw, "value", raw)
+    return str(value or "").strip().lower()
+
+
+def is_sticker(component: Any) -> bool:
+    """判断图片组件是不是表情包（取不到特征时按普通图片处理）。"""
+    if component_type(component) != "image":
+        return False
+    for attr in ("summary", "sub_type", "_type"):
+        value = getattr(component, attr, None)
+        if value is None:
+            continue
+        text = str(value).lower()
+        if any(hint in text for hint in _STICKER_HINTS):
+            return True
+        if attr == "sub_type" and text in {"1", "sticker"}:
+            return True
+    return False
 
 
 def media_components(event: Any) -> list[Any]:
@@ -114,7 +143,19 @@ def media_components(event: Any) -> list[Any]:
     return [
         component
         for component in components
-        if str(getattr(component, "type", "")) in MEDIA_TYPES
+        if component_type(component) in MEDIA_TYPES and not is_sticker(component)
+    ]
+
+
+def component_types(event: Any) -> list[str]:
+    """返回消息链里各组件的类型名（诊断用，避免日志只能写"空文本"）。"""
+    message_obj = getattr(event, "message_obj", None)
+    components = getattr(message_obj, "message", None)
+    if not isinstance(components, list):
+        return []
+    return [
+        str(getattr(component, "type", type(component).__name__))
+        for component in components
     ]
 
 
