@@ -3,7 +3,7 @@
 > 目标：**任何一层改动都能用同一套流程验证**，避免"改了没测 / 测了没验真机 / 验了没看数据"。
 > 对应插件 **v0.8.6-preview.3**（`preview` 分支；市场版是 v0.8.5，HEAD 见 `git log`）。
 > 关联文档：[README.md](../README.md)、[排障手册](TROUBLESHOOTING.md)、[设计说明](DESIGN.md)、
-> [tests/README.md](../tests/README.md)。
+> [能力路线图](ROADMAP.md)、[tests/README.md](../tests/README.md)。
 
 ---
 

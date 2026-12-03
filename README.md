@@ -164,7 +164,8 @@ ctm/
 
 ## 开发与测试
 
-交接与维护说明仅本地保留、不随仓库分发；架构设计见 [docs/DESIGN.md](docs/DESIGN.md)。
+交接与维护说明仅本地保留、不随仓库分发；架构设计见 [docs/DESIGN.md](docs/DESIGN.md)，
+后续能力规划见 [docs/ROADMAP.md](docs/ROADMAP.md)（v0.9.x：角色状态 / 主动行为 / 表达钩子等）。
 
 ```bash
 python -m compileall .
