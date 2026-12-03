@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import asdict, dataclass
+import time
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Callable, Mapping
 
@@ -111,12 +112,28 @@ class Diag:
     # 心跳：最近一次入口消息 / 决策的时间戳（Unix 秒），供自检判断"多久没动静"。
     last_entry_at: float = 0.0
     last_decision_at: float = 0.0
+    #: 功能闭环计数：证明"功能真的产出过"，而不是只有接线（2026-12-03 复核教训）。
+    #: key 用见名知意的短名（media / aggregation_merge / recall / lt_recall / summary）。
+    features: dict[str, int] = field(default_factory=dict)
+    #: 每个功能最近一次成功产出的时间戳。
+    feature_last: dict[str, float] = field(default_factory=dict)
 
-    def as_dict(self) -> dict[str, int | float]:
+    def mark(self, feature: str, now: float | None = None) -> None:
+        """记录一次"功能真的产出了"（幂等安全，异常吞掉）。"""
+        try:
+            name = str(feature or "").strip()
+            if not name:
+                return
+            self.features[name] = int(self.features.get(name, 0)) + 1
+            self.feature_last[name] = time.time() if now is None else float(now)
+        except Exception:  # noqa: BLE001 - 计数失败不能影响主流程
+            pass
+
+    def as_dict(self) -> dict[str, Any]:
         """导出为可 JSON 序列化的字典。"""
         return asdict(self)
 
     def reset(self) -> None:
         """清零所有计数。"""
-        for field_name in self.as_dict():
-            setattr(self, field_name, 0)
+        for name, value in self.as_dict().items():
+            setattr(self, name, {} if isinstance(value, dict) else 0)

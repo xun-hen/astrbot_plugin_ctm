@@ -286,6 +286,65 @@ def _check_version() -> dict[str, str]:
     )
 
 
+#: 闭环项至少要有这么多入口消息才出现（样本太少会把正常冷启动判成异常）。
+EFFECT_MIN_ENTRIES = 5
+#: 聚合"从未合并"的判定门槛；太少会把"用户没连发过"误判成故障。
+EFFECT_AGG_MIN_ENTRIES = 20
+
+
+def _check_effect(plugin: Any) -> dict[str, str]:
+    """功能闭环：证明能力"真的产出过"，而不只是接线正确。
+
+    自检的固定项只能证明 handler 已绑定、DB 可写、配置合法。历史事故反复是
+    "全绿但功能不生效"：v0.4.0 handler 误绑、plugin_set 静默丢弃、图片组件的
+    `type` 是枚举导致 `media_count` 恒 0。这一类问题只有运行期计数能抓到。
+    """
+    diag = getattr(plugin, "diag", None)
+    features = getattr(diag, "features", None) or {}
+    if not isinstance(features, dict):
+        features = {}
+
+    def count(name: str) -> int:
+        try:
+            return int(features.get(name, 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    entries = int(getattr(diag, "entries", 0) or 0)
+    counts = (
+        f"媒体 {count('media')} / 聚合合并 {count('aggregation_merge')} / "
+        f"短期召回 {count('recall')} / 长期召回 {count('lt_recall')} / "
+        f"摘要 {count('summary')} / 空文本跳过 {count('empty_text_skip')}"
+    )
+    problems: list[str] = []
+    empty_skips = count("empty_text_skip")
+    if empty_skips >= 3 and count("media") == 0:
+        problems.append(
+            f"有 {empty_skips} 条空文本被跳过却从未识别出媒体——疑似组件类型或消息链不匹配"
+            "（看 DEBUG_SKIP 里的 component_types）"
+        )
+    topic_cfg = getattr(getattr(plugin, "cfg", None), "topic", None)
+    if (
+        getattr(topic_cfg, "aggregation_enabled", False)
+        and entries >= EFFECT_AGG_MIN_ENTRIES
+        and count("aggregation_merge") == 0
+    ):
+        problems.append(
+            f"已收到 {entries} 条入口消息，聚合开着却从未合并过任何一轮"
+            "——窗口太小或消息链异常"
+        )
+    if problems:
+        return _check(
+            "effect",
+            LEVEL_WARN,
+            "功能闭环有缺口",
+            f"{counts}；" + "；".join(problems),
+            "按提示查对应链路。这类问题不体现在接线检查里：全绿只说明「接上了」，"
+            "不说明「真的产出了」。",
+        )
+    return _check("effect", LEVEL_OK, "功能闭环", counts)
+
+
 def _check_session(plugin: Any, session_id: str) -> dict[str, str] | None:
     if not session_id:
         return None
@@ -331,6 +390,13 @@ def run(plugin: Any, session_id: str = "") -> dict[str, Any]:
             items.append(
                 _check("internal", LEVEL_WARN, "检查项异常", f"{factory}: {exc}")
             )
+    # 可选闭环项：有足够样本才出现（ROADMAP 契约：固定项不增不减）。
+    try:
+        entries = int(getattr(getattr(plugin, "diag", None), "entries", 0) or 0)
+        if entries >= EFFECT_MIN_ENTRIES:
+            items.append(_check_effect(plugin))
+    except Exception as exc:  # noqa: BLE001 - 自检本身不能崩
+        items.append(_check("effect", LEVEL_WARN, "闭环检查异常", str(exc)))
     try:
         session_item = _check_session(plugin, session_id)
     except Exception:  # noqa: BLE001

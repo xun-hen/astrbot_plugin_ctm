@@ -115,6 +115,7 @@ class CtmPlugin(Star):
             self.relationship,
             self.cfg,
             summarizer=self._summarize_with_model,
+            on_summary=self._on_summary_generated,
         )
         self.lt: LongTermMemory | None = None
         self._lt_store: LongTermStore | None = None
@@ -150,6 +151,7 @@ class CtmPlugin(Star):
             ),
             clock=time.monotonic,
             on_anomaly=self._agg_anomaly,
+            on_merge=self._on_aggregation_merged,
             adaptive=self.adaptive
             if self.cfg.topic.aggregation_enabled
             and self.cfg.topic.aggregation_adaptive_enabled
@@ -604,6 +606,12 @@ class CtmPlugin(Star):
         event.set_extra(DECISION_EXTRA, decision)
         self.diag.turns += 1
         self.diag.decisions += 1
+        # 功能闭环：证明这些能力"真的产出过"，而不是只有接线（自检的可选闭环项用）。
+        if signal.media_count:
+            self.diag.mark("media")
+        self.diag.mark("decision")
+        if decision.recall_items:
+            self.diag.mark("recall")
         self.diag.last_decision_at = time.time()
         self.diag.soft_switches += int(decision.topic_action == TopicAction.SOFT_BOUNDARY)
         self.diag.hard_switches += int(
@@ -1100,6 +1108,7 @@ class CtmPlugin(Star):
         try:
             stats = {"chars": len(text), "tokens": max(1, len(text) // 4)}
             event.set_extra(LT_RECALL_EXTRA, stats)
+            self.diag.mark("lt_recall")
             self.diag.lt_recalls += 1
             self.diag.lt_chars += len(text)
             log_event(
@@ -1327,7 +1336,19 @@ class CtmPlugin(Star):
             fields: 附加诊断字段。
         """
         self.diag.skips += 1
+        if reason in ("empty_text", "empty_after_aggregate"):
+            # 与 media/decision 计数对账：空文本很多却从未识别到媒体 = 组件类型没对上。
+            self.diag.mark("empty_text_skip")
         log_event(LogCode.SKIP, session_id=session_id, reason=reason, **fields)
+
+    def _on_aggregation_merged(self, items: int) -> None:
+        """聚合真的合并了多条消息时记一次闭环（单条消息不算）。"""
+        if int(items or 0) > 1:
+            self.diag.mark("aggregation_merge")
+
+    def _on_summary_generated(self, topic_id: int) -> None:
+        """话题摘要真的写回后记一次闭环。"""
+        self.diag.mark("summary")
 
     def _agg_anomaly(self, reason: str, key: tuple[str, str]) -> None:
         """聚合器异常（owner 等待超时、轮次溢出）→ 计数并记 WARN。"""

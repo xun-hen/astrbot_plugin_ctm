@@ -62,6 +62,7 @@ class Aggregator:
         clock: Callable[[], float] = time.monotonic,
         owner_grace_seconds: float = OWNER_GRACE_SECONDS,
         on_anomaly: Callable[[str, tuple[str, str]], None] | None = None,
+        on_merge: Callable[[int], None] | None = None,
         adaptive: AdaptiveDebounce | None = None,
     ) -> None:
         """初始化。
@@ -78,6 +79,7 @@ class Aggregator:
                 `max_wait_seconds + owner_grace_seconds` 仍未 flush 就强制放行，
                 避免"owner 永久挂住、消息静默不回"。
             on_anomaly: 异常回调 `(原因, key)`，用于记日志/计数。
+            on_merge: 合并成功回调 `(合并的消息数)`；用于自检的"聚合是否真合并过"。
             adaptive: 自适应防抖策略；None 表示固定窗口（按 `debounce_seconds`）。
         """
         self.enabled = enabled
@@ -91,6 +93,7 @@ class Aggregator:
         self.separator = separator
         self._clock = clock
         self._on_anomaly = on_anomaly
+        self._on_merge = on_merge
         self._adaptive = adaptive
         self._rounds: dict[tuple[str, str], Round] = {}
         self._closed = False
@@ -274,6 +277,11 @@ class Aggregator:
 
     def _reconstruct(self, rnd: Round) -> None:
         """把合并文本写回 owner 事件；图片等组件追加到消息链。"""
+        if self._on_merge is not None:
+            try:
+                self._on_merge(len(rnd.texts) + len(rnd.extra_components))
+            except Exception:  # noqa: BLE001
+                pass
         merged = self.separator.join(rnd.texts).strip()
         event = rnd.owner_event
         try:
