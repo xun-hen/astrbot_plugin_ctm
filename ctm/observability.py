@@ -36,6 +36,8 @@ class LogCode(str, Enum):
     STORE_ERROR = "ERROR_STORE"
     ARCHIVE_FAILED = "ERROR_ARCHIVE"
     ARCHIVE_DROPPED = "WARN_ARCHIVE_DROPPED"
+    #: 消息被并进当前轮（follower 被消费）。INFO 级：线上可直接数"并了几条"。
+    AGGREGATION_MERGED = "INFO_AGGREGATION_MERGED"
     #: 长期记忆召回（条数/字符数/预估 token/记忆 id），用于回答"到底注入了什么"。
     LONGTERM_RECALL = "INFO_LONGTERM_RECALL"
 
@@ -109,6 +111,8 @@ class Diag:
     llm_requests: int = 0
     skips: int = 0
     aggregation_anomalies: int = 0
+    #: 被并进上一轮的消息数（follower），用来在线确认聚合是否真的在工作。
+    aggregation_followers: int = 0
     # 心跳：最近一次入口消息 / 决策的时间戳（Unix 秒），供自检判断"多久没动静"。
     last_entry_at: float = 0.0
     last_decision_at: float = 0.0

@@ -159,6 +159,18 @@ def component_types(event: Any) -> list[str]:
     ]
 
 
+MEDIA_PLACEHOLDER_RE = re.compile(r"^\[图片×\d+\]$")
+MEDIA_PLACEHOLDER_TITLE = "图片消息"
+
+
+def is_media_placeholder(text: str) -> bool:
+    """判断一段文本是不是纯媒体占位（`[图片×N]`）。
+
+    占位文本没有语义：不能拿去算字面相似度，也不能当话题标题。
+    """
+    return bool(MEDIA_PLACEHOLDER_RE.match((text or "").strip()))
+
+
 def media_placeholder(event: Any) -> str:
     """纯媒体消息的占位文本（让话题判定/标题/摘要拿得到输入）。"""
     count = len(media_components(event))

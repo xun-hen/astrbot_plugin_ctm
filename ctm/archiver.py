@@ -402,7 +402,9 @@ def _needs_title_backfill(title: str) -> bool:
     value = (title or "").strip()
     if not value:
         return True
-    if value in ("新话题", "未命名话题", "（临时话题）", "..."):
+    if value in ("新话题", "未命名话题", "（临时话题）", "...", "new"):
+        return True
+    if re.fullmatch(r"图片\s*×?\s*\d*", value):
         return True
     return value.endswith("…") or value.endswith("...")
 
@@ -451,6 +453,9 @@ def _backfill_title(title: str, summary: str) -> str:
     if not _needs_title_backfill(title):
         return title
     candidate = _title_from_summary(summary)
+    if not candidate and re.fullmatch(r"图片\s*×?\s*\d*", (title or "").strip()):
+        # 纯图话题没有摘要可提：给一个稳定的可读标题，别停在 `[图片×3]` 上。
+        return "图片消息"
     # 护栏：候选里仍残留 Markdown 星号/反引号，或太短，就放弃回填（宁可不改）。
     if not candidate or re.search(r"[*#`]", candidate):
         return title

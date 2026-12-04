@@ -243,6 +243,59 @@ class RealComponentWiringTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("第二句", owner.message_str)
 
 
+class MediaPlaceholderJudgementTest(unittest.TestCase):
+    """P1-3：占位文本不参与相似度/标题。"""
+
+    def test_is_media_placeholder(self) -> None:
+        from astrbot_plugin_ctm.ctm.perception import is_media_placeholder
+
+        self.assertTrue(is_media_placeholder("[图片×3]"))
+        self.assertTrue(is_media_placeholder("  [图片×1]  "))
+        self.assertFalse(is_media_placeholder("[图片]"))
+        self.assertFalse(is_media_placeholder("看这张图"))
+
+    def test_placeholder_title(self) -> None:
+        import tempfile
+
+        from astrbot_plugin_ctm.ctm.store import Store
+        from astrbot_plugin_ctm.ctm.topic_state import TopicStateMachine
+
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        store = Store(Path(tmp.name) / "t.db")
+        store.init()
+        try:
+            sm = TopicStateMachine(store, load_config({}).topic)
+            self.assertEqual(sm.title_for("[图片×3]"), "图片消息")
+            self.assertEqual(sm.title_for("周末去哪儿玩"), "周末去哪儿玩")
+        finally:
+            store.close()
+            tmp.cleanup()
+
+    def test_heuristic_treats_placeholder_as_continue(self) -> None:
+        from astrbot_plugin_ctm.ctm.topic_judge import VERDICT_CONTINUE, heuristic
+
+        state = SimpleNamespace(
+            focus=lambda: SimpleNamespace(last_active_at=0.0),
+            current_topic="周末去哪儿玩",
+            stack=[SimpleNamespace(title="周末去哪儿玩", summary="")],
+        )
+        result = heuristic("[图片×3]", state)
+        self.assertEqual(result.verdict, VERDICT_CONTINUE)
+        self.assertEqual(result.similarity, 0.0)
+        self.assertIn("纯媒体占位", result.reason)
+
+    def test_backfill_placeholder_title(self) -> None:
+        from astrbot_plugin_ctm.ctm.archiver import (
+            _backfill_title,
+            _needs_title_backfill,
+        )
+
+        self.assertTrue(_needs_title_backfill("图片 3"))
+        self.assertTrue(_needs_title_backfill("图片×3"))
+        self.assertTrue(_needs_title_backfill("new"))
+        self.assertEqual(_backfill_title("图片 3", ""), "图片消息")
+
+
 class AggregationWindowDefaultTest(unittest.TestCase):
     """窗口默认值放宽（真机图片间隔 16–25s）。"""
 

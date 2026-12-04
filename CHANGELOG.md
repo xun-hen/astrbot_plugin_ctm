@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## v0.8.6-preview.5（预览版，未发布市场）
+
+按 `v0.8.6-preview.3-复核.md` 修 P1-1/P1-2/P1-3（真机验证：媒体轮窗口、尾部防抖、组件归一化均已生效）。
+
+### P1-1 基础窗口过小在自检里可见
+
+- `/ctm doctor` 的「消息聚合」项：`aggregation_debounce_seconds < 3s` 时降级为 `[!!]`，
+  修复提示写明「面板调到 5–6s，媒体轮不受影响」。
+- 启动 WARN 保留；**不自动改用户配置**（避免覆盖手动设置）。
+
+### P1-2 能看到"并了几条"
+
+- 新增 `Diag.aggregation_followers` 与 `INFO_AGGREGATION_MERGED` 日志：每被并进一轮一条，
+  线上直接 `grep INFO_AGGREGATION_MERGED` 就能数合并量，不用再靠 ENTRY/DECISION 反推。
+- 自检聚合项显示「本次运行已并 N 条」；状态页「消息聚合」一行也带上已并条数与媒体轮窗口。
+
+### P1-3 占位文本不再污染判定与标题
+
+- 新增 `is_media_placeholder()`；`heuristic()` 遇到 `[图片×N]` 直接按延续处理、
+  `similarity=0.0`，不再出现「两条占位字面相同 → 1.00 明显同一件事」的空依据判定。
+- `TopicStateMachine.title_for()` 对占位文本返回「图片消息」，纯图新话题不再叫 `[图片×3]`。
+- 标题回填：`图片 N` / `图片×N` / `new` 视为待回填；没有摘要时退化为「图片消息」。
+
+### 测试
+
+- 新增占位判定/标题/回填、自检小窗口告警、follower 计数与 INFO 日志用例。
+- 全量 **234 项 OK**（纯标准库 `skipped=24`）。
+
+---
+
 ## v0.8.6-preview.4（预览版，未发布市场）
 
 解决「`/ctm doctor` 全绿但功能没实现」这一类问题。

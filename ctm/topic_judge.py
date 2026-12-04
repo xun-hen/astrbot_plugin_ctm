@@ -15,6 +15,8 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
+from .perception import is_media_placeholder
+
 VERDICT_CONTINUE = "continue"
 VERDICT_NEW_TOPIC = "new_topic"
 
@@ -223,6 +225,16 @@ def heuristic(
             similarity=0.0,
             needs_llm=False,
             reason="会话内还没有话题，先建档",
+        )
+
+    # 纯媒体占位没有语义：不能拿 `[图片×N]` 的字面相似度当"明显同一件事"。
+    if is_media_placeholder(text):
+        return HeuristicResult(
+            verdict=VERDICT_CONTINUE,
+            confidence=0.6,
+            similarity=0.0,
+            needs_llm=False,
+            reason="纯媒体占位，按延续处理",
         )
 
     if always_llm:

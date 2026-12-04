@@ -12,6 +12,7 @@ from .enums import TopicStatus
 from .textsim import SimilarityScorer, containment, topic_similarity
 
 _PUNCT_RE = re.compile(r"[\s，。,.!?！？、；;：:\"'“”‘’（）()【】\[\]…~]+")
+_MEDIA_PLACEHOLDER_RE = re.compile(r"^\[图片×\d+\]$")
 
 #: 回溯护栏（v0.8.0-preview.2）：防止两个话题之间来回弹栈。
 #: 当前话题上至少待过这么多轮才允许弹栈，避免刚软切就立刻弹回。
@@ -343,7 +344,9 @@ class TopicStateMachine:
         return state
 
     def title_for(self, text: str) -> str:
-        """为新话题取规则标题。"""
+        """为新话题取规则标题；纯媒体占位给固定标题。"""
+        if _MEDIA_PLACEHOLDER_RE.match((text or "").strip()):
+            return "图片消息"
         cleaned = _PUNCT_RE.sub(" ", text or "").strip()
         cleaned = re.sub(r"\s+", " ", cleaned)
         if not cleaned:

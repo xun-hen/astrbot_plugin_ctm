@@ -238,11 +238,23 @@ def _check_aggregation(plugin: Any) -> dict[str, str]:
             f"固定防抖 {cfg.aggregation_debounce_seconds}s，总等待上限 "
             f"{cfg.aggregation_max_wait_seconds}s"
         )
+    followers = int(getattr(plugin.diag, "aggregation_followers", 0) or 0)
+    if followers:
+        detail += f"；本次运行已并 {followers} 条"
     detail += (
         "；媒体轮 "
         f"{getattr(cfg, 'aggregation_media_window_seconds', 20.0)}s/上限 "
         f"{getattr(cfg, 'aggregation_media_max_wait_seconds', 60.0)}s"
     )
+    if cfg.aggregation_debounce_seconds < 3.0:
+        return _check(
+            "aggregation",
+            LEVEL_WARN,
+            "消息聚合窗口偏小",
+            f"{detail}；基础窗口 {cfg.aggregation_debounce_seconds}s 小于 3s",
+            "面板 → 话题 → 聚合：把 aggregation_debounce_seconds 调到 5–6s。"
+            "纯文本连发间隔多数 > 5s，2s 会让它们各开一轮；媒体轮不受影响。",
+        )
     if anomalies:
         return _check(
             "aggregation",

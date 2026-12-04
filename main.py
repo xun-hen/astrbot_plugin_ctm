@@ -512,9 +512,15 @@ class CtmPlugin(Star):
                 text=signal.text,
             )
             if not proceed:
+                self.diag.aggregation_followers += 1
                 self._skip(
                     "aggregating_follower",
                     session_id=signal.session_id,
+                )
+                log_event(
+                    LogCode.AGGREGATION_MERGED,
+                    session_id=signal.session_id,
+                    merged=self.diag.aggregation_followers,
                 )
                 return
             # owner 恢复后事件正文已合并，重新感知一次。

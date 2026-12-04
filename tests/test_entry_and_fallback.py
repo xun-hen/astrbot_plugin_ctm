@@ -180,6 +180,34 @@ class EntryObservabilityTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(rows, 1, "on_message 进入主体后必须写 sessions")
 
+    async def test_follower_merge_is_visible_in_counters(self) -> None:
+        """P1-2：被并进上一轮的消息要有 INFO 日志与计数（线上能数"并了几条"）。"""
+        import astrbot_plugin_ctm.main as plugin_main
+
+        plugin = plugin_main.CtmPlugin(
+            _FakeContext(),
+            self._config(
+                db_path=self.db_path,
+                topic={
+                    "aggregation_enabled": True,
+                    "aggregation_debounce_seconds": 0.05,
+                    "aggregation_adaptive_enabled": False,
+                },
+            ),
+        )
+        self._plugins.append(plugin)
+        self.arm(plugin)
+        owner = asyncio.create_task(plugin.on_message(_FakeEvent()))
+        await asyncio.sleep(0.01)
+        await plugin.on_message(_FakeEvent())
+        self.assertEqual(plugin.diag.aggregation_followers, 1)
+        self.assertIn("INFO_AGGREGATION_MERGED", self.codes())
+        owner.cancel()
+        try:
+            await owner
+        except (asyncio.CancelledError, Exception):  # noqa: BLE001
+            pass
+
     async def test_disabled_still_logs_entry_and_reason(self) -> None:
         import astrbot_plugin_ctm.main as plugin_main
 

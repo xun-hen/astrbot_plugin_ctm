@@ -1,7 +1,7 @@
 # 测试流程手册（CTM）
 
 > 目标：**任何一层改动都能用同一套流程验证**，避免"改了没测 / 测了没验真机 / 验了没看数据"。
-> 对应插件 **v0.8.6-preview.4**（`preview` 分支；市场版是 v0.8.5，HEAD 见 `git log`）。
+> 对应插件 **v0.8.6-preview.5**（`preview` 分支；市场版是 v0.8.5，HEAD 见 `git log`）。
 > 关联文档：[README.md](../README.md)、[排障手册](TROUBLESHOOTING.md)、[设计说明](DESIGN.md)、
 > [能力路线图](ROADMAP.md)、[tests/README.md](../tests/README.md)。
 
@@ -44,7 +44,7 @@ APP="C:/Users/Administrator/AppData/Local/AstrBot/backend/app"
 | --- | --- | --- | --- |
 | Python | 3.12.12（AstrBot 自带） | 同 | 只用标准库，零第三方依赖 |
 | AstrBot | **4.26.5** | **4.29.4** | `astrbot_version: ">=4.26"` |
-| 插件版本 | v0.8.6-preview.4（preview） | v0.8.5（市场） | 发版必须 bump `metadata.yaml` |
+| 插件版本 | v0.8.6-preview.5（preview） | v0.8.5（市场） | 发版必须 bump `metadata.yaml` |
 | DB schema | `user_version=2` | 同（迁移自动） | v0.6.1 起有 `plugin_meta` 表 |
 
 ### 1.3 凭据（**绝不进仓库**）
@@ -320,6 +320,7 @@ SELECT DISTINCT session_id FROM sessions WHERE session_id LIKE '%probe%';
 | v0.8.6-preview.1 | 多图聚合、记忆召回衰减/门控、槽位入 hash、事实 TTL、指令残句清理、召回可观测 | 多图 8 用例、记忆 6 用例、L1 全量（202 项） |
 | v0.8.6-preview.2 | 真实组件类型归一化、component_types 诊断、旧窗口默认值升级、表情包过滤；更名 | 真实 Image/Plain 组件接线、旧配置升级、L1 全量（211 项） |
 | v0.8.6-preview.3 | 媒体轮独立窗口 + 尾部防抖（20s/60s），基础防抖默认 5s | 媒体窗口/尾部防抖/配置默认，L1 全量（217 项） |
+| v0.8.6-preview.5 | 媒体占位不参与判定/标题、被并消息 INFO 计数、小窗口自检告警 | 占位判定/标题回填、follower 计数、自检告警，L1 全量（234 项） |
 | v0.8.6-preview.4 | 自检可选「功能闭环」项 + 运行期功能计数 | 闭环项用例（10），L1 全量（227 项） |
 
 ---
