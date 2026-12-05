@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## v0.8.6-preview.6（预览版，未发布市场）
+
+### 市场审查修正：不再改写 system_prompt
+
+审查意见：`main.py` 每轮把决策块追加到 `req.system_prompt`，system 前缀随轮次变化，
+破坏 provider 的 prompt 缓存命中。
+
+- 新增 `_attach_temp_part()`：统一用 `TextPart(text=...).mark_as_temp()` 挂到
+  `req.extra_user_content_parts`（与长期记忆同一路径），不进历史、不改 system prompt。
+- 决策块与长期记忆块都改走该入口；`_inject_longterm` 的 system_prompt 兜底删除。
+- 全仓不再有 `req.system_prompt =` 赋值；DESIGN 不变式 I1 同步更新。
+- 新增测试：`on_llm_request` 后 `system_prompt` 原样、注入出现在临时内容块里。
+
+---
+
 ## v0.8.6-preview.5（预览版，未发布市场）
 
 按 `v0.8.6-preview.3-复核.md` 修 P1-1/P1-2/P1-3（真机验证：媒体轮窗口、尾部防抖、组件归一化均已生效）。

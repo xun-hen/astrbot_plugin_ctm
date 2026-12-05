@@ -778,6 +778,31 @@ class CtmPlugin(Star):
             ),
         )
 
+    def _attach_temp_part(
+        self, req: ProviderRequest, text: str, session_id: str, kind: str
+    ) -> bool:
+        """把一段文本挂成**临时用户内容块**（不改 system_prompt、不进历史）。
+
+        这是本插件唯一的注入方式：每轮都不动 system prompt，provider 的缓存
+        前缀才能稳定命中（2026-12-03 市场审查意见）。
+        """
+        try:
+            part = TextPart(text=text).mark_as_temp()
+            parts = getattr(req, "extra_user_content_parts", None)
+            if parts is None:
+                parts = []
+                req.extra_user_content_parts = parts
+            parts.append(part)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self.diag.injection_errors += 1
+            log_event(
+                LogCode.INJECTION_ERROR,
+                session_id=session_id,
+                error=f"{kind}:{exc}",
+            )
+            return False
+
     def _inject_decision(
         self,
         req: ProviderRequest,
@@ -816,10 +841,12 @@ class CtmPlugin(Star):
         if not payload.strip():
             self._skip("empty_injection", session_id=session_id)
             return
-        if req.system_prompt:
-            req.system_prompt = f"{req.system_prompt}\n{payload}"
-        else:
-            req.system_prompt = payload
+        # 市场审查要求（2026-12-03）：不要改写 system_prompt —— 每轮追加会让
+        # system 前缀随轮次变化，直接破坏 provider 的 prompt 缓存命中。
+        # 与长期记忆走同一条路：临时 user content part，不进历史、不改 system。
+        if not self._attach_temp_part(req, payload, session_id, "decision"):
+            self._skip("injection_unsupported", session_id=session_id)
+            return
         self.memory.mark_recalled([item.memory_id for item in decision.recall_items])
         if decision.recall_items:
             log_event(
@@ -1125,13 +1152,13 @@ class CtmPlugin(Star):
             )
         except Exception:  # noqa: BLE001 - 统计失败不影响注入
             pass
-        try:
-            part = TextPart(text=text).mark_as_temp()
-            if req.extra_user_content_parts is None:
-                req.extra_user_content_parts = []
-            req.extra_user_content_parts.append(part)
-        except Exception:  # noqa: BLE001
-            req.system_prompt = f"{req.system_prompt or ''}\n{text}"
+        if not self._attach_temp_part(
+            req, text, event.unified_msg_origin, "longterm"
+        ):
+            self._skip(
+                "longterm_injection_unsupported",
+                session_id=event.unified_msg_origin,
+            )
 
     @staticmethod
     def _decision_payload(decision: TurnDecision, event: AstrMessageEvent) -> dict[str, Any]:

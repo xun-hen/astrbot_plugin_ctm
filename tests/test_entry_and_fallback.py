@@ -208,6 +208,20 @@ class EntryObservabilityTest(unittest.IsolatedAsyncioTestCase):
         except (asyncio.CancelledError, Exception):  # noqa: BLE001
             pass
 
+    async def test_decision_injected_without_touching_system_prompt(self) -> None:
+        """市场审查：注入必须走临时内容块，system_prompt 保持原样（缓存前缀稳定）。"""
+        self.arm(self.plugin)
+        event = _FakeEvent()
+        await self.plugin.on_message(event)
+        req = _FakeRequest()
+        await self.plugin.on_llm_request(event, req)
+        self.assertEqual(req.system_prompt, "你是助手。")
+        self.assertTrue(req.extra_user_content_parts)
+        joined = "".join(
+            str(getattr(part, "text", "")) for part in req.extra_user_content_parts
+        )
+        self.assertIn("【话题状态】", joined)
+
     async def test_disabled_still_logs_entry_and_reason(self) -> None:
         import astrbot_plugin_ctm.main as plugin_main
 
