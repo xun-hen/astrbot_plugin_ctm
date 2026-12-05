@@ -1,5 +1,46 @@
 # CHANGELOG
 
+## v0.9.0-preview.2（预览版，未发布市场）
+
+### M2 主动行为钩子（默认关闭）
+
+按 `docs/ROADMAP.md` §6 实现。**默认关闭**，关闭时不建表、不扫描、不发送，行为与 v0.8.6 一致。
+
+- 新增 `ctm/proactive.py`：`ProactiveIntent` + 候选收集（张力 / 未完成承诺 / 长期任务）+
+  9 道闸门（启用 → 静音时段 → 会话 48h 有活动 → 静默 ≥8h → 两次主动间隔 → 每日上限 →
+  精力门 → 置信度门 → 去重）+ 模板组装 + 可选润色（失败回退模板）。
+- 新增迁移 `004_proactive.sql`（`proactive_intents`，`dedupe_key` 唯一），`SCHEMA_VERSION` 3→4；
+  意图 30 天后清理，`plugin_meta` 记每会话 `last_sent_at`。
+- 投递顺序：意图先落库（审计 + 去重依据）→ 宿主插件 `on_ctm_proactive_intent(intent)` 接管（`acked`）
+  → 否则 `self_send=true` 时由 CTM `context.send_message` 只发回原会话（失败重试 1 次后 `skipped`）。
+  宿主回调抛异常只记 WARN，降级为「只落库」，不影响主链路。
+- 后台扫描任务（默认 10 分钟一次，`proactive.scan_interval_minutes`），随插件卸载限时取消。
+- 新增只读路由 `GET /character`、`GET /intents` 与写路由 `POST /intents/ack`；
+  新增命令 `/ctm intents`；`/ctm doctor` 在启用时追加可选「主动行为」项。
+- 新增 `LogCode.PROACTIVE_*`；测试覆盖闸门矩阵、去重与 reload、宿主异常降级、
+  `self_send=false` 时不调用平台发送、24 小时模拟不超每日上限。
+
+## v0.9.0-preview.1（预览版，未发布市场）
+
+### M1 角色状态层（默认关闭）
+
+按 `docs/ROADMAP.md` §5 实现。**默认关闭**，关闭时不注入、不写 `decision_json`，与 v0.8.6 一致。
+
+- 新增 `ctm/character.py`：`CharacterState`（`persona_key` 主键）+ 纯函数 `advance()`（清醒衰减 /
+  睡眠恢复 / 心情回归基线 / clamp）与 `apply_turn()`（深夜扣精力、负情绪压心情、长消息轻微降精力），
+  `time_context`（深夜/清晨/午休/下午/晚上 + 距上次交互）**派生不落库**。
+- 新增迁移 `003_character_state.sql`（`character_state`），`SCHEMA_VERSION` 2→3；只增表不改旧表。
+- 新增配置组 `character`（默认 `enabled=false`）：衰减/恢复速率、心情基线、睡眠时段、
+  深夜惩罚、注入段上限 `max_inject_chars=60`。
+- 注入：`on_llm_request` 追加独立临时内容块「角色此刻」，与长期记忆共用预算；
+  预算不足整段丢弃（优先级最低：长期记忆先装）。
+- `turn_logs.decision_json` 增加 `character: {energy, mood, time_context, reasons, persona_key}`。
+- 新增命令 `/ctm character`、只读路由 `GET /character`；`/ctm doctor` 启用时追加可选「角色状态」项。
+- 新增测试 `tests/test_character.py`（演进数学 / clamp / 跨天睡眠 / persona 隔离 / 迁移 2→4 /
+  budget drop）与 `tests/test_injection_snapshot.py`（新开关关闭时注入逐字节不变）。
+
+---
+
 ## v0.8.7-preview.1（预览版，未发布市场）
 
 以 `v0.8.6` 正式版为基线开启下一轮预览。本版只同步版本号与文档，代码与 0.8.6 相同。

@@ -1,7 +1,7 @@
 # 测试流程手册（CTM）
 
 > 目标：**任何一层改动都能用同一套流程验证**，避免"改了没测 / 测了没验真机 / 验了没看数据"。
-> 对应插件 **v0.8.7-preview.1**（`preview` 分支；市场版是 v0.8.6，HEAD 见 `git log`）。
+> 对应插件 **v0.9.0-preview.2**（`preview` 分支；市场版是 v0.8.6，HEAD 见 `git log`）。
 > 关联文档：[README.md](../README.md)、[排障手册](TROUBLESHOOTING.md)、[设计说明](DESIGN.md)、
 > [能力路线图](ROADMAP.md)、[tests/README.md](../tests/README.md)。
 
@@ -44,7 +44,7 @@ APP="C:/Users/Administrator/AppData/Local/AstrBot/backend/app"
 | --- | --- | --- | --- |
 | Python | 3.12.12（AstrBot 自带） | 同 | 只用标准库，零第三方依赖 |
 | AstrBot | **4.26.5** | **4.29.4** | `astrbot_version: ">=4.26"` |
-| 插件版本 | v0.8.7-preview.1（preview） | v0.8.6（市场） | 发版必须 bump `metadata.yaml` |
+| 插件版本 | v0.9.0-preview.2（preview） | v0.8.6（市场） | 发版必须 bump `metadata.yaml` |
 | DB schema | `user_version=2` | 同（迁移自动） | v0.6.1 起有 `plugin_meta` 表 |
 
 ### 1.3 凭据（**绝不进仓库**）
@@ -84,7 +84,7 @@ cd "$CTM"
 PYTHONPATH="$WS;$APP" "$PY" -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：`Ran 151 tests in ... OK`。
+**期望**：`Ran 283 tests in ... OK`（0 skipped）。
 
 ### 3.2 纯标准库子集（无 AstrBot 时，CI 用）
 
@@ -93,7 +93,8 @@ cd "$CTM"
 PYTHONPATH="$WS" "$PY" -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：约 20 项条件跳过，其余全 OK。适合放进 CI 守回归。
+**期望**：`Ran 283 tests ... OK (skipped=28)`。条件跳过的是需要 AstrBot 的接线/注入用例，
+适合放进 CI 守回归。
 
 ### 3.3 用例分组（改哪块跑哪块）
 
@@ -120,8 +121,28 @@ PYTHONPATH="$WS" "$PY" -m unittest tests.test_archiver_summary -v    # 摘要链
 | `test_v071_fixes.py` | 合并覆盖旧值、purge 管理员门、标题标点收尾、兜底 Overlap |
 | `test_v072_fixes.py` | 历史脏标题启动回填（幂等）、合并覆盖护栏（简略新句不冲掉更全旧句） |
 | `test_v080_features.py` | 长话题分块摘要、记忆适配器（sqlite/外部/工厂回退）、回溯弹栈、会话缓存上限 |
+| `test_character.py` | M1 角色状态：衰减/睡眠恢复/心情回归/clamp/跨天、persona 隔离、迁移 2→4 |
+| `test_proactive.py` | M2 主动行为：9 道闸门、去重、宿主异常降级、无平台调用、24h 模拟 |
+| `test_injection_snapshot.py` | 回归护栏：新开关关闭时注入逐字节不变；开启时角色段独立注入 |
 
-### 3.4 定位失败
+### 3.4 真机单测（M0 验收口径）
+
+真机（`192.168.5.127`，AstrBot 4.29.4，Python 3.12.4）上用 AstrBot 自带解释器跑全量，
+**不要**用系统 python（缺 `astrbot` 依赖）：
+
+```bash
+# 本机 → 真机（需要 dsh 账号；sudo 跑可以读 docker-astrbot 的插件目录）
+cd /vol1/@appdata/astrbot/data/plugins/astrbot_plugin_ctm
+env -u PYTHONPATH PYTHONIOENCODING=utf-8   /vol1/@apphome/astrbot/penv/bin/python3 -m unittest discover -s tests -p "test_*.py"
+```
+
+**期望**：`Ran 283 tests ... OK (skipped=0)`。
+
+> 2026-12-05 实测：升级前（v0.8.6）`Ran 235 tests ... OK`；升级到 `v0.9.0-preview.2`
+> 后应为 283 项、`skipped=0`。若出现 skip，`skipUnless` 只会因为 `import astrbot` 失败，
+> 先确认用的是 `penv/bin/python3` 且工作目录是插件目录。
+
+### 3.5 定位失败
 
 ```bash
 # 只跑某个类/方法

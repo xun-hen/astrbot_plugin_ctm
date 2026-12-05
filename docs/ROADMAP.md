@@ -1,8 +1,8 @@
 # ROADMAP · 陪伴能力增强（v0.9.x）
 
-> 状态：**规划中（未实现）**。本文只定边界、接口与验收，不代表已具备这些功能。
+> 状态：**M0/M1/M2 已实现**（`v0.9.0-preview.2`，schema v4）；M3–M6 仍在规划中。
 > 依据：`astrbot_plugin_ctm 功能增强报告`（2026-12-03）+ 真机使用数据 + 现有架构评审。
-> 当前基线：`v0.8.6-preview.3`（217 项单测，schema v2）。
+> 当前基线：`v0.9.0-preview.2`（market `v0.8.6`，schema v4，单测见 `docs/TESTING.md`）。
 
 ---
 
@@ -67,8 +67,8 @@ CTM 是**对话认知层中间件**：在 `on_llm_request` 单点决定「话题
 | 里程碑 | 内容 | 版本 | 依赖 |
 | --- | --- | --- | --- |
 | M0 | 真机运行时验证归零 | — | 无 |
-| M1 | 角色状态层（P1） | `v0.9.0-preview.1` | M0 |
-| M2 | 主动行为钩子（P1） | `v0.9.0-preview.2` | M1 |
+| M1 | 角色状态层（P1） | `v0.9.0-preview.1` ✅ | M0 |
+| M2 | 主动行为钩子（P1） | `v0.9.0-preview.2` ✅ | M1 |
 | M3 | 表达编排钩子（P2） | `v0.9.0-preview.3` | M1 |
 | M4 | 策略可视化（P2，只读 + 一次性纠正） | `v0.9.1-preview.1` | M1–M3 |
 | M5 | 拓展注册机制（P3） | `v0.9.2-preview.1` | M2/M3 稳定 |
@@ -77,6 +77,9 @@ CTM 是**对话认知层中间件**：在 `on_llm_request` 单点决定「话题
 ---
 
 ## 4. M0 · 真机运行时验证归零
+
+> 状态：**已验收**（2026-12-05，真机 AstrBot 4.29.4 / Python 3.12.4，命令与期望输出见
+> `docs/TESTING.md` §3.5「真机单测」）。
 
 **目标**：在真机上让 20 项「接线层」单测真正执行（`Ran N tests … OK (skipped=0)`）。
 
@@ -90,6 +93,10 @@ CTM 是**对话认知层中间件**：在 `on_llm_request` 单点决定「话题
 ---
 
 ## 5. M1 · 角色状态层
+
+> 状态：**已实现于 `v0.9.0-preview.1`**（默认关闭）。代码：`ctm/character.py`、
+> `ctm/sql/003_character_state.sql`；测试：`tests/test_character.py`、
+> `tests/test_injection_snapshot.py`。
 
 ### 5.1 模块与数据
 
@@ -174,6 +181,9 @@ CREATE TABLE IF NOT EXISTS character_state (
 ---
 
 ## 6. M2 · 主动行为钩子
+
+> 状态：**已实现于 `v0.9.0-preview.2`**（默认关闭）。代码：`ctm/proactive.py`、
+> `ctm/sql/004_proactive.sql`；测试：`tests/test_proactive.py`。
 
 ### 6.1 数据结构
 
@@ -337,9 +347,9 @@ class ProactiveIntent:
 ## 14. 附：版本节奏
 
 ```
-v0.8.6-preview.3   当前（媒体窗口 + 尾部防抖）
-v0.9.0-preview.1   M1 角色状态层
-v0.9.0-preview.2   M2 主动行为钩子
+v0.8.6             当前市场版
+v0.9.0-preview.1   M1 角色状态层 ✅
+v0.9.0-preview.2   M2 主动行为钩子 ✅
 v0.9.0-preview.3   M3 表达编排钩子
 v0.9.1-preview.1   M4 策略可视化（只读 + 一次性纠正）
 v0.9.2-preview.1   M5 拓展注册

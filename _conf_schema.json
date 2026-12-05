@@ -628,5 +628,160 @@
         "hint": "开启后日志中的记忆内容只记录长度与哈希前缀，不落原文。"
       }
     }
+  },
+  "character": {
+    "description": "角色状态（M1）",
+    "type": "object",
+    "hint": "按 persona 维护精力/心情两个慢变量，注入一小段「角色此刻」。默认关闭，关闭时行为与旧版完全一致。",
+    "obvious_hint": true,
+    "items": {
+      "enabled": {
+        "description": "启用角色状态",
+        "type": "bool",
+        "default": false,
+        "hint": "关闭时不读写 character_state、不注入、不写 decision_json 的 character 字段。"
+      },
+      "inject": {
+        "description": "注入「角色此刻」",
+        "type": "bool",
+        "default": true,
+        "hint": "开启后每轮追加一小段状态；与长期记忆共用 Token 预算，预算不够时整段丢弃。"
+      },
+      "energy_decay_per_hour": {
+        "description": "清醒每小时精力衰减",
+        "type": "float",
+        "default": 0.06,
+        "hint": "只影响后续轮次的状态演进，未发生交互的时间也按小时计。"
+      },
+      "energy_sleep_recover_per_hour": {
+        "description": "睡眠每小时精力恢复",
+        "type": "float",
+        "default": 0.18,
+        "hint": "睡眠时段内按小时恢复，覆盖熬夜造成的精力下降。"
+      },
+      "mood_baseline": {
+        "description": "心情基线",
+        "type": "float",
+        "default": 0.55,
+        "hint": "心情会缓慢向该值回归，不会被单轮情绪永久带偏。"
+      },
+      "mood_regress_per_hour": {
+        "description": "心情回归速度",
+        "type": "float",
+        "default": 0.05,
+        "hint": "每小时向基线回归的比例系数；越大回归越快。"
+      },
+      "sleep_start": {
+        "description": "睡眠时段开始",
+        "type": "string",
+        "default": "23:30",
+        "hint": "HH:MM，支持跨天；该时段内额外扣精力、按睡眠恢复。"
+      },
+      "sleep_end": {
+        "description": "睡眠时段结束",
+        "type": "string",
+        "default": "07:00",
+        "hint": "HH:MM；与开始时间相同表示不启用睡眠时段。"
+      },
+      "late_night_energy_penalty": {
+        "description": "深夜每轮额外扣精力",
+        "type": "float",
+        "default": 0.02,
+        "hint": "睡眠时段内每收到一条消息扣的量，模拟熬夜的疲劳。"
+      },
+      "max_inject_chars": {
+        "description": "注入段最大字符数",
+        "type": "int",
+        "default": 60,
+        "hint": "「角色此刻」最多这么多字，超出直接截断。"
+      }
+    }
+  },
+  "proactive": {
+    "description": "主动行为（M2）",
+    "type": "object",
+    "hint": "默认关闭。开启后按关系张力/承诺/长期任务生成一句主动问候，只回原会话，硬闸门全部通过才会发送。",
+    "obvious_hint": true,
+    "items": {
+      "enabled": {
+        "description": "启用主动行为",
+        "type": "bool",
+        "default": false,
+        "hint": "关闭时不建表、不扫描、不发送；开启后由后台按扫描间隔检查。"
+      },
+      "self_send": {
+        "description": "无宿主时自己发送",
+        "type": "bool",
+        "default": true,
+        "hint": "宿主插件注册 on_ctm_proactive_intent 时优先交给宿主；否则由 CTM 调 send_message 发回原会话。"
+      },
+      "quiet_hours": {
+        "description": "静音时段",
+        "type": "string",
+        "default": "23:00-08:00",
+        "hint": "HH:MM-HH:MM，支持跨天；该时段内不主动打扰。"
+      },
+      "min_silence_hours": {
+        "description": "最小静默小时数",
+        "type": "int",
+        "default": 8,
+        "hint": "用户沉默至少这么久才考虑主动；太短的沉默不打扰。"
+      },
+      "min_interval_hours": {
+        "description": "两次主动最小间隔",
+        "type": "int",
+        "default": 24,
+        "hint": "同一会话两次主动之间的最小小时数（持久化，reload 不重置）。"
+      },
+      "daily_cap": {
+        "description": "每日上限",
+        "type": "int",
+        "default": 1,
+        "hint": "每个会话每天最多主动几条；0 表示不主动。"
+      },
+      "tension_threshold": {
+        "description": "张力阈值",
+        "type": "float",
+        "default": 0.6,
+        "hint": "关系张力达到该值才生成 tension 类意图。"
+      },
+      "energy_floor": {
+        "description": "精力下限",
+        "type": "float",
+        "default": 0.3,
+        "hint": "角色精力低于该值不主动（需要角色状态层开启，否则按满精力）。"
+      },
+      "confidence_threshold": {
+        "description": "置信度阈值",
+        "type": "float",
+        "default": 0.6,
+        "hint": "候选置信度低于该值不投递。"
+      },
+      "sources": {
+        "description": "候选来源",
+        "type": "list",
+        "default": ["promise", "tension"],
+        "options": ["promise", "tension", "follow_up"],
+        "hint": "promise=未完成承诺；tension=高张力会话；follow_up=长期任务记忆。"
+      },
+      "polish_provider_id": {
+        "description": "润色模型",
+        "type": "string",
+        "default": "",
+        "hint": "留空则用模板原文；填模型 ID 时由该模型润色一次，失败回退模板。"
+      },
+      "callback_plugins": {
+        "description": "允许接管的宿主插件",
+        "type": "list",
+        "default": [],
+        "hint": "留空表示任意注册了 on_ctm_proactive_intent 的插件都可以接管。"
+      },
+      "scan_interval_minutes": {
+        "description": "扫描间隔（分钟）",
+        "type": "int",
+        "default": 10,
+        "hint": "后台多久检查一次候选；不会在静音时段或闸门未通过时发送。"
+      }
+    }
   }
 }

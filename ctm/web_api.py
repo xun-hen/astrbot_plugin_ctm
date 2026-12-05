@@ -9,12 +9,14 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from astrbot.api import logger
 
 from ..config import PLUGIN_NAME
 from . import selfcheck
+from . import character as character_mod
 
 try:  # 老版本没有页面 API 时整体降级
     from astrbot.api.web import error_response, json_response, request
@@ -151,12 +153,37 @@ class PageApi:
                     "enabled": lt_enabled,
                     "items": lt_items,
                 },
+                "character": self._character_overview(plugin),
+                "proactive": self._proactive_overview(plugin),
                 "diag": diag,
                 "tables": plugin.store.stats(),
                 "db": plugin.store.health(),
                 "selfcheck": selfcheck.run(plugin),
             }
         )
+
+    def _character_overview(self, plugin: Any) -> dict[str, Any]:
+        """概览用：角色状态开关与 persona 数。"""
+        if not plugin.cfg.character.enabled:
+            return {"enabled": False, "personas": 0}
+        try:
+            return {"enabled": True, "personas": len(plugin.store.list_characters())}
+        except Exception:  # noqa: BLE001
+            return {"enabled": True, "personas": 0}
+
+    def _proactive_overview(self, plugin: Any) -> dict[str, Any]:
+        """概览用：主动行为开关与待处理意图数。"""
+        if plugin._proactive is None:  # noqa: SLF001
+            return {"enabled": False, "pending": 0}
+        try:
+            pending = len(
+                plugin.store.list_proactive_intents(
+                    limit=200, statuses=("pending",)
+                )
+            )
+        except Exception:  # noqa: BLE001
+            pending = 0
+        return {"enabled": True, "pending": pending}
 
     async def api_turns(self) -> Any:
         """最近决策日志（不含记忆正文）。"""
@@ -296,6 +323,81 @@ class PageApi:
             return error_response(f"edit failed: {exc}", status_code=500)
         return json_response({"updated": True})
 
+    async def api_character(self) -> Any:
+        """角色状态（M1）：全部 persona 的精力/心情/时段。"""
+        plugin = self.plugin
+        cfg = plugin.cfg.character
+        if not cfg.enabled:
+            return json_response({"items": [], "enabled": False})
+        now = time.time()
+        items = []
+        try:
+            rows = plugin.store.list_characters()
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"character read failed: {exc}", status_code=500)
+        for row in rows:
+            updated_at = float(row.get("updated_at") or 0.0)
+            items.append(
+                {
+                    "persona_key": str(row.get("persona_key") or "default"),
+                    "energy": round(float(row.get("energy") or 0.0), 3),
+                    "mood": round(float(row.get("mood") or 0.0), 3),
+                    "time_context": character_mod.time_context(
+                        now, updated_at, cfg
+                    ),
+                    "reasons": list(row.get("reasons") or []),
+                    "updated_at": updated_at,
+                }
+            )
+        return json_response({"items": items, "enabled": True})
+
+    async def api_intents(self) -> Any:
+        """最近的主动意图（M2）。"""
+        plugin = self.plugin
+        if plugin._proactive is None:  # noqa: SLF001
+            return json_response({"items": [], "enabled": False})
+        try:
+            limit = parse_limit(request.query.get("limit"))
+        except ValueError as exc:
+            return error_response(str(exc), status_code=400)
+        rows = plugin.store.list_proactive_intents(limit=limit)
+        return json_response(
+            {
+                "enabled": True,
+                "items": [
+                    {
+                        "id": str(row.get("id") or ""),
+                        "id_short": str(row.get("id") or "")[:8],
+                        "session": str(row.get("session_id") or ""),
+                        "persona_key": str(row.get("persona_key") or ""),
+                        "kind": str(row.get("kind") or ""),
+                        "content_hint": str(row.get("content_hint") or ""),
+                        "status": str(row.get("status") or ""),
+                        "confidence": round(float(row.get("confidence") or 0.0), 2),
+                        "reason": str(row.get("reason") or ""),
+                        "created_at": float(row.get("created_at") or 0.0),
+                        "sent_at": row.get("sent_at"),
+                    }
+                    for row in rows
+                ],
+            }
+        )
+
+    async def api_intents_ack(self) -> Any:
+        """把一条主动意图标为已接管（写操作，供宿主/页面确认）。"""
+        plugin = self.plugin
+        if plugin._proactive is None:  # noqa: SLF001
+            return error_response("proactive disabled", status_code=400)
+        body = await _read_body()
+        intent_id = _as_id(body.get("id"))
+        if not intent_id:
+            return error_response("id required", status_code=400)
+        row = plugin.store.get_proactive_intent(intent_id)
+        if row is None:
+            return error_response("not found", status_code=404)
+        plugin.store.update_proactive_status(intent_id, "acked")
+        return json_response({"status": "acked"})
+
     async def api_health(self) -> Any:
         """健康检查。"""
         plugin = self.plugin
@@ -322,6 +424,9 @@ ROUTES = (
     ("/{plugin}/turns", "api_turns", ("GET",), "Recent turn decisions"),
     ("/{plugin}/topics", "api_topics", ("GET",), "Recent topics"),
     ("/{plugin}/memories", "api_memories", ("GET",), "Recent long-term memories"),
+    ("/{plugin}/character", "api_character", ("GET",), "Character state (M1)"),
+    ("/{plugin}/intents", "api_intents", ("GET",), "Proactive intents (M2)"),
+    ("/{plugin}/intents/ack", "api_intents_ack", ("POST",), "Ack proactive intent"),
     ("/{plugin}/health", "api_health", ("GET",), "Health"),
     ("/{plugin}/selfcheck", "api_selfcheck", ("GET",), "Self check"),
     # 写操作（页面从 bridge 的 apiPost 调用）

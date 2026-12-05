@@ -35,8 +35,10 @@ desc: |-
   v0.8.6-preview.3（预览版）：媒体轮独立长窗口（默认 20s/上限 60s）+ 尾部防抖（安静期从最后一条算），基础防抖默认 2→5s；含媒体轮次不再受自适应窗口与文本总上限限制。
   v0.8.6-preview.2（预览版）：修真实组件识别（ComponentType 枚举/首字母大写导致 media_count 恒 0）、空文本跳过日志补 component_types 诊断、旧默认值 12/6 自动升级到 30/15、表情包过滤；插件更名「与你的记忆相伴」，状态页更名「同行空间」。
   v0.8.6-preview.1（预览版）：修复多图不聚合（纯媒体消息不再被空文本闸门挡掉、补 [图片×N] 占位、聚合窗口 30s/15s）+ 修记忆召回同质化、长期记忆口径与指令残句清理。
+  v0.9.0-preview.1（预览版）：M1 角色状态层——按 persona 维护精力/心情两个慢变量，派生时段（深夜/清晨/午休），每轮注入「角色此刻」；schema 2→3；默认关闭。
+  v0.9.0-preview.2（预览版）：M2 主动行为钩子——张力/未完成承诺/长期任务生成意图，9 道硬闸门后只回原会话；宿主可注册 on_ctm_proactive_intent 接管；schema 3→4；默认关闭。
   记忆按用户/群聊隔离，默认 SQLite 自包含，零第三方依赖。
-version: v0.8.7-preview.1
+version: v0.9.0-preview.2
 author: xun-hen
 repo: https://github.com/xun-hen/astrbot_plugin_ctm
 astrbot_version: ">=4.26"
@@ -60,6 +62,8 @@ help: |-
   /ctm longterm delete <id前缀>  删除长期记忆
   /ctm stale list      列出疑似过期的配置/版本类事实
   /ctm stale mark <id前缀>  把过期事实标为 stale（不再注入）
+  /ctm character       本会话 persona 的精力/心情/时段与最近演进原因（M1）
+  /ctm intents [n]     最近的主动意图与投递状态（M2）
   /ctm why             回放本会话上一轮判定原因（动作/相似度/来源）
   /ctm purge <会话前缀>  按 session 前缀清理测试会话数据（危险）
   /ctm health          适配器 / DB / 队列健康检查

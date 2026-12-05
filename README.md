@@ -1,7 +1,8 @@
 # 与你的记忆相伴（Cognitive Turn Manager）
 
-> **状态：v0.8.7-preview.1（预览版，未上市场）**。市场/默认分支装到的是 `v0.8.6` 正式版；
-> 本分支在市场版之上修多图聚合、记忆召回同质化、长期记忆槽位与指令残句清理。
+> **状态：v0.9.0-preview.2（预览版，未上市场）**。市场/默认分支装到的是 `v0.8.6` 正式版；
+> 本分支在市场版之上新增 **角色状态层（M1）** 与 **主动行为钩子（M2）**（均默认关闭），
+> 并保留多图聚合、记忆召回衰减/门控、长期记忆槽位与指令残句清理。
 > 长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、关系状态与异步归档已实现；
 > `on_message → on_llm_request → on_llm_response` 全链路可用，默认配置即可工作，核心零第三方依赖，
 > 预览版装法见下方「预览版」章节。
@@ -28,6 +29,8 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 | 单点注入 | 全插件只在 `on_llm_request` 追加一次，注入量有上限、有日志 |
 | 异步归档 | 单 worker 串行写 SQLite，失败重试并落 `archive_failures` |
 | 可视化页面 | 插件详情页「运行状态」：核心指标、生效配置、聚合进行中、最近决策/话题/记忆、健康检查；长期记忆可标过期/删除（仅管理员，预览版起） |
+| 角色状态（M1，预览版） | 按 persona 维护精力/心情两个慢变量，派生的时段（深夜/清晨/午休），每轮注入一小段「角色此刻」；默认关闭 |
+| 主动行为（M2，预览版） | 张力/未完成承诺/长期任务 → 一句主动问候；静默 8h、每日 ≤1 条、静音时段、精力门等硬闸门，只回原会话；默认关闭 |
 | 可管理 | `/ctm` 命令 + `memory_search / memory_save / memory_forget` 工具 |
 | 自检 | `/ctm doctor` + 状态页红条：白名单 / handler 绑定 / 入口心跳 / DB / 版本一屏看清 |
 | 可回退 | `basic.enabled=false` 完全停用；长期记忆可单独关闭 |
@@ -40,7 +43,7 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 
 要求 AstrBot `>= 4.26`，Python 3.10+。
 
-### 预览版（v0.8.7-preview.1）安装
+### 预览版（v0.9.0-preview.2）安装
 
 > 市场版 `v0.8.6` 已把 preview.1–.6 的内容转正。后续修复继续在 **`preview` 分支** 迭代
 > （未发布市场），需要尝鲜按下面的方式装；从市场或裸仓库地址装到的就是 `v0.8.6`。
@@ -64,9 +67,10 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
   装到的是**市场稳定版 `v0.8.6`**。
 - 不要用 `POST /api/v1/plugins/{id}/update` 升级预览版：不带 `download_url` 时它拉默认分支 `main`，
   等于把已装的预览版降回稳定版。
-- 预览版用 semver 预发布号：`v0.8.7-preview.1` **低于**将来的 `v0.8.7`、**高于**市场版 `v0.8.6`。
+- 预览版用 semver 预发布号：`v0.9.0-preview.2` **低于**将来的 `v0.9.0`、**高于**市场版 `v0.8.6`。
   所以装预览版不会被市场 `0.8.6` 覆盖升级，将来正式版也能正常提示升级。
-- 本预览版目前与市场版 `v0.8.6` 内容相同，只升了版本号；后续改动见 `CHANGELOG.md` 顶部。
+- 本预览版在市场版基础上新增角色状态层与主动行为钩子（默认关闭，开启方式见配置表）；
+  完整改动见 `CHANGELOG.md` 顶部。
 
 ## 配置要点
 
@@ -99,6 +103,15 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
 | `topic.auto_switch_strategy` | `soft` | `off` 只判定不动作；`soft` 压栈（推荐） |
 | `topic.detect_in_hook_enabled` | `true` | 消息入口被抢占时，在请求钩子兜底判定并注入 |
 | `basic.enabled` | `true` | 插件总开关 |
+| `character.enabled` | `false` | 角色状态层（M1）：按 persona 维护精力/心情，注入「角色此刻」 |
+| `character.inject` | `true` | 是否注入「角色此刻」段（与长期记忆共用预算） |
+| `character.sleep_start` / `sleep_end` | `23:30` / `07:00` | 睡眠时段：按小时恢复精力、深夜额外扣精力 |
+| `character.max_inject_chars` | `60` | 「角色此刻」最大字符数 |
+| `proactive.enabled` | `false` | 主动行为（M2）：开启后后台扫描并主动问候 |
+| `proactive.quiet_hours` | `23:00-08:00` | 静音时段（不主动） |
+| `proactive.min_silence_hours` | `8` | 用户沉默多久才考虑主动 |
+| `proactive.daily_cap` | `1` | 每会话每日主动上限 |
+| `proactive.sources` | `["promise","tension"]` | 候选来源：promise / tension / follow_up |
 
 敏感内容（密码、密钥、证件号、银行卡号）默认拒绝写入长期记忆。
 
@@ -120,6 +133,8 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
 /ctm longterm delete <id前缀>  删除长期记忆
 /ctm stale list           列出疑似过期的配置/版本类事实
 /ctm stale mark <id前缀>  把过期事实标为 stale（不再注入）
+/ctm character           查看本会话 persona 的精力/心情/时段与最近演进原因（M1）
+/ctm intents [n]         查看最近的主动意图与投递状态（M2）
 /ctm why                 回放本会话上一轮判定原因（动作/相似度/来源）
 /ctm purge <会话前缀>    按 session 前缀清理测试会话数据（危险）
 /ctm switch hard         显式硬切换（等价 /new）

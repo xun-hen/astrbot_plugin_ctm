@@ -222,6 +222,74 @@ class ObservabilityConfig:
 
 
 @dataclass(frozen=True)
+class CharacterConfig:
+    """角色状态层配置（对应 schema.character，v0.9.0 起，默认关闭）。
+
+    Attributes:
+        enabled: 是否启用角色状态层。
+        inject: 是否把「角色此刻」段注入 Prompt。
+        energy_decay_per_hour: 清醒时段每小时精力衰减。
+        energy_sleep_recover_per_hour: 睡眠时段每小时精力恢复。
+        mood_baseline: 心情回归基线。
+        mood_regress_per_hour: 每小时向基线回归速度。
+        sleep_start: 睡眠时段开始（HH:MM）。
+        sleep_end: 睡眠时段结束（HH:MM）。
+        late_night_energy_penalty: 深夜每轮额外扣的精力。
+        max_inject_chars: 注入段最大字符数。
+        timezone: 计算时段用的时区（来自 basic.timezone，不是独立面板键）。
+    """
+
+    enabled: bool = False
+    inject: bool = True
+    energy_decay_per_hour: float = 0.06
+    energy_sleep_recover_per_hour: float = 0.18
+    mood_baseline: float = 0.55
+    mood_regress_per_hour: float = 0.05
+    sleep_start: str = "23:30"
+    sleep_end: str = "07:00"
+    late_night_energy_penalty: float = 0.02
+    max_inject_chars: int = 60
+    timezone: str = "Asia/Shanghai"
+
+
+@dataclass(frozen=True)
+class ProactiveConfig:
+    """主动行为钩子配置（对应 schema.proactive，v0.9.0 起，默认关闭）。
+
+    Attributes:
+        enabled: 是否启用主动行为。
+        self_send: 无宿主插件接管时由 CTM 自己发送。
+        quiet_hours: 静音时段（HH:MM-HH:MM，可跨天）。
+        min_silence_hours: 用户沉默多久才考虑主动。
+        min_interval_hours: 两次主动的最小间隔。
+        daily_cap: 每个会话每日主动上限。
+        tension_threshold: 张力候选阈值。
+        energy_floor: 精力低于它不主动。
+        confidence_threshold: 候选置信度门槛。
+        sources: 启用的候选源（promise/tension/follow_up）。
+        polish_provider_id: 可选润色模型；空=不润色。
+        callback_plugins: 允许接管的宿主插件名；空=任意注册了钩子的插件。
+        scan_interval_minutes: 后台扫描间隔（分钟）。
+        timezone: 计算静音时段与每日上限用的时区（来自 basic.timezone）。
+    """
+
+    enabled: bool = False
+    self_send: bool = True
+    quiet_hours: str = "23:00-08:00"
+    min_silence_hours: int = 8
+    min_interval_hours: int = 24
+    daily_cap: int = 1
+    tension_threshold: float = 0.6
+    energy_floor: float = 0.3
+    confidence_threshold: float = 0.6
+    sources: tuple[str, ...] = ("promise", "tension")
+    polish_provider_id: str = ""
+    callback_plugins: tuple[str, ...] = ()
+    scan_interval_minutes: int = 10
+    timezone: str = "Asia/Shanghai"
+
+
+@dataclass(frozen=True)
 class Config:
     """插件配置总根（对应 `_conf_schema.json` 的根对象）。
 
@@ -238,6 +306,8 @@ class Config:
         adapter: 适配器配置。
         injection: 注入配置。
         observability: 可观测性配置。
+        character: 角色状态层配置（默认关闭）。
+        proactive: 主动行为钩子配置（默认关闭）。
     """
 
     enabled: bool = True
@@ -250,6 +320,8 @@ class Config:
     injection: InjectionConfig = field(default_factory=InjectionConfig)
     observability: ObservabilityConfig = field(default_factory=ObservabilityConfig)
     longterm: LongTermConfig = field(default_factory=LongTermConfig)
+    character: CharacterConfig = field(default_factory=CharacterConfig)
+    proactive: ProactiveConfig = field(default_factory=ProactiveConfig)
 
 
 def _group(raw: dict[str, Any], name: str) -> dict[str, Any]:
@@ -316,6 +388,106 @@ def _normalize_weights(weights: Weights) -> Weights:
     )
 
 
+def _load_character(raw: dict[str, Any], timezone: str) -> CharacterConfig:
+    """解析 `character` 分组；缺键/非法值回退默认。"""
+    defaults = CharacterConfig()
+    return CharacterConfig(
+        enabled=_bool(raw, "enabled", defaults.enabled),
+        inject=_bool(raw, "inject", defaults.inject),
+        energy_decay_per_hour=_float(
+            raw,
+            "energy_decay_per_hour",
+            defaults.energy_decay_per_hour,
+            0.0,
+            1.0,
+        ),
+        energy_sleep_recover_per_hour=_float(
+            raw,
+            "energy_sleep_recover_per_hour",
+            defaults.energy_sleep_recover_per_hour,
+            0.0,
+            1.0,
+        ),
+        mood_baseline=_float(
+            raw, "mood_baseline", defaults.mood_baseline, 0.0, 1.0
+        ),
+        mood_regress_per_hour=_float(
+            raw,
+            "mood_regress_per_hour",
+            defaults.mood_regress_per_hour,
+            0.0,
+            2.0,
+        ),
+        sleep_start=_str(raw, "sleep_start", defaults.sleep_start),
+        sleep_end=_str(raw, "sleep_end", defaults.sleep_end),
+        late_night_energy_penalty=_float(
+            raw,
+            "late_night_energy_penalty",
+            defaults.late_night_energy_penalty,
+            0.0,
+            0.5,
+        ),
+        max_inject_chars=_int(
+            raw, "max_inject_chars", defaults.max_inject_chars, 10, 500
+        ),
+        timezone=timezone,
+    )
+
+
+#: 主动行为的候选源白名单；未知值忽略。
+PROACTIVE_SOURCES = ("promise", "tension", "follow_up")
+
+
+def _load_proactive(raw: dict[str, Any], timezone: str) -> ProactiveConfig:
+    """解析 `proactive` 分组；缺键/非法值回退默认。"""
+    defaults = ProactiveConfig()
+    sources = tuple(
+        item
+        for item in _str_list(raw, "sources", defaults.sources)
+        if item in PROACTIVE_SOURCES
+    )
+    return ProactiveConfig(
+        enabled=_bool(raw, "enabled", defaults.enabled),
+        self_send=_bool(raw, "self_send", defaults.self_send),
+        quiet_hours=_str(raw, "quiet_hours", defaults.quiet_hours),
+        min_silence_hours=_int(
+            raw, "min_silence_hours", defaults.min_silence_hours, 0, 168
+        ),
+        min_interval_hours=_int(
+            raw, "min_interval_hours", defaults.min_interval_hours, 0, 720
+        ),
+        daily_cap=_int(raw, "daily_cap", defaults.daily_cap, 0, 10),
+        tension_threshold=_float(
+            raw,
+            "tension_threshold",
+            defaults.tension_threshold,
+            0.0,
+            1.0,
+        ),
+        energy_floor=_float(
+            raw, "energy_floor", defaults.energy_floor, 0.0, 1.0
+        ),
+        confidence_threshold=_float(
+            raw,
+            "confidence_threshold",
+            defaults.confidence_threshold,
+            0.0,
+            1.0,
+        ),
+        sources=sources or defaults.sources,
+        polish_provider_id=_str(
+            raw, "polish_provider_id", defaults.polish_provider_id
+        ),
+        callback_plugins=_str_list(
+            raw, "callback_plugins", defaults.callback_plugins
+        ),
+        scan_interval_minutes=_int(
+            raw, "scan_interval_minutes", defaults.scan_interval_minutes, 1, 1440
+        ),
+        timezone=timezone,
+    )
+
+
 def load_config(raw: dict[str, Any] | None) -> Config:
     """把 AstrBot 传入的原始配置解析成 `Config`。
 
@@ -366,10 +538,12 @@ def load_config(raw: dict[str, Any] | None) -> Config:
     ):
         backend = BACKEND_SQLITE
 
+    tz_name = _str(basic, "timezone", defaults.timezone) or defaults.timezone
+
     cfg = Config(
         enabled=_bool(basic, "enabled", defaults.enabled),
         db_path=_str(basic, "db_path", defaults.db_path) or defaults.db_path,
-        timezone=_str(basic, "timezone", defaults.timezone) or defaults.timezone,
+        timezone=tz_name,
         topic=TopicConfig(
             auto_switch_enabled=_bool(
                 topic_raw, "auto_switch_enabled", defaults.topic.auto_switch_enabled
@@ -666,6 +840,8 @@ def load_config(raw: dict[str, Any] | None) -> Config:
             ),
         ),
         longterm=LongTermConfig.from_dict(_group(raw, "longterm")),
+        character=_load_character(_group(raw, "character"), tz_name),
+        proactive=_load_proactive(_group(raw, "proactive"), tz_name),
     )
     # 仅当两项都还是旧默认值时自动升级到 30/15；面板里改过任一项就不动。
     new_defaults = TopicConfig()

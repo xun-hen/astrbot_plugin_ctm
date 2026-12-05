@@ -13,12 +13,14 @@ import time
 from pathlib import Path
 from typing import Any, Sequence
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 4
 SCHEMA_DIR = Path(__file__).with_name("sql")
 #: 按版本号升序的迁移脚本；migrate() 只执行比当前 user_version 新的那些。
 MIGRATIONS = (
     (1, "001_init.sql"),
     (2, "002_plugin_meta.sql"),
+    (3, "003_character_state.sql"),
+    (4, "004_proactive.sql"),
 )
 
 
@@ -614,6 +616,252 @@ class Store:
                 ),
             )
             conn.commit()
+
+    # ------------------------------------------------------------------ 角色状态（M1）
+    def load_character(self, persona_key: str) -> dict[str, Any] | None:
+        """读取一个 persona 的角色状态；不存在返回 None。"""
+        with self._lock:
+            row = self._require().execute(
+                "SELECT * FROM character_state WHERE persona_key = ?",
+                (persona_key,),
+            ).fetchone()
+        if row is None:
+            return None
+        data = self._row_to_dict(row)
+        data["reasons"] = loads(row["reasons_json"], [])
+        data["extra"] = loads(row["extra_json"], {})
+        return data
+
+    def save_character(
+        self,
+        persona_key: str,
+        *,
+        energy: float,
+        mood: float,
+        updated_at: float,
+        reasons: Sequence[str] = (),
+        extra: dict[str, Any] | None = None,
+    ) -> None:
+        """写入角色状态（UPSERT，clamp 到 0..1）。"""
+        with self._lock:
+            conn = self._require()
+            conn.execute(
+                """
+                INSERT INTO character_state(
+                  persona_key, energy, mood, updated_at, reasons_json, extra_json
+                ) VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(persona_key) DO UPDATE SET
+                  energy=excluded.energy,
+                  mood=excluded.mood,
+                  updated_at=excluded.updated_at,
+                  reasons_json=excluded.reasons_json,
+                  extra_json=excluded.extra_json
+                """,
+                (
+                    persona_key,
+                    max(0.0, min(1.0, float(energy))),
+                    max(0.0, min(1.0, float(mood))),
+                    float(updated_at),
+                    dumps(list(reasons)[-3:]),
+                    dumps(dict(extra or {})),
+                ),
+            )
+            conn.commit()
+
+    def list_characters(self, limit: int = 100) -> list[dict[str, Any]]:
+        """列出全部 persona 的角色状态（按更新时间倒序）。"""
+        with self._lock:
+            rows = self._require().execute(
+                "SELECT * FROM character_state ORDER BY updated_at DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        result = []
+        for row in rows:
+            data = self._row_to_dict(row)
+            data["reasons"] = loads(row["reasons_json"], [])
+            data["extra"] = loads(row["extra_json"], {})
+            result.append(data)
+        return result
+
+    # ------------------------------------------------------------------ 主动意图（M2）
+    def insert_proactive_intent(
+        self,
+        *,
+        intent_id: str,
+        session_id: str,
+        persona_key: str,
+        kind: str,
+        content_hint: str,
+        due_at: float,
+        confidence: float,
+        reason: str,
+        dedupe_key: str,
+        created_at: float | None = None,
+        status: str = "pending",
+    ) -> bool:
+        """插入一条主动意图；`dedupe_key` 冲突时静默忽略，返回是否真的插入。"""
+        now = self._now() if created_at is None else float(created_at)
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute(
+                """
+                INSERT OR IGNORE INTO proactive_intents(
+                  id, session_id, persona_key, kind, content_hint, due_at,
+                  confidence, reason, status, dedupe_key, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    intent_id,
+                    session_id,
+                    persona_key,
+                    kind,
+                    content_hint,
+                    float(due_at),
+                    float(confidence),
+                    reason,
+                    status,
+                    dedupe_key,
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            return bool(cursor.rowcount)
+
+    def update_proactive_status(
+        self,
+        intent_id: str,
+        status: str,
+        *,
+        sent_at: float | None = None,
+    ) -> bool:
+        """切换意图状态；`sent_at` 只在需要时更新。"""
+        now = self._now()
+        with self._lock:
+            conn = self._require()
+            if sent_at is None:
+                cursor = conn.execute(
+                    "UPDATE proactive_intents SET status = ?, updated_at = ? "
+                    "WHERE id = ?",
+                    (status, now, intent_id),
+                )
+            else:
+                cursor = conn.execute(
+                    "UPDATE proactive_intents SET status = ?, updated_at = ?, "
+                    "sent_at = ? WHERE id = ?",
+                    (status, now, float(sent_at), intent_id),
+                )
+            conn.commit()
+        return bool(cursor.rowcount)
+
+    def get_proactive_intent(self, intent_id: str) -> dict[str, Any] | None:
+        """按 id 取一条主动意图。"""
+        with self._lock:
+            row = self._require().execute(
+                "SELECT * FROM proactive_intents WHERE id = ?", (intent_id,)
+            ).fetchone()
+        return self._row_to_dict(row) if row else None
+
+    def list_proactive_intents(
+        self,
+        limit: int = 50,
+        statuses: Sequence[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        """列出最近的主动意图（可按状态过滤）。"""
+        with self._lock:
+            conn = self._require()
+            if statuses:
+                placeholders = ",".join("?" for _ in statuses)
+                rows = conn.execute(
+                    f"SELECT * FROM proactive_intents WHERE status IN ({placeholders}) "
+                    "ORDER BY created_at DESC LIMIT ?",
+                    (*statuses, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM proactive_intents ORDER BY created_at DESC LIMIT ?",
+                    (int(limit),),
+                ).fetchall()
+        return [self._row_to_dict(row) for row in rows]
+
+    def count_proactive_since(
+        self,
+        session_id: str,
+        since: float,
+        statuses: Sequence[str] = ("sent", "acked"),
+    ) -> int:
+        """统计某会话自 `since` 起成功投递/被接管的意图数（每日上限用）。"""
+        if not statuses:
+            return 0
+        placeholders = ",".join("?" for _ in statuses)
+        with self._lock:
+            row = self._require().execute(
+                f"""
+                SELECT COUNT(*) FROM proactive_intents
+                WHERE session_id = ? AND created_at >= ? AND status IN ({placeholders})
+                """,
+                (session_id, float(since), *statuses),
+            ).fetchone()
+        return int(row[0]) if row else 0
+
+    def has_proactive_intent(
+        self, session_id: str, kind: str, since: float
+    ) -> bool:
+        """某会话自 `since` 起是否已经有过同类意图（每日去重用）。"""
+        with self._lock:
+            row = self._require().execute(
+                """
+                SELECT 1 FROM proactive_intents
+                WHERE session_id = ? AND kind = ? AND created_at >= ? LIMIT 1
+                """,
+                (session_id, kind, float(since)),
+            ).fetchone()
+        return row is not None
+
+    def purge_proactive_intents(self, older_than: float) -> int:
+        """清理过老的意图记录，返回删除行数。"""
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute(
+                "DELETE FROM proactive_intents WHERE created_at < ?",
+                (float(older_than),),
+            )
+            conn.commit()
+            return int(cursor.rowcount or 0)
+
+    # ------------------------------------------------------------------ 主动候选源
+    def list_relationships(self, limit: int = 200) -> list[dict[str, Any]]:
+        """列出全部会话的关系状态（主动行为扫描候选源）。"""
+        with self._lock:
+            rows = self._require().execute(
+                "SELECT * FROM relationship_state ORDER BY updated_at DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        result = []
+        for row in rows:
+            data = self._row_to_dict(row)
+            data["pending_promises"] = loads(row["pending_promises"], [])
+            result.append(data)
+        return result
+
+    def session_last_active(self, session_id: str) -> float:
+        """返回会话最后一次更新时间；无记录返回 0。"""
+        with self._lock:
+            row = self._require().execute(
+                "SELECT updated_at FROM sessions WHERE session_id = ?",
+                (session_id,),
+            ).fetchone()
+        return float(row["updated_at"] or 0.0) if row else 0.0
+
+    def latest_topic_title(self, session_id: str) -> str:
+        """返回会话最近活跃话题的标题（主动消息的引用素材）。"""
+        with self._lock:
+            row = self._require().execute(
+                "SELECT title FROM topics WHERE session_id = ? "
+                "ORDER BY last_active_at DESC LIMIT 1",
+                (session_id,),
+            ).fetchone()
+        return str(row["title"] or "") if row else ""
 
     # ------------------------------------------------------------------ logs
     def insert_turn_log(

@@ -40,6 +40,13 @@ class LogCode(str, Enum):
     AGGREGATION_MERGED = "INFO_AGGREGATION_MERGED"
     #: 长期记忆召回（条数/字符数/预估 token/记忆 id），用于回答"到底注入了什么"。
     LONGTERM_RECALL = "INFO_LONGTERM_RECALL"
+    #: 角色状态层（M1）：状态演进/注入（INFO，默认关闭时不出现）。
+    CHARACTER = "INFO_CHARACTER"
+    #: 主动行为（M2）：成功投递、宿主接管、发送失败、润色失败。
+    PROACTIVE_SENT = "INFO_PROACTIVE_SENT"
+    PROACTIVE_SEND = "WARN_PROACTIVE_SEND"
+    PROACTIVE_CALLBACK = "WARN_PROACTIVE_CALLBACK"
+    PROACTIVE_POLISH = "WARN_PROACTIVE_POLISH"
 
 
 _Emitter = Callable[[str, Mapping[str, Any]], None]

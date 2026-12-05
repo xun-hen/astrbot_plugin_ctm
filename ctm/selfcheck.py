@@ -357,6 +357,55 @@ def _check_effect(plugin: Any) -> dict[str, str]:
     return _check("effect", LEVEL_OK, "功能闭环", counts)
 
 
+def _check_character(plugin: Any) -> dict[str, str] | None:
+    """可选：角色状态层（M1）启用时的自检项；关闭时完全不出现。"""
+    cfg = getattr(getattr(plugin, "cfg", None), "character", None)
+    if cfg is None or not getattr(cfg, "enabled", False):
+        return None
+    try:
+        rows = plugin.store.list_characters()
+    except Exception as exc:  # noqa: BLE001 - 自检不能崩
+        return _check("character", LEVEL_WARN, "角色状态", f"读取失败：{exc}")
+    return _check(
+        "character",
+        LEVEL_OK,
+        "角色状态",
+        f"已启用（{len(rows)} 个 persona，注入"
+        f"{'开' if getattr(cfg, 'inject', False) else '关'}；"
+        f"睡眠 {getattr(cfg, 'sleep_start', '?')}-{getattr(cfg, 'sleep_end', '?')}）",
+    )
+
+
+def _check_proactive(plugin: Any) -> dict[str, str] | None:
+    """可选：主动行为（M2）启用时的自检项；关闭时完全不出现。"""
+    cfg = getattr(getattr(plugin, "cfg", None), "proactive", None)
+    if cfg is None or not getattr(cfg, "enabled", False):
+        return None
+    if getattr(plugin, "_proactive", None) is None:
+        return _check(
+            "proactive",
+            LEVEL_WARN,
+            "主动行为",
+            "配置已开启但管理器未装配（看启动日志的「主动行为启动失败」）。",
+            "检查 proactive 配置或重载插件。",
+        )
+    try:
+        rows = plugin.store.list_proactive_intents(limit=50)
+    except Exception:  # noqa: BLE001
+        rows = []
+    pending = sum(1 for row in rows if row.get("status") == "pending")
+    delivered = sum(
+        1 for row in rows if row.get("status") in ("sent", "acked")
+    )
+    return _check(
+        "proactive",
+        LEVEL_OK,
+        "主动行为",
+        f"已启用（自发送{'开' if getattr(cfg, 'self_send', False) else '关'}；"
+        f"最近 pending {pending} / 已投递 {delivered}）",
+    )
+
+
 def _check_session(plugin: Any, session_id: str) -> dict[str, str] | None:
     if not session_id:
         return None
@@ -409,6 +458,12 @@ def run(plugin: Any, session_id: str = "") -> dict[str, Any]:
             items.append(_check_effect(plugin))
     except Exception as exc:  # noqa: BLE001 - 自检本身不能崩
         items.append(_check("effect", LEVEL_WARN, "闭环检查异常", str(exc)))
+    try:
+        for optional in (_check_character(plugin), _check_proactive(plugin)):
+            if optional is not None:
+                items.append(optional)
+    except Exception as exc:  # noqa: BLE001 - 自检本身不能崩
+        items.append(_check("optional", LEVEL_WARN, "可选检查异常", str(exc)))
     try:
         session_item = _check_session(plugin, session_id)
     except Exception:  # noqa: BLE001
