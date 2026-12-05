@@ -315,13 +315,13 @@
       "aggregation_debounce_seconds": {
         "description": "聚合防抖（秒，基础值）",
         "type": "float",
-        "default": 2.0,
+        "default": 5.0,
         "hint": "最后一条消息之后静默多久算这一轮结束。开启「自适应防抖」时，这是冷启动/兜底值：会按该用户最近的发消息节奏自动上下浮动。"
       },
       "aggregation_max_wait_seconds": {
         "description": "聚合总等待上限（秒）",
         "type": "float",
-        "default": 12.0,
+        "default": 30.0,
         "hint": "从第一条消息算起，防止用户一直发导致永不结算。"
       },
       "judge_enabled": {
@@ -421,8 +421,20 @@
       "aggregation_adaptive_max_seconds": {
         "description": "自适应窗口上限（秒）",
         "type": "float",
-        "default": 6.0,
+        "default": 15.0,
         "hint": "自适应窗口不会高于它；仍未超过「聚合总等待上限」。"
+      },
+      "aggregation_media_window_seconds": {
+        "description": "含媒体消息的安静期窗口（秒）",
+        "type": "float",
+        "default": 20.0,
+        "hint": "相册连发的间隔常在 16–25s，比打字慢得多；含图片/文件的轮次用这个窗口，纯文本不受影响。"
+      },
+      "aggregation_media_max_wait_seconds": {
+        "description": "含媒体消息的总等待上限（秒）",
+        "type": "float",
+        "default": 60.0,
+        "hint": "从第一张图算起的最长等待；超过就结算，避免无限挂住。"
       }
     }
   },

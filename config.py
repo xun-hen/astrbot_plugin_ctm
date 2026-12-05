@@ -33,6 +33,12 @@ BACKEND_LIVING_MEMORY = "living_memory"
 BACKEND_MEMORY_COMPANION = "memory_companion"
 
 
+#: v0.8.5 及更早版本写进面板的聚合窗口默认值；v0.8.6 起改为 30/15。
+#: 老配置会盖住新默认值，导致图片连发仍被 12 秒硬上限切成一图一轮。
+LEGACY_AGGREGATION_MAX_WAIT = 12.0
+LEGACY_AGGREGATION_ADAPTIVE_MAX = 6.0
+
+
 @dataclass(frozen=True)
 class TopicConfig:
     """话题状态机配置（对应 schema.topic）。
@@ -74,12 +80,15 @@ class TopicConfig:
     new_conversation_notice: bool = False
     # 消息聚合（连发合并成一轮）
     aggregation_enabled: bool = True
-    aggregation_debounce_seconds: float = 2.0
-    aggregation_max_wait_seconds: float = 12.0
+    aggregation_debounce_seconds: float = 5.0
+    aggregation_max_wait_seconds: float = 30.0
     # 自适应防抖：按 (会话, 用户) 最近的发消息间隔调整防抖窗口（v0.5.0）
     aggregation_adaptive_enabled: bool = True
     aggregation_adaptive_min_seconds: float = 0.8
-    aggregation_adaptive_max_seconds: float = 6.0
+    aggregation_adaptive_max_seconds: float = 15.0
+    #: 含媒体轮次的独立窗口：相册间隔实测 16–25s，远慢于打字节奏。
+    aggregation_media_window_seconds: float = 20.0
+    aggregation_media_max_wait_seconds: float = 60.0
     # 话题判定（启发式 + 可选 LLM 兜底）
     judge_enabled: bool = True
     judge_provider_id: str = ""
@@ -357,7 +366,7 @@ def load_config(raw: dict[str, Any] | None) -> Config:
     ):
         backend = BACKEND_SQLITE
 
-    return Config(
+    cfg = Config(
         enabled=_bool(basic, "enabled", defaults.enabled),
         db_path=_str(basic, "db_path", defaults.db_path) or defaults.db_path,
         timezone=_str(basic, "timezone", defaults.timezone) or defaults.timezone,
@@ -452,6 +461,20 @@ def load_config(raw: dict[str, Any] | None) -> Config:
                 defaults.topic.aggregation_adaptive_max_seconds,
                 0.1,
                 60.0,
+            ),
+            aggregation_media_window_seconds=_float(
+                topic_raw,
+                "aggregation_media_window_seconds",
+                defaults.topic.aggregation_media_window_seconds,
+                0.1,
+                120.0,
+            ),
+            aggregation_media_max_wait_seconds=_float(
+                topic_raw,
+                "aggregation_media_max_wait_seconds",
+                defaults.topic.aggregation_media_max_wait_seconds,
+                0.1,
+                600.0,
             ),
             judge_enabled=_bool(
                 topic_raw, "judge_enabled", defaults.topic.judge_enabled
@@ -644,3 +667,23 @@ def load_config(raw: dict[str, Any] | None) -> Config:
         ),
         longterm=LongTermConfig.from_dict(_group(raw, "longterm")),
     )
+    # 仅当两项都还是旧默认值时自动升级到 30/15；面板里改过任一项就不动。
+    new_defaults = TopicConfig()
+    if (
+        cfg.topic.aggregation_max_wait_seconds == LEGACY_AGGREGATION_MAX_WAIT
+        and cfg.topic.aggregation_adaptive_max_seconds
+        == LEGACY_AGGREGATION_ADAPTIVE_MAX
+    ):
+        cfg = replace(
+            cfg,
+            topic=replace(
+                cfg.topic,
+                aggregation_max_wait_seconds=(
+                    new_defaults.aggregation_max_wait_seconds
+                ),
+                aggregation_adaptive_max_seconds=(
+                    new_defaults.aggregation_adaptive_max_seconds
+                ),
+            ),
+        )
+    return cfg

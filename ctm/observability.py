@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import hashlib
-from dataclasses import asdict, dataclass
+import time
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from typing import Any, Callable, Mapping
 
@@ -35,6 +36,10 @@ class LogCode(str, Enum):
     STORE_ERROR = "ERROR_STORE"
     ARCHIVE_FAILED = "ERROR_ARCHIVE"
     ARCHIVE_DROPPED = "WARN_ARCHIVE_DROPPED"
+    #: 消息被并进当前轮（follower 被消费）。INFO 级：线上可直接数"并了几条"。
+    AGGREGATION_MERGED = "INFO_AGGREGATION_MERGED"
+    #: 长期记忆召回（条数/字符数/预估 token/记忆 id），用于回答"到底注入了什么"。
+    LONGTERM_RECALL = "INFO_LONGTERM_RECALL"
 
 
 _Emitter = Callable[[str, Mapping[str, Any]], None]
@@ -98,20 +103,41 @@ class Diag:
     injection_errors: int = 0
     archive_failures: int = 0
     adapter_fallbacks: int = 0
+    #: 长期记忆注入次数与字符数（2026-12-02 报告 P2-2：召回此前完全不可观测）。
+    lt_recalls: int = 0
+    lt_chars: int = 0
     # 入口可观测性：`entries` 与 `decisions` 的差值就是"进来了但没产出决策"的量。
     entries: int = 0
     llm_requests: int = 0
     skips: int = 0
     aggregation_anomalies: int = 0
+    #: 被并进上一轮的消息数（follower），用来在线确认聚合是否真的在工作。
+    aggregation_followers: int = 0
     # 心跳：最近一次入口消息 / 决策的时间戳（Unix 秒），供自检判断"多久没动静"。
     last_entry_at: float = 0.0
     last_decision_at: float = 0.0
+    #: 功能闭环计数：证明"功能真的产出过"，而不是只有接线（2026-12-03 复核教训）。
+    #: key 用见名知意的短名（media / aggregation_merge / recall / lt_recall / summary）。
+    features: dict[str, int] = field(default_factory=dict)
+    #: 每个功能最近一次成功产出的时间戳。
+    feature_last: dict[str, float] = field(default_factory=dict)
 
-    def as_dict(self) -> dict[str, int | float]:
+    def mark(self, feature: str, now: float | None = None) -> None:
+        """记录一次"功能真的产出了"（幂等安全，异常吞掉）。"""
+        try:
+            name = str(feature or "").strip()
+            if not name:
+                return
+            self.features[name] = int(self.features.get(name, 0)) + 1
+            self.feature_last[name] = time.time() if now is None else float(now)
+        except Exception:  # noqa: BLE001 - 计数失败不能影响主流程
+            pass
+
+    def as_dict(self) -> dict[str, Any]:
         """导出为可 JSON 序列化的字典。"""
         return asdict(self)
 
     def reset(self) -> None:
         """清零所有计数。"""
-        for field_name in self.as_dict():
-            setattr(self, field_name, 0)
+        for name, value in self.as_dict().items():
+            setattr(self, name, {} if isinstance(value, dict) else 0)

@@ -1,12 +1,11 @@
-# 对话认知中枢（Cognitive Turn Manager）
+# 与你的记忆相伴（Cognitive Turn Manager）
 
-> **状态：v0.8.5（正式版，市场/默认分支装到的就是这个版本）**。长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、
-> 关系状态与异步归档已实现；`on_message → on_llm_request → on_llm_response`
-> 全链路可用，默认配置即可工作，核心零第三方依赖。
->
-> **预览分支 `preview` 当前是 `v0.8.6-preview.4`**（未上市场）：在本版 `v0.8.5` 之上修
-> 多图聚合、记忆召回与长期记忆、聚合窗口（媒体轮独立长窗 + 尾部防抖）、自检功能闭环等，
-> 装法见下方「预览版」章节。
+> **状态：v0.8.6（正式版，市场/默认分支装到的就是这个版本）**。多图聚合、媒体窗口、
+> 记忆召回与长期记忆、指令残句清理、自检功能闭环都已转正；注入走临时内容块，
+> 不改写 system_prompt（不破坏 provider 缓存前缀）。
+> 长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、关系状态与异步归档已实现；
+> `on_message → on_llm_request → on_llm_response` 全链路可用，默认配置即可工作，核心零第三方依赖，
+> 预览分支的装法见下方「预览分支」章节。
 
 CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决策点：每轮只产出
 一次 `TurnDecision`，只在 `on_llm_request` 注入一次，归档在后台单 worker 执行。
@@ -44,8 +43,9 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 
 ### 预览分支（可能领先于本版）
 
-> 市场版 `v0.8.5` 是原先 `v0.8.0-preview.3` 的内容转正。后续修复继续在 **`preview` 分支**
-> 迭代（未发布市场），需要尝鲜按下面的方式装；从市场或裸仓库地址装到的就是 `v0.8.5`。
+> 本版 `v0.8.6` 由 `v0.8.6-preview.1–.6` 转正。后续修复继续在 **`preview` 分支** 迭代
+> （未发布市场，下一版从 `v0.8.7-preview.1` 起），需要尝鲜按下面的方式装；
+> 从市场或裸仓库地址装到的就是 `v0.8.6`。
 
 **安装 / 升级（AstrBot 4.29.x 实测）**：面板 → 插件 → **从链接安装**，把**完整链接**粘进去，
 下面两条任选一条：
@@ -63,13 +63,13 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
 - **链接必须粘全**。只粘半截（如 `https://github.com/xun-hen/astrbo`）会被面板拒绝并弹
   「请输入有效的 Git 仓库链接」；手机输入框会横向滚动，看起来填满了其实被截断。
 - 裸仓库地址 `https://github.com/xun-hen/astrbot_plugin_ctm`（不带 `/tree/preview`、也不是 zip）
-  装到的是**本版 `v0.8.5`**（市场稳定版）。
+  装到的是**本版 `v0.8.6`**（市场稳定版）。
 - 不要用 `POST /api/v1/plugins/{id}/update` 升级预览版：不带 `download_url` 时它拉默认分支 `main`，
   等于把已装的预览版降回稳定版。
-- 预览版用 semver 预发布号（如 `v0.8.6-preview.4`）：低于将来的 `v0.8.6`、高于本版 `v0.8.5`，
-  所以装预览版不会被市场 `0.8.5` 覆盖，将来正式版也能正常提示升级。
-- 预览版相对本版的改动：多图消息聚合修复、记忆召回多样性、长期记忆槽位与事实 TTL、
-  指令残句话题清理、长期记忆召回可观测。遇到问题请回报，`main` 保持市场版。
+- 预览版用 semver 预发布号（如 `v0.8.7-preview.1`）：低于将来的 `v0.8.7`、高于本版 `v0.8.6`。
+  所以装预览版不会被市场 `0.8.6` 覆盖升级，将来正式版也能正常提示升级。
+- 相对上一版 `v0.8.5` 的改动：多图消息聚合（真实组件识别、媒体轮长窗、尾部防抖）、
+  记忆召回多样性、长期记忆槽位与 TTL、指令残句清理、召回可观测、自检功能闭环。
 
 ## 配置要点
 
@@ -77,11 +77,13 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
 
 | 配置 | 默认 | 说明 |
 | --- | --- | --- |
-| `topic.aggregation_enabled` | `true` | 连发消息合并（总等待上限 12s） |
+| `topic.aggregation_enabled` | `true` | 连发消息合并（纯文本总等待上限 30s） |
 | `topic.aggregation_adaptive_enabled` | `true` | 自适应防抖：按用户节奏在 `adaptive_min`–`adaptive_max` 间浮动 |
 | `topic.aggregation_adaptive_min_seconds` | `0.8` | 自适应窗口下限（习惯单发的用户走这里） |
-| `topic.aggregation_adaptive_max_seconds` | `6.0` | 自适应窗口上限 |
-| `topic.aggregation_debounce_seconds` | `2.0` | 基础/冷启动窗口：样本不足时用它 |
+| `topic.aggregation_adaptive_max_seconds` | `15.0` | 自适应窗口上限 |
+| `topic.aggregation_debounce_seconds` | `5.0` | 基础/冷启动窗口：样本不足时用它 |
+| `topic.aggregation_media_window_seconds` | `20.0` | 含媒体轮次的安静期窗口（相册间隔 16–25s） |
+| `topic.aggregation_media_max_wait_seconds` | `60.0` | 含媒体轮次的总等待上限 |
 | `topic.judge_enabled` | `true` | 话题判定；`judge_provider_id` 留空沿用当前模型 |
 | `topic.judge_max_checks_per_hour` | `30` | 每会话每小时模型判定上限 |
 | `topic.judge_min_message_length` | `2` | 短于此按延续处理；中文短句信息密度高，默认 2 |
@@ -164,7 +166,8 @@ ctm/
 
 ## 开发与测试
 
-交接与维护说明仅本地保留、不随仓库分发；架构设计见 [docs/DESIGN.md](docs/DESIGN.md)。
+交接与维护说明仅本地保留、不随仓库分发；架构设计见 [docs/DESIGN.md](docs/DESIGN.md)，
+后续能力规划见 [docs/ROADMAP.md](docs/ROADMAP.md)（v0.9.x：角色状态 / 主动行为 / 表达钩子等）。
 
 ```bash
 python -m compileall .

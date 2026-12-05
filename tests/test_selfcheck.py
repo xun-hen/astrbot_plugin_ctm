@@ -74,11 +74,13 @@ class _Plugin:
         self.cfg = SimpleNamespace(
             topic=SimpleNamespace(
                 aggregation_enabled=aggregation,
-                aggregation_debounce_seconds=2.0,
-                aggregation_max_wait_seconds=12.0,
+                aggregation_debounce_seconds=5.0,
+                aggregation_max_wait_seconds=30.0,
                 aggregation_adaptive_enabled=True,
                 aggregation_adaptive_min_seconds=0.8,
-                aggregation_adaptive_max_seconds=6.0,
+                aggregation_adaptive_max_seconds=15.0,
+                aggregation_media_window_seconds=20.0,
+                aggregation_media_max_wait_seconds=60.0,
             )
         )
         self._started_at = time.time() - uptime
@@ -87,6 +89,22 @@ class _Plugin:
 
 def _by_id(result: dict) -> dict[str, dict]:
     return {item["id"]: item for item in result["items"]}
+
+
+class DebounceWarnTest(unittest.TestCase):
+    """P1-1：基础窗口 < 3s 必须在自检里给警告与修复指引。"""
+
+    def test_small_debounce_warns(self) -> None:
+        plugin = _Plugin()
+        plugin.cfg.topic.aggregation_debounce_seconds = 2.0
+        item = selfcheck._check_aggregation(plugin)
+        self.assertEqual(item["level"], selfcheck.LEVEL_WARN)
+        self.assertIn("5–6s", item.get("fix", ""))
+
+    def test_normal_debounce_ok(self) -> None:
+        item = selfcheck._check_aggregation(_Plugin())
+        self.assertEqual(item["level"], selfcheck.LEVEL_OK)
+        self.assertIn("媒体轮", item["detail"])
 
 
 class RunTest(unittest.TestCase):

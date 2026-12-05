@@ -41,7 +41,11 @@ from .ctm.longterm.manager import LongTermMemory
 from .ctm.longterm.store import LongTermStore
 from .ctm.memory_store import MemoryStore
 from .ctm.observability import Diag, LogCode, configure, log_event
-from .ctm.perception import Perception
+from .ctm.perception import (
+    Perception,
+    component_types,
+    with_media_placeholder,
+)
 from .ctm.relationship import RelationshipManager
 from .ctm.store import Store
 from .ctm.topic_judge import TopicJudge
@@ -49,6 +53,8 @@ from .ctm.topic_state import TOPIC_STACK_LIMIT, TopicStateMachine
 
 MESSAGE_PRIORITY = 1000
 DECISION_EXTRA = "ctm_decision"
+#: 本轮长期记忆注入的统计，随下一轮 decision_json 落库（召回可观测）。
+LT_RECALL_EXTRA = "ctm_lt_recall"
 
 #: 当前活跃实例。**只给页面 API 用**（重载后路由还指着旧对象，会看到陈旧状态）。
 #: 注意：handler 仍然是类方法，不依赖这个指针（v0.4.0 的坑）。
@@ -74,7 +80,7 @@ SUMMARY_SYSTEM_PROMPT = """你是对话归档员。把给定的对话片段压�
 
 
 class CtmPlugin(Star):
-    """对话认知中枢插件主体。"""
+    """与你的记忆相伴插件主体（原「对话认知中枢」）。"""
 
     def __init__(self, context: Context, config: dict | None = None) -> None:
         """初始化（只装配，不连接数据库）。
@@ -109,6 +115,7 @@ class CtmPlugin(Star):
             self.relationship,
             self.cfg,
             summarizer=self._summarize_with_model,
+            on_summary=self._on_summary_generated,
         )
         self.lt: LongTermMemory | None = None
         self._lt_store: LongTermStore | None = None
@@ -138,8 +145,13 @@ class CtmPlugin(Star):
             enabled=self.cfg.topic.aggregation_enabled,
             debounce_seconds=self.cfg.topic.aggregation_debounce_seconds,
             max_wait_seconds=self.cfg.topic.aggregation_max_wait_seconds,
+            media_window_seconds=self.cfg.topic.aggregation_media_window_seconds,
+            media_max_wait_seconds=(
+                self.cfg.topic.aggregation_media_max_wait_seconds
+            ),
             clock=time.monotonic,
             on_anomaly=self._agg_anomaly,
+            on_merge=self._on_aggregation_merged,
             adaptive=self.adaptive
             if self.cfg.topic.aggregation_enabled
             and self.cfg.topic.aggregation_adaptive_enabled
@@ -326,6 +338,25 @@ class CtmPlugin(Star):
                     f"[{PLUGIN_NAME}] 已把 {migrated} 条 popped 话题迁回 archived"
                     "（v0.8.0-preview.1/.2 回溯弹栈留下的孤儿状态）"
                 )
+        if (
+            self.cfg.topic.aggregation_enabled
+            and self.cfg.topic.aggregation_debounce_seconds < 3.0
+        ):
+            logger.warning(
+                f"[{PLUGIN_NAME}] 聚合基础窗口只有 "
+                f"{self.cfg.topic.aggregation_debounce_seconds}s：真机上大部分连发间隔"
+                " > 5s，窗口太小会让连发各开一轮。建议面板里调到 5–6s"
+                "（含媒体的轮次会自动用 media_window，不受这里影响）。"
+            )
+        try:
+            cleaned = self.store.cleanup_command_topics()
+        except Exception as exc:  # noqa: BLE001 - 清理失败不能拖垮启动
+            logger.warning(f"[{PLUGIN_NAME}] 指令残句话题清理失败：{exc}")
+        else:
+            if cleaned:
+                logger.info(
+                    f"[{PLUGIN_NAME}] 已归档 {cleaned} 条指令残句话题（ctm/doctor 之类）"
+                )
         try:
             pruned = self.store.prune_topic_stacks(TOPIC_STACK_LIMIT)
         except Exception as exc:  # noqa: BLE001 - 裁剪失败不能拖垮启动
@@ -461,7 +492,7 @@ class CtmPlugin(Star):
                 is_command=True,
             )
             return
-        if not signal.text:
+        if not signal.text and not signal.media_count:
             self._skip(
                 "empty_text",
                 session_id=signal.session_id,
@@ -470,6 +501,8 @@ class CtmPlugin(Star):
                     getattr(event, "message_str", None)
                 ).__name__,
                 has_message_obj=hasattr(event, "message_obj"),
+                media_count=signal.media_count,
+                component_types=component_types(event),
             )
             return
         if self.cfg.topic.aggregation_enabled:
@@ -479,16 +512,29 @@ class CtmPlugin(Star):
                 text=signal.text,
             )
             if not proceed:
+                self.diag.aggregation_followers += 1
                 self._skip(
                     "aggregating_follower",
                     session_id=signal.session_id,
                 )
+                log_event(
+                    LogCode.AGGREGATION_MERGED,
+                    session_id=signal.session_id,
+                    merged=self.diag.aggregation_followers,
+                )
                 return
             # owner 恢复后事件正文已合并，重新感知一次。
             signal = self.perception.extract(event)
-            if not signal.text:
-                self._skip("empty_after_aggregate", session_id=signal.session_id)
+            if not signal.text and not signal.media_count:
+                self._skip(
+                    "empty_after_aggregate",
+                    session_id=signal.session_id,
+                    media_count=signal.media_count,
+                    component_types=component_types(event),
+                )
                 return
+        # 纯图/纯文件消息没有文本：补占位文本，让话题判定、标题、摘要都拿得到输入。
+        signal = with_media_placeholder(event, signal)
         session_id = signal.session_id
         recent = self._recent.get(session_id)
         if recent is None:
@@ -566,6 +612,12 @@ class CtmPlugin(Star):
         event.set_extra(DECISION_EXTRA, decision)
         self.diag.turns += 1
         self.diag.decisions += 1
+        # 功能闭环：证明这些能力"真的产出过"，而不是只有接线（自检的可选闭环项用）。
+        if signal.media_count:
+            self.diag.mark("media")
+        self.diag.mark("decision")
+        if decision.recall_items:
+            self.diag.mark("recall")
         self.diag.last_decision_at = time.time()
         self.diag.soft_switches += int(decision.topic_action == TopicAction.SOFT_BOUNDARY)
         self.diag.hard_switches += int(
@@ -659,9 +711,10 @@ class CtmPlugin(Star):
             self._fallback_reason = "session_off"
             return None
         signal = self.perception.extract(event)
-        if not signal.text:
+        if not signal.text and not signal.media_count:
             self._fallback_reason = "empty_text"
             return None
+        signal = with_media_placeholder(event, signal)
         if signal.is_command:
             self._fallback_reason = "command"
             return None
@@ -725,6 +778,31 @@ class CtmPlugin(Star):
             ),
         )
 
+    def _attach_temp_part(
+        self, req: ProviderRequest, text: str, session_id: str, kind: str
+    ) -> bool:
+        """把一段文本挂成**临时用户内容块**（不改 system_prompt、不进历史）。
+
+        这是本插件唯一的注入方式：每轮都不动 system prompt，provider 的缓存
+        前缀才能稳定命中（2026-12-03 市场审查意见）。
+        """
+        try:
+            part = TextPart(text=text).mark_as_temp()
+            parts = getattr(req, "extra_user_content_parts", None)
+            if parts is None:
+                parts = []
+                req.extra_user_content_parts = parts
+            parts.append(part)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            self.diag.injection_errors += 1
+            log_event(
+                LogCode.INJECTION_ERROR,
+                session_id=session_id,
+                error=f"{kind}:{exc}",
+            )
+            return False
+
     def _inject_decision(
         self,
         req: ProviderRequest,
@@ -763,10 +841,12 @@ class CtmPlugin(Star):
         if not payload.strip():
             self._skip("empty_injection", session_id=session_id)
             return
-        if req.system_prompt:
-            req.system_prompt = f"{req.system_prompt}\n{payload}"
-        else:
-            req.system_prompt = payload
+        # 市场审查要求（2026-12-03）：不要改写 system_prompt —— 每轮追加会让
+        # system 前缀随轮次变化，直接破坏 provider 的 prompt 缓存命中。
+        # 与长期记忆走同一条路：临时 user content part，不进历史、不改 system。
+        if not self._attach_temp_part(req, payload, session_id, "decision"):
+            self._skip("injection_unsupported", session_id=session_id)
+            return
         self.memory.mark_recalled([item.memory_id for item in decision.recall_items])
         if decision.recall_items:
             log_event(
@@ -804,7 +884,9 @@ class CtmPlugin(Star):
                 sticky_hit=self._pending_sticky.pop(session_id, False),
                 occurred_at=time.time(),
                 old_topic_id=self._pending_old_topic.pop(session_id, None),
-                decision_json=json.dumps(decision.to_dict(), ensure_ascii=False),
+                decision_json=json.dumps(
+                    self._decision_payload(decision, event), ensure_ascii=False
+                ),
                 injected_tokens=decision.estimated_tokens,
                 dropped_json=json.dumps(decision.dropped_items, ensure_ascii=False),
                 topic_transcript=self._transcript(session_id),
@@ -1057,12 +1139,42 @@ class CtmPlugin(Star):
         if not text:
             return
         try:
-            part = TextPart(text=text).mark_as_temp()
-            if req.extra_user_content_parts is None:
-                req.extra_user_content_parts = []
-            req.extra_user_content_parts.append(part)
+            stats = {"chars": len(text), "tokens": max(1, len(text) // 4)}
+            event.set_extra(LT_RECALL_EXTRA, stats)
+            self.diag.mark("lt_recall")
+            self.diag.lt_recalls += 1
+            self.diag.lt_chars += len(text)
+            log_event(
+                LogCode.LONGTERM_RECALL,
+                session_id=event.unified_msg_origin,
+                chars=stats["chars"],
+                tokens=stats["tokens"],
+            )
+        except Exception:  # noqa: BLE001 - 统计失败不影响注入
+            pass
+        if not self._attach_temp_part(
+            req, text, event.unified_msg_origin, "longterm"
+        ):
+            self._skip(
+                "longterm_injection_unsupported",
+                session_id=event.unified_msg_origin,
+            )
+
+    @staticmethod
+    def _decision_payload(decision: TurnDecision, event: AstrMessageEvent) -> dict[str, Any]:
+        """decision_json 的落库版本：带上本轮长期记忆注入统计。
+
+        `_inject_longterm()` 在 llm_request 阶段才知道注入了什么，而 decision 在
+        on_message 就生成了；这里从 event extra 里取回并合并（2026-12-02 报告 P2-2）。
+        """
+        payload = decision.to_dict()
+        try:
+            stats = event.get_extra(LT_RECALL_EXTRA)
         except Exception:  # noqa: BLE001
-            req.system_prompt = f"{req.system_prompt or ''}\n{text}"
+            stats = None
+        if isinstance(stats, dict):
+            payload["lt_recall"] = stats
+        return payload
 
     def _observe_longterm(self, event: AstrMessageEvent, response_text: str) -> None:
         if self.lt is None:
@@ -1257,7 +1369,19 @@ class CtmPlugin(Star):
             fields: 附加诊断字段。
         """
         self.diag.skips += 1
+        if reason in ("empty_text", "empty_after_aggregate"):
+            # 与 media/decision 计数对账：空文本很多却从未识别到媒体 = 组件类型没对上。
+            self.diag.mark("empty_text_skip")
         log_event(LogCode.SKIP, session_id=session_id, reason=reason, **fields)
+
+    def _on_aggregation_merged(self, items: int) -> None:
+        """聚合真的合并了多条消息时记一次闭环（单条消息不算）。"""
+        if int(items or 0) > 1:
+            self.diag.mark("aggregation_merge")
+
+    def _on_summary_generated(self, topic_id: int) -> None:
+        """话题摘要真的写回后记一次闭环。"""
+        self.diag.mark("summary")
 
     def _agg_anomaly(self, reason: str, key: tuple[str, str]) -> None:
         """聚合器异常（owner 等待超时、轮次溢出）→ 计数并记 WARN。"""

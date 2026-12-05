@@ -1,4 +1,4 @@
-# 对话认知中枢（CTM）技术设计
+# 与你的记忆相伴（CTM）技术设计
 
 > **实现状态：v0.2 已落地**。长期记忆（`ctm/longterm/`）、话题软边界、关系状态、
 > 异步归档与单点注入均已实现并通过 `tests/`；本文档作为设计基线保留，适配器与
@@ -120,7 +120,7 @@ astrbot_plugin_ctm/
   │    ├─ 取决策；缺失 → WARN_NO_DECISION，不注入
   │    ├─ InjectionBuilder.build（预算装箱结果已在决策里）
   │    ├─ cap_by_ratio（注入 ≤ 原 prompt 25%）
-  │    ├─ req.system_prompt += payload（只追加）
+  │    ├─ req.extra_user_content_parts.append(TextPart(...).mark_as_temp())
   │    ├─ 记录 turn_logs（可晚一拍）
   │    └─ soft_boundary_once → 清除 pending 标记
   │
@@ -194,7 +194,7 @@ astrbot_plugin_ctm/
 
 | 编号 | 不变量 | 违反后果 | 检查点 |
 | --- | --- | --- | --- |
-| I1 | 全系统只有 `on_llm_request` 改 `system_prompt` | 重复注入、互相覆盖 | code review + T10 |
+| I1 | 全系统**不改** `system_prompt`；注入一律走临时内容块（`extra_user_content_parts`） | 破坏 provider 缓存前缀、重复注入 | code review + T10 |
 | I2 | 两个 LLM hook 只追加，不 `return`/不阻断 | 本轮请求被吞 | code review |
 | I3 | 硬切不在 `on_llm_request` 内执行 | 本轮召回被清空 | `hard_switch` 调用点仅消息入口/命令 |
 | I4 | 每个 `TurnDecision` 必有 `reason`，并写 `turn_logs` | 无法解释"为什么没切/为什么注入这条" | T05/T12 + `/ctm replay` |

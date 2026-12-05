@@ -1,3 +1,244 @@
+# CHANGELOG
+
+## v0.8.6（正式版，市场可装）
+
+把 `v0.8.6-preview.1–.6` 的内容转正发布。
+
+### 内容
+
+- **多图聚合**：真实组件类型归一化（`ComponentType.Image` 枚举/首字母大写导致 `media_count` 恒 0 的根因）、
+  媒体轮独立窗口（20s/上限 60s）、尾部防抖（安静期从最后一条算）、占位文本 `[图片×N]`。
+- **占位文本净化**：占位不再参与字面相似度（不再有「两条占位相同 → 1.00」的空依据判定）；
+  纯图话题标题退化为「图片消息」，历史 `图片 N`/`new` 标题可回填。
+- **记忆**：召回 `usage` 改衰减、情绪显著性相关性门控、短情绪句过滤；长期记忆槽位入 hash、
+  版本类事实稳定槽位、事实 7 天 TTL；指令残句话题启动清理；召回可观测（`lt_recall`）。
+- **市场审查修正**：决策块与长期记忆统一走 `extra_user_content_parts + mark_as_temp()`，
+  **不再改写 `system_prompt`**，provider 缓存前缀保持稳定（全仓无 `req.system_prompt =`）。
+- **更名与图标**：显示名「与你的记忆相伴」，状态页「同行空间」，新 `logo.png`。
+- **自检**：新增可选「功能闭环」项；小聚合窗口给 `[!!]` 并给面板修复指引；聚合可观测「已并 N 条」。
+
+### 测试
+
+- 全量 **235 项 OK**（纯标准库 `skipped=24`）。
+
+---
+
+## v0.8.6-preview.6（预览版，未发布市场）
+
+### 市场审查修正：不再改写 system_prompt
+
+审查意见：`main.py` 每轮把决策块追加到 `req.system_prompt`，system 前缀随轮次变化，
+破坏 provider 的 prompt 缓存命中。
+
+- 新增 `_attach_temp_part()`：统一用 `TextPart(text=...).mark_as_temp()` 挂到
+  `req.extra_user_content_parts`（与长期记忆同一路径），不进历史、不改 system prompt。
+- 决策块与长期记忆块都改走该入口；`_inject_longterm` 的 system_prompt 兜底删除。
+- 全仓不再有 `req.system_prompt =` 赋值；DESIGN 不变式 I1 同步更新。
+- 新增测试：`on_llm_request` 后 `system_prompt` 原样、注入出现在临时内容块里。
+
+---
+
+## v0.8.6-preview.5（预览版，未发布市场）
+
+按 `v0.8.6-preview.3-复核.md` 修 P1-1/P1-2/P1-3（真机验证：媒体轮窗口、尾部防抖、组件归一化均已生效）。
+
+### P1-1 基础窗口过小在自检里可见
+
+- `/ctm doctor` 的「消息聚合」项：`aggregation_debounce_seconds < 3s` 时降级为 `[!!]`，
+  修复提示写明「面板调到 5–6s，媒体轮不受影响」。
+- 启动 WARN 保留；**不自动改用户配置**（避免覆盖手动设置）。
+
+### P1-2 能看到"并了几条"
+
+- 新增 `Diag.aggregation_followers` 与 `INFO_AGGREGATION_MERGED` 日志：每被并进一轮一条，
+  线上直接 `grep INFO_AGGREGATION_MERGED` 就能数合并量，不用再靠 ENTRY/DECISION 反推。
+- 自检聚合项显示「本次运行已并 N 条」；状态页「消息聚合」一行也带上已并条数与媒体轮窗口。
+
+### P1-3 占位文本不再污染判定与标题
+
+- 新增 `is_media_placeholder()`；`heuristic()` 遇到 `[图片×N]` 直接按延续处理、
+  `similarity=0.0`，不再出现「两条占位字面相同 → 1.00 明显同一件事」的空依据判定。
+- `TopicStateMachine.title_for()` 对占位文本返回「图片消息」，纯图新话题不再叫 `[图片×3]`。
+- 标题回填：`图片 N` / `图片×N` / `new` 视为待回填；没有摘要时退化为「图片消息」。
+
+### 测试
+
+- 新增占位判定/标题/回填、自检小窗口告警、follower 计数与 INFO 日志用例。
+- 全量 **234 项 OK**（纯标准库 `skipped=24`）。
+
+---
+
+## v0.8.6-preview.4（预览版，未发布市场）
+
+解决「`/ctm doctor` 全绿但功能没实现」这一类问题。
+
+### 新的思路：固定项证明接线，闭环项证明产出
+
+固定项（入口/白名单/handler/DB/聚合/版本）只能证明"接上了"；历史上三次全绿事故
+（v0.4.0 handler 误绑、plugin_set 静默丢弃、图片组件 `type` 是枚举导致 `media_count`
+恒 0）都是"接线对、行为没发生"。本版给自检增加一个**可选**的「功能闭环」项：
+
+- `ctm/observability.py`：`Diag` 新增 `features` / `feature_last` 计数与 `mark(name)`，
+  记录每个能力最近一次真的产出。
+- 埋点：媒体识别（`media`）、聚合真合并（`aggregation_merge`，单条不算）、
+  短期召回（`recall`）、长期召回（`lt_recall`）、摘要写回（`summary`）、
+  空文本跳过（`empty_text_skip`）。
+- `selfcheck._check_effect()`：累计入口 ≥ `EFFECT_MIN_ENTRIES`(5) 才出现，展示
+  "媒体 N / 合并 M / 短期召回 R / 长期召回 L / 摘要 S / 空文本跳过 K"；
+  命中以下情况降级为 `[!!]`：
+  1. 空文本跳过 ≥ 3 却从未识别出媒体（组件类型/消息链不匹配）；
+  2. 入口 ≥ 20、聚合开着却从未合并过任何一轮（窗口太小或消息链异常）。
+- 固定项仍是 6 项（遵循 ROADMAP 契约），闭环项只在有样本时追加。
+
+### 为什么这样能防住"全绿但不实现"
+
+- 单测证明不了平台细节（真实组件是 `ComponentType.Image` 枚举），所以同时补了
+  真实对象接线测试；
+- 静态检查证明不了功能真的跑过，所以用运行期计数对账：`空文本多 + 媒体 0` 这种
+  组合就是本次 bug 的指纹；
+- 判定门槛保守（≥3 / ≥20），避免冷启动误报。
+
+### 测试
+
+- 新增 `tests/test_v086_effect.py`（10 项）：计数与重置、样本不足不显示、
+  正常/两类告警、聚合关闭不误报、`on_merge` 回调。
+- 全量 **227 项 OK**（纯标准库 `skipped=23`）。
+
+---
+
+## v0.8.6-preview.3（预览版，未发布市场）
+
+按 `ctm-聚合窗口策略报告-2026-12-03.md` 落地「文本短窗、媒体长窗」。
+
+### 问题修复：含媒体轮次不再共用文本窗口
+
+真机实测连发间隔中位 5.2s、p75 23.6s（相册 16–25s），而旧实现里窗口在轮次创建时
+定死、follower 不延长，且媒体轮与纯文本共用 2s 基础窗口 —— 相册必然一图一轮。
+
+- **尾部防抖**：`_next_wait()` 的安静期从**最后一条**消息（`last_at`）算，每来一条重新计时；
+  总上限仍从**第一条**（`created_at`）算，防止用户一直发永不结算。
+- **媒体轮独立窗口**：新增 `aggregation_media_window_seconds`（默认 20s）与
+  `aggregation_media_max_wait_seconds`（默认 60s）。含图片/文件的轮次走这组值，
+  不跟自适应节奏、不受文本总上限限制；文本轮中途来图会自动升级为媒体轮。
+- **基础窗口默认 2 → 5s**：真机上 76% 的连发间隔 > 2s，2s 等于没开聚合；
+  纯文本首响只多 3s，而一次判定本来就要约 6s。
+- owner 等待超时跟随本轮上限（媒体轮 60s + 宽限），避免 60s 上限被提前放行。
+- 启动时若基础窗口 < 3s，打 WARN 提示调到 5–6s（含媒体轮不受影响）。
+- 自检的「消息聚合」项现在会显示「媒体轮 20s/上限 60s」。
+
+### 测试
+
+- 新增媒体窗口用例：媒体轮窗口、文本轮窗口、文本轮中途来图升级、尾部防抖与总上限优先。
+- 全量 **217 项 OK**（纯标准库 `skipped=23`）。
+
+---
+
+## v0.8.6-preview.2（预览版，未发布市场）
+
+按 `ctm-多图修复复核-2026-12-03.md` 修两处"代码对了但真机没生效"，并完成更名。
+
+### 问题修复：真实组件识别（根因）
+
+真机上 `media_count` 恒为 0，因为 AstrBot 真实组件的 `type` 是 `ComponentType.Image`
+这类**枚举**、`.value` 是首字母大写的 `"Image"`；此前 `str(getattr(c, "type"))`
+得到 `"ComponentType.Image"`，永远匹配不上小写的 `MEDIA_TYPES`。
+
+- `ctm/perception.py`：新增 `component_type()` 统一归一化（枚举取 value、转小写），
+  `media_components()` 改用它；新增 `component_types()` 供日志诊断。
+- `ctm/aggregation.py`：`_append_extra_components()` 同样改为归一化比较，
+  避免 `ComponentType.Plain` 被当成"非纯文本"重复塞进 owner 消息链。
+- 新增真实组件测试（能 import AstrBot 才跑，否则 skip）：`Image`/`Plain` 的识别、
+  纯文本 follower 不会被重复追加。纯标准库 CI 仍为 skipped。
+
+### 可观测性
+
+- 三处空文本跳过（`empty_text` / `empty_after_aggregate`）的日志增加
+  `media_count=` 与 `component_types=[...]`，下次发图直接能判定是"平台没带图上来"
+  还是"类型对不上"。
+
+### 配置
+
+- **旧默认值自动升级**：已保存配置里的 `aggregation_max_wait_seconds=12` /
+  `aggregation_adaptive_max_seconds=6` 是 v0.8.6 之前的默认值，会盖住新默认并让
+  图片连发被 12 秒硬上限切成一图一轮。`load_config()` 现在仅在**两项都精确等于旧默认值**
+  时升级到 30/15；面板里改过任一项则保持原值。
+
+### 表情包过滤
+
+- `is_sticker()`：`summary`/`sub_type`/`_type` 含表情特征（`表情`、`sticker`、`mface`）
+  的图片不计入媒体，避免 30 秒窗口把斗图表情塞进同一轮；取不到特征时按普通图片处理。
+
+### 更名
+
+- 插件显示名：`与你的记忆相伴`（`metadata.yaml display_name`，原「对话认知中枢 · 长期记忆」）。
+- 状态页标题：`同行空间`（`pages/status/index.html` 的 `<title>` 与页头）。
+- README / DESIGN 标题同步；内部包名、路由、数据库路径**未改**，升级不丢数据。
+
+### 测试
+
+- `tests/test_v085_media.py` 增加组件归一化、表情包过滤、真实组件接线、旧配置升级用例。
+- 全量 **211 项 OK**（纯标准库 `skipped=23`，其中 3 项是真实组件测试）。
+
+---
+
+## v0.8.6-preview.1（预览版，未发布市场）
+
+预览版版本号改为 `v0.8.6-preview.1`（semver 预发布：低于将来的 0.8.6，高于市场版 0.8.5）。
+基于市场版 `v0.8.5` 继续修 2026-12-02 两份真机报告：多图不聚合（P1）与记忆召回/长期记忆问题（P1/P2）。
+
+### 问题修复：多图不聚合（P1）
+
+真机现象：用户连发多张照片，助手一张一张回复，图片完全不进话题/记忆。根因是**纯图消息的文本
+是空串**，而插件把"没有文本"等同于"没有消息"，在三处入口各 `return` 一次：
+
+1. `main.py` 主入口 `empty_text`：在 `aggregation.accept()` 之前就返回，纯图永远进不了聚合器；
+2. 聚合后重感知的 `empty_after_aggregate`：合并后文本仍空，再挡一次；
+3. `_fallback_decision()` 兜底路径：同样放弃。
+
+聚合器本身的图片通路（`Round.extra_components` → `_reconstruct()` 追加回 owner 消息链）是好的，
+缺的只是入口判定。修复：
+
+- `ctm/perception.py` 新增 `MEDIA_TYPES` / `media_components()` / `media_placeholder()` /
+  `with_media_placeholder()`；`PerceptionSignal` 增加 `media_count` 字段；
+- 三处闸门改为「无文本**且**无媒体」才跳过；
+- 纯媒体消息补占位文本 `[图片×N]`（写回 `event.message_str`），让话题判定、标题、摘要、情绪都
+  拿得到输入；图片链不动，仍由聚合器带给下游；
+- 聚合窗口默认值放宽：`aggregation_max_wait_seconds` 12 → **30**、
+  `aggregation_adaptive_max_seconds` 6 → **15**（真机图片事件间隔实测 16–25s，旧上限会把同一轮
+  图片硬切成两轮）。`aggregation_debounce_seconds` 默认仍 2.0，真机现值 5.0 不变。
+
+### 问题修复：记忆召回同质化与长期记忆口径（P1/P2）
+
+真机 42 轮里 38 轮注入完全相同的 4 条（其中 3 条是「烦死了」「气死我了」），
+版本类事实五条并存互相打脸，长期记忆召回完全不可观测。修复：
+
+- `ctm/memory_store.py`：`usage` 从"用得越多权重越高"改为**衰减**
+  （`1/(1+recall_count/5)`）；情绪显著性过相关性门控
+  （`salience * (0.3 + 0.7*relevance)`）；短于 8 字的情绪句直接不进候选。
+- `ctm/longterm/manager.py`：有槽位时 `_dedupe_hash` **不再把 content 算进 hash**
+  （槽位即身份，换措辞也落到同一行覆盖）；版本类事实自动推导 `plugin_version` 槽位；
+  易过期事实（版本/配置）写 `expires_at`，默认 7 天（`FACT_TTL_DAYS`）；
+  否定极性改为"同一谓词被翻转"才覆盖（与否定词相邻的 2-gram 需在另一句出现）。
+- `ctm/store.py`：新增 `cleanup_command_topics()`，启动时把 `ctm doctor` / `ctm purge …`
+  这类指令残句话题归档并从话题栈移除（幂等）；`main.py` 启动时调用并记日志。
+- `ctm/observability.py` + `main.py`：长期记忆注入记 `INFO_LONGTERM_RECALL`
+  （字符数/预估 token），并把 `lt_recall` 写进下一轮 `decision_json`，召回首次可查。
+- `ctm/perception.py`：去前缀指令识别要求第二个 token 是已知子命令，
+  「ctm 是什么插件」「topicweave 好用吗」不再被误判成指令。
+- `ctm/enums.py`：`POPPED` 改名 `POPPED_LEGACY`（只兼容旧库字符串，不再作为状态写入）。
+
+### 兼容性
+
+- 已保存配置不会被默认值覆盖：面板里仍是旧值的实例需要手动把两个上限改大（或恢复默认）。
+- 纯表情包/斗图仍会进聚合并计入 `[图片×N]`，暂未按 sticker 过滤（已知限制）。
+
+### 测试
+
+- 新增 `tests/test_v085_media.py`（12 项，纯标准库，可进 CI）：媒体识别、占位文本、三图连发合并、
+  图文混发保留、空文本无媒体仍跳过、窗口默认值与 schema 一致性。全量 **202 项**。
+
+---
+
 ## v0.8.5（正式版，市场可装）
 
 把 `v0.8.0-preview.3` 的内容转正发布，版本号跳过中间号（0.8.1–0.8.4），便于市场识别更新。
@@ -15,8 +256,6 @@
 - 本版**不含**多图聚合修复：那条修正在 `preview` 分支继续开发（下一版 `v0.8.6-preview.1`）。
 
 ---
-
-# CHANGELOG
 
 ## v0.8.0-preview.3（预览版，未发布市场）
 

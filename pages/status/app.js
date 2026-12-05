@@ -1,4 +1,4 @@
-// 对话认知中枢 · 运行状态页
+// 与你的记忆相伴 · 同行空间（运行状态页）
 //
 // 只通过插件页面 bridge 访问后端（不做相对路径 fetch，Dashboard 会注入资源令牌）。
 // 所有渲染用 textContent，记忆正文不拼进 innerHTML。
@@ -127,9 +127,8 @@ function renderOverview(data) {
       : "关闭（仅启发式）"],
     ["请求钩子兜底", topic.detect_in_hook ? "开启" : "关闭"],
     ["消息聚合", agg.enabled
-      ? (agg.adaptive
-        ? `开启；自适应窗口 ${agg.adaptive_min}–${agg.adaptive_max}s（基础 ${agg.debounce_seconds}s），总等待上限 ${agg.max_wait_seconds}s`
-        : `开启；固定防抖 ${agg.debounce_seconds}s，总等待上限 ${agg.max_wait_seconds}s`)
+      ? `开启；基础 ${agg.debounce_seconds}s，总上限 ${agg.max_wait_seconds}s，`
+        + `媒体轮 ${agg.media_window_seconds ?? 20}s，已并 ${int(agg.followers || 0)} 条`
       : "关闭"],
     ["注入预算", `${budget.injection_tokens} tokens（摘要 ${budget.summary_limit} / 断言 ${budget.assertion_limit} / 情节 ${budget.episode_limit}）`],
     ["Prompt 增幅上限", `${Math.round((budget.max_prompt_growth_ratio || 0) * 100)}%`],

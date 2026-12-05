@@ -48,7 +48,9 @@ class TopicStatus(str, Enum):
 
     ACTIVE = "active"
     ARCHIVED = "archived"
-    POPPED = "popped"
+    #: 历史值：v0.8.0-preview.1/.2 的回溯弹栈写过它，已在 v0.8.5 迁移为 archived。
+    #: 保留字符串常量只为兼容旧库数据，不再作为新状态写入。
+    POPPED_LEGACY = "popped"
 
 
 class SwitchStrategy(str, Enum):

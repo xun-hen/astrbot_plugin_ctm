@@ -99,6 +99,51 @@ class Store:
             conn.commit()
             return int(cursor.rowcount or 0)
 
+    def cleanup_command_topics(
+        self, names: Sequence[str] = ("ctm", "topicweave", "话题织机")
+    ) -> int:
+        """把"标题是指令残句"的话题归档，并从话题栈里移除（v0.8.6）。
+
+        AstrBot 会先剥掉唤醒前缀，`/ctm doctor` 到插件里是 `ctm doctor`；v0.8.5 之前
+        这类消息会被当成普通消息建话题，真机上留下 `ctm purge webcha…` / `ctm doctor`
+        这样的 active 话题，导致每轮召回都拿命令残句算相关性（2026-12-02 报告 P1-1）。
+
+        Args:
+            names: 指令名（小写比较，首个 token 命中即视为指令残句）。
+
+        Returns:
+            被清理的话题数。
+        """
+        prefixes = {str(name).lower() for name in names if name}
+        if not prefixes:
+            return 0
+        cleaned = 0
+        with self._lock:
+            conn = self._require()
+            # 只处理"还在生效"的：active，或虽然 archived 但仍挂在话题栈上的
+            # （第二次启动时已清理过的不再重复处理，保证幂等）。
+            rows = conn.execute(
+                "SELECT id, session_id, title FROM topics "
+                "WHERE status = 'active' "
+                "OR id IN (SELECT topic_id FROM topic_stack)"
+            ).fetchall()
+            for row in rows:
+                title = str(row["title"] or "").strip().lower()
+                parts = title.split()
+                if not parts or parts[0] not in prefixes:
+                    continue
+                conn.execute(
+                    "UPDATE topics SET status = 'archived' WHERE id = ?",
+                    (row["id"],),
+                )
+                conn.execute(
+                    "DELETE FROM topic_stack WHERE topic_id = ?", (row["id"],)
+                )
+                cleaned += 1
+            if cleaned:
+                conn.commit()
+        return cleaned
+
     def max_topic_stack_depth(self) -> int:
         """返回所有会话里最深的话题栈层数（自检用）。"""
         with self._lock:

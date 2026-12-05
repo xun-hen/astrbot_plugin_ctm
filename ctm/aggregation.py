@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 from .adaptive import AdaptiveDebounce
+from .perception import component_type, media_components
 
 DEFAULT_SEPARATOR = "\n"
 MAX_ROUNDS = 256
@@ -37,6 +38,10 @@ class Round:
     created_at: float = 0.0
     last_at: float = 0.0
     wait_seconds: float = 0.0
+    #: 本轮总等待上限（媒体轮用更长的上限）。
+    max_wait_seconds: float = 0.0
+    #: 本轮是否含媒体；含媒体的轮次用独立长窗口（相册不是手抖）。
+    has_media: bool = False
     flush: asyncio.Event = field(default_factory=asyncio.Event)
     timer: asyncio.Task[None] | None = None
     closed: bool = False
@@ -51,10 +56,13 @@ class Aggregator:
         enabled: bool = True,
         debounce_seconds: float = 2.0,
         max_wait_seconds: float = 12.0,
+        media_window_seconds: float = 20.0,
+        media_max_wait_seconds: float = 60.0,
         separator: str = DEFAULT_SEPARATOR,
         clock: Callable[[], float] = time.monotonic,
         owner_grace_seconds: float = OWNER_GRACE_SECONDS,
         on_anomaly: Callable[[str, tuple[str, str]], None] | None = None,
+        on_merge: Callable[[int], None] | None = None,
         adaptive: AdaptiveDebounce | None = None,
     ) -> None:
         """初始化。
@@ -62,22 +70,30 @@ class Aggregator:
         Args:
             enabled: 是否启用聚合；关闭时 `accept()` 立即放行。
             debounce_seconds: 最后一条消息之后的等待秒数。
-            max_wait_seconds: 从第一条消息算起的总等待上限。
+            max_wait_seconds: 纯文本轮从第一条消息算起的总等待上限。
+            media_window_seconds: 含媒体轮次的安静期窗口（相册节奏远慢于打字）。
+            media_max_wait_seconds: 含媒体轮次的总等待上限。
             separator: 合并文本的分隔符。
             clock: 单调时钟，测试可注入。
             owner_grace_seconds: owner 等待 flush 的额外宽限；超过
                 `max_wait_seconds + owner_grace_seconds` 仍未 flush 就强制放行，
                 避免"owner 永久挂住、消息静默不回"。
             on_anomaly: 异常回调 `(原因, key)`，用于记日志/计数。
+            on_merge: 合并成功回调 `(合并的消息数)`；用于自检的"聚合是否真合并过"。
             adaptive: 自适应防抖策略；None 表示固定窗口（按 `debounce_seconds`）。
         """
         self.enabled = enabled
         self.debounce_seconds = max(0.0, float(debounce_seconds))
         self.max_wait_seconds = max(self.debounce_seconds, float(max_wait_seconds))
+        self.media_window_seconds = max(0.0, float(media_window_seconds))
+        self.media_max_wait_seconds = max(
+            self.media_window_seconds, float(media_max_wait_seconds)
+        )
         self.owner_grace_seconds = max(0.0, float(owner_grace_seconds))
         self.separator = separator
         self._clock = clock
         self._on_anomaly = on_anomaly
+        self._on_merge = on_merge
         self._adaptive = adaptive
         self._rounds: dict[tuple[str, str], Round] = {}
         self._closed = False
@@ -110,6 +126,7 @@ class Aggregator:
 
         clean = (text or "").strip()
         now = self._clock()
+        has_media = bool(media_components(event))
         if self._adaptive is not None:
             self._adaptive.observe(key, now)
         window = (
@@ -117,6 +134,9 @@ class Aggregator:
             if self._adaptive is not None
             else self.debounce_seconds
         )
+        if has_media:
+            # 含媒体的轮次不跟自适应节奏走：相册间隔 16–25s，远大于打字节奏。
+            window = self.media_window_seconds
         rnd = self._rounds.get(key)
         if rnd is None or rnd.closed:
             if len(self._rounds) >= MAX_ROUNDS:
@@ -130,6 +150,12 @@ class Aggregator:
                 created_at=now,
                 last_at=now,
                 wait_seconds=window,
+                max_wait_seconds=(
+                    self.media_max_wait_seconds
+                    if has_media
+                    else self.max_wait_seconds
+                ),
+                has_media=has_media,
             )
             self._rounds[key] = rnd
             self._arm(rnd)
@@ -137,6 +163,13 @@ class Aggregator:
             if clean:
                 rnd.texts.append(clean)
             self._append_extra_components(rnd, event)
+            if has_media and not rnd.has_media:
+                # 文本轮中途来了图：升级成媒体轮（窗口与总上限一起放宽）。
+                rnd.has_media = True
+                rnd.wait_seconds = max(rnd.wait_seconds, self.media_window_seconds)
+                rnd.max_wait_seconds = max(
+                    rnd.max_wait_seconds, self.media_max_wait_seconds
+                )
             rnd.last_at = now
             self._arm(rnd)
 
@@ -146,7 +179,7 @@ class Aggregator:
                 # owner 会永久挂在这里 = 用户消息静默不回。超时强制放行。
                 await asyncio.wait_for(
                     rnd.flush.wait(),
-                    timeout=self.max_wait_seconds + self.owner_grace_seconds,
+                    timeout=rnd.max_wait_seconds + self.owner_grace_seconds,
                 )
             except asyncio.TimeoutError:
                 self._notify("owner_wait_timeout", key)
@@ -174,6 +207,8 @@ class Aggregator:
                     "items": len(rnd.texts),
                     "age_seconds": round(max(0.0, now - rnd.created_at), 1),
                     "window_seconds": round(float(rnd.wait_seconds or 0.0), 2),
+                    "max_wait_seconds": round(float(rnd.max_wait_seconds or 0.0), 2),
+                    "window_kind": "media" if rnd.has_media else "text",
                 }
             )
         return rows
@@ -209,17 +244,28 @@ class Aggregator:
         if not isinstance(components, list):
             return
         for component in components:
-            if getattr(component, "type", "") != "plain":
+            # 真实组件的 type 是枚举（ComponentType.Plain），不能拿字符串比较。
+            if component_type(component) != "plain":
                 rnd.extra_components.append(component)
 
     def _arm(self, rnd: Round) -> None:
         if rnd.timer is not None:
             rnd.timer.cancel()
-        now = self._clock()
-        remaining = self.max_wait_seconds - (now - rnd.created_at)
+        rnd.timer = asyncio.create_task(self._wait(rnd, self._next_wait(rnd)))
+
+    def _next_wait(self, rnd: Round, now: float | None = None) -> float:
+        """算下一次结算还要等多久。
+
+        尾部防抖：安静期 `quiet` 从**最后一条消息**（`last_at`）算，所以每来一条
+        就重新计时；总上限 `remaining` 仍从**第一条**（`created_at`）算，防止用户
+        一直发导致永不结算。
+        """
+        current = self._clock() if now is None else float(now)
+        cap = rnd.max_wait_seconds or self.max_wait_seconds
+        remaining = cap - (current - rnd.created_at)
         window = float(rnd.wait_seconds or self.debounce_seconds)
-        wait = max(0.0, min(window, remaining))
-        rnd.timer = asyncio.create_task(self._wait(rnd, wait))
+        quiet = window - (current - rnd.last_at)
+        return max(0.0, min(quiet, remaining))
 
     async def _wait(self, rnd: Round, seconds: float) -> None:
         try:
@@ -231,6 +277,11 @@ class Aggregator:
 
     def _reconstruct(self, rnd: Round) -> None:
         """把合并文本写回 owner 事件；图片等组件追加到消息链。"""
+        if self._on_merge is not None:
+            try:
+                self._on_merge(len(rnd.texts) + len(rnd.extra_components))
+            except Exception:  # noqa: BLE001
+                pass
         merged = self.separator.join(rnd.texts).strip()
         event = rnd.owner_event
         try:

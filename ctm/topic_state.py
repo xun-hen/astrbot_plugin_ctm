@@ -12,6 +12,7 @@ from .enums import TopicStatus
 from .textsim import SimilarityScorer, containment, topic_similarity
 
 _PUNCT_RE = re.compile(r"[\s，。,.!?！？、；;：:\"'“”‘’（）()【】\[\]…~]+")
+_MEDIA_PLACEHOLDER_RE = re.compile(r"^\[图片×\d+\]$")
 
 #: 回溯护栏（v0.8.0-preview.2）：防止两个话题之间来回弹栈。
 #: 当前话题上至少待过这么多轮才允许弹栈，避免刚软切就立刻弹回。
@@ -284,7 +285,7 @@ class TopicStateMachine:
         被弹下的节点标记为 `archived`（v0.8.0-preview.3）。历史上这里写的是
         `popped`，但全仓没有任何地方读它，而 `list_topics()` 默认只查
         active/archived —— 结果是回溯一次就有若干条真实话题从状态页、导出以外
-        的入口消失（真机出现 9 条孤儿）。`TopicStatus.POPPED` 仅为兼容旧库保留。
+        的入口消失（真机出现 9 条孤儿）。`TopicStatus.POPPED_LEGACY` 仅作为旧库字符串常量保留。
 
         Args:
             signal: 感知信号（保留以对齐调用约定）。
@@ -343,7 +344,9 @@ class TopicStateMachine:
         return state
 
     def title_for(self, text: str) -> str:
-        """为新话题取规则标题。"""
+        """为新话题取规则标题；纯媒体占位给固定标题。"""
+        if _MEDIA_PLACEHOLDER_RE.match((text or "").strip()):
+            return "图片消息"
         cleaned = _PUNCT_RE.sub(" ", text or "").strip()
         cleaned = re.sub(r"\s+", " ", cleaned)
         if not cleaned:

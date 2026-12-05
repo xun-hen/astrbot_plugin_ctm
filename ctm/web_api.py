@@ -133,6 +133,12 @@ class PageApi:
                     "adaptive_max": cfg.topic.aggregation_adaptive_max_seconds,
                     "active": plugin.aggregation.active_rounds(),
                     "windows": plugin.aggregation.adaptive_stats(),
+                    "media_window_seconds": (
+                        cfg.topic.aggregation_media_window_seconds
+                    ),
+                    "followers": int(
+                        getattr(plugin.diag, "aggregation_followers", 0) or 0
+                    ),
                 },
                 "budget": {
                     "injection_tokens": cfg.memory.injection_budget_tokens,

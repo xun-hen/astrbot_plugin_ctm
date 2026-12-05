@@ -69,13 +69,19 @@ class Archiver:
         cfg: Config,
         *,
         summarizer: Any = None,
+        on_summary: Any = None,
     ) -> None:
-        """初始化。"""
+        """初始化。
+
+        Args:
+            on_summary: 生成并写回话题摘要后的回调 `(topic_id)`，供自检统计。
+        """
         self._store = store
         self._memory = memory
         self._relationship = relationship
         self._cfg = cfg
         self._summarizer = summarizer
+        self._on_summary = on_summary
         self._queue: asyncio.Queue[ArchiveJob] = asyncio.Queue(maxsize=MAX_QUEUE)
         self._worker: asyncio.Task[None] | None = None
         self._closing = False
@@ -185,6 +191,11 @@ class Archiver:
             if generated:
                 summary = generated
         self._store.update_topic(topic_id, summary=summary)
+        if self._on_summary is not None:
+            try:
+                self._on_summary(topic_id)
+            except Exception:  # noqa: BLE001
+                pass
         # 标题若仍是"消息截断"（如 `cat /etc/resolv …`）或命令文本，用摘要回填一个
         # 可读标题（问题 10）。
         backfilled = _backfill_title(title, summary)
@@ -391,7 +402,9 @@ def _needs_title_backfill(title: str) -> bool:
     value = (title or "").strip()
     if not value:
         return True
-    if value in ("新话题", "未命名话题", "（临时话题）", "..."):
+    if value in ("新话题", "未命名话题", "（临时话题）", "...", "new"):
+        return True
+    if re.fullmatch(r"图片\s*×?\s*\d*", value):
         return True
     return value.endswith("…") or value.endswith("...")
 
@@ -440,6 +453,9 @@ def _backfill_title(title: str, summary: str) -> str:
     if not _needs_title_backfill(title):
         return title
     candidate = _title_from_summary(summary)
+    if not candidate and re.fullmatch(r"图片\s*×?\s*\d*", (title or "").strip()):
+        # 纯图话题没有摘要可提：给一个稳定的可读标题，别停在 `[图片×3]` 上。
+        return "图片消息"
     # 护栏：候选里仍残留 Markdown 星号/反引号，或太短，就放弃回填（宁可不改）。
     if not candidate or re.search(r"[*#`]", candidate):
         return title

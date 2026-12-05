@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Iterable, Sequence
 
 from ..config import TopicConfig
@@ -51,6 +51,16 @@ COMMAND_PREFIXES_DEFAULT: tuple[str, ...] = ("/",)
 #: 插件里已是 `ctm doctor`，只比对前缀会漏判，去前缀后仍被当普通消息建话题
 #: （真机已出现 4 条 `ctm doctor` / `ctm purge` 话题，v0.8.0-preview.3 修正）。
 COMMAND_NAMES_DEFAULT: tuple[str, ...] = ("ctm", "topicweave", "话题织机")
+#: 已知子命令。去前缀后只看首个 token 会误伤提问（「ctm 是什么插件」会被当指令），
+#: 要求第二个 token 落在已知子命令里才算指令（2026-12-02 报告 P3-1）。
+COMMAND_SUBCOMMANDS: frozenset[str] = frozenset(
+    {
+        "status", "doctor", "why", "topics", "memory", "longterm", "export",
+        "replay", "switch", "stale", "purge", "topic", "health", "selfcheck",
+        "check", "自检", "new", "off", "on", "forget", "list", "delete",
+        "mark", "rename", "help", "?", "状态", "清理",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -69,6 +79,9 @@ class PerceptionSignal:
     emotion_score: float = 0.0
     length: int = 0
     has_question: bool = False
+    #: 本条消息里的媒体组件数（image/file/record/video）。
+    #: 纯图消息的 `text` 是空串，只看文本会被误判成"空消息"（v0.8.5）。
+    media_count: int = 0
 
 
 @dataclass(frozen=True)
@@ -79,6 +92,126 @@ class PerceptionConfig:
     sticky_regex: tuple[str, ...] = ()
     command_prefixes: tuple[str, ...] = COMMAND_PREFIXES_DEFAULT
     min_length_for_judgement: int = 6
+
+
+#: 视为"媒体"的消息组件类型；纯媒体消息的文本是空串。
+#: 注意：AstrBot 真实组件的 `type` 是 `ComponentType.Image` 这类**枚举**，
+#: `.value` 是首字母大写的 `"Image"`；早期实现直接 `str(type)` 会得到
+#: `"ComponentType.Image"`，导致真机 media_count 恒为 0（2026-12-03 复核的根因）。
+MEDIA_TYPES = frozenset({"image", "file", "record", "video"})
+
+#: 表情包/斗图特征：命中就不计入媒体，避免一轮塞进十几张表情。
+_STICKER_HINTS = ("表情", "sticker", "mface")
+
+
+def component_type(component: Any) -> str:
+    """把组件的类型归一化成小写字符串（枚举取 value，`Image` → `image`）。"""
+    raw = getattr(component, "type", "")
+    value = getattr(raw, "value", raw)
+    return str(value or "").strip().lower()
+
+
+def is_sticker(component: Any) -> bool:
+    """判断图片组件是不是表情包（取不到特征时按普通图片处理）。"""
+    if component_type(component) != "image":
+        return False
+    for attr in ("summary", "sub_type", "_type"):
+        value = getattr(component, attr, None)
+        if value is None:
+            continue
+        text = str(value).lower()
+        if any(hint in text for hint in _STICKER_HINTS):
+            return True
+        if attr == "sub_type" and text in {"1", "sticker"}:
+            return True
+    return False
+
+
+def media_components(event: Any) -> list[Any]:
+    """取出事件消息链里的媒体组件（image/file/record/video）。
+
+    Args:
+        event: AstrBot 消息事件或测试替身。
+
+    Returns:
+        媒体组件列表；取不到时为空列表。
+    """
+    message_obj = getattr(event, "message_obj", None)
+    components = getattr(message_obj, "message", None)
+    if not isinstance(components, list):
+        return []
+    return [
+        component
+        for component in components
+        if component_type(component) in MEDIA_TYPES and not is_sticker(component)
+    ]
+
+
+def component_types(event: Any) -> list[str]:
+    """返回消息链里各组件的类型名（诊断用，避免日志只能写"空文本"）。"""
+    message_obj = getattr(event, "message_obj", None)
+    components = getattr(message_obj, "message", None)
+    if not isinstance(components, list):
+        return []
+    return [
+        str(getattr(component, "type", type(component).__name__))
+        for component in components
+    ]
+
+
+MEDIA_PLACEHOLDER_RE = re.compile(r"^\[图片×\d+\]$")
+MEDIA_PLACEHOLDER_TITLE = "图片消息"
+
+
+def is_media_placeholder(text: str) -> bool:
+    """判断一段文本是不是纯媒体占位（`[图片×N]`）。
+
+    占位文本没有语义：不能拿去算字面相似度，也不能当话题标题。
+    """
+    return bool(MEDIA_PLACEHOLDER_RE.match((text or "").strip()))
+
+
+def media_placeholder(event: Any) -> str:
+    """纯媒体消息的占位文本（让话题判定/标题/摘要拿得到输入）。"""
+    count = len(media_components(event))
+    if count <= 0:
+        return ""
+    return f"[图片×{count}]"
+
+
+def with_media_placeholder(event: Any, signal: Any) -> Any:
+    """给纯媒体消息补占位文本。
+
+    AstrBot 里纯图消息的 `message_str` 是空串；话题判定、标题、摘要、情绪都依赖
+    文本，空串会让这条消息在认知链路里彻底消失（v0.8.5 修多图不聚合）。
+    只补文本，不动消息链：图片仍由聚合器 `_reconstruct()` / 原事件带给下游。
+
+    Args:
+        event: 消息事件（会被补上 `message_str`）。
+        signal: 感知结果。
+
+    Returns:
+        补过文本的感知结果；已有文本或无媒体时原样返回。
+    """
+    if getattr(signal, "text", ""):
+        return signal
+    placeholder = media_placeholder(event)
+    if not placeholder:
+        return signal
+    try:
+        event.message_str = placeholder
+    except Exception:  # noqa: BLE001
+        pass
+    message_obj = getattr(event, "message_obj", None)
+    if message_obj is not None:
+        try:
+            message_obj.message_str = placeholder
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        return replace(signal, text=placeholder, length=len(placeholder))
+    except Exception:  # noqa: BLE001
+        return signal
 
 
 def _text_of(event: Any) -> str:
@@ -153,6 +286,7 @@ class Perception:
             message_id=message_id,
             text=text,
             timestamp=time.time() if now is None else float(now),
+            media_count=len(media_components(event)),
             is_command=self._looks_like_command(text),
             sticky_hit=sticky,
             sticky_keywords=keywords,
@@ -218,8 +352,12 @@ class Perception:
             return False
         if any(stripped.startswith(prefix) for prefix in self._prefixes):
             return True
-        first = stripped.split()[0].lower() if stripped.split() else ""
-        return first in self._command_names
+        parts = stripped.split()
+        first = parts[0].lower() if parts else ""
+        if first not in self._command_names:
+            return False
+        # 只有一个词（「ctm」）算指令；带参数的必须命中已知子命令，避免误伤提问。
+        return len(parts) == 1 or parts[1].lower() in COMMAND_SUBCOMMANDS
 
     def _is_question(self, text: str) -> bool:
         """判断是否提问。"""
