@@ -60,6 +60,8 @@
   const enterSpace = $("enter-space");
   const logout = $("logout");
   const startWrap = $("start-wrap");
+  const spaceStats = $("space-stats");
+  const spaceMemories = $("space-memories");
 
   let state = { registered: false, authenticated: false, username: "" };
   let busy = false;
@@ -113,7 +115,15 @@
         console.error("CTM bridge request failed, fallback to fetch:", bridgeError);
       }
     }
-    const response = await fetch(`${API_BASE}${path}`, {
+    let url = `${API_BASE}${path}`;
+    if (params && Object.keys(params).length) {
+      const query = new URLSearchParams();
+      Object.entries(params).forEach(([key, value]) => {
+        if (value !== null && value !== undefined) query.set(key, value);
+      });
+      url += `?${query.toString()}`;
+    }
+    const response = await fetch(url, {
       method,
       credentials: "same-origin",
       headers: body ? { "Content-Type": "application/json" } : undefined,
@@ -196,50 +206,64 @@
   // 进入「同行空间」状态页：页面 URL 形如
   //   .../#/plugin-view/astrbot_plugin_ctm/login
   // 登录成功后换成 .../status。
-  // 面板把插件页放在 iframe 里：iframe 自身的 hash 是资源地址，
-  // 真正的 #/plugin-view/<plugin>/<page> 在 top/parent 上。
-  function spaceTarget() {
-    const candidates = [];
+  // 插件页运行在 sandbox iframe 里（无 allow-same-origin / 无顶层导航），
+  // 无法跳到面板的 status 路由；登录后在当前页通过 bridge 渲染记忆空间摘要。
+  async function loadSpace() {
+    spaceStats.replaceChildren();
+    spaceMemories.replaceChildren();
+    setStatus(authedStatus, "正在读取记忆数据…");
+    const tiles = [
+      ["长期记忆", "–"],
+      ["话题", "–"],
+      ["决策", "–"],
+      ["会话", "–"],
+    ];
     try {
-      if (window.top && window.top.location) candidates.push(window.top.location.href);
-    } catch (error) {
-      // 跨域/沙箱时读不到，继续试下一个。
-    }
-    try {
-      if (window.parent && window.parent.location) {
-        candidates.push(window.parent.location.href);
+      const overview = await api("/overview");
+      const memoryData = await api("/memories", { params: { limit: 4 } });
+      const diag = overview.diag || {};
+      const tables = overview.tables || {};
+      const items = memoryData.items || [];
+      tiles[0][1] = String((overview.longterm && overview.longterm.items) ?? items.length);
+      tiles[1][1] = String(tables.topics ?? "–");
+      tiles[2][1] = String(diag.decisions ?? "–");
+      tiles[3][1] = String(tables.sessions ?? "–");
+      for (const [label, value] of tiles) {
+        const tile = document.createElement("div");
+        tile.className = "space-tile";
+        const key = document.createElement("span");
+        key.textContent = label;
+        const val = document.createElement("strong");
+        val.textContent = value;
+        tile.append(key, val);
+        spaceStats.appendChild(tile);
       }
-    } catch (error) {
-      // 同上
-    }
-    candidates.push(window.location.href);
-    for (const href of candidates) {
-      const match = String(href).match(/#\/plugin-view\/([^/?#]+)\/[^/?#]+/);
-      if (match) return `#/plugin-view/${match[1]}/status`;
-    }
-    return "";
-  }
-
-  function goSpace({ auto = false } = {}) {
-    const target =
-      spaceTarget() || "#/plugin-view/astrbot_plugin_ctm/status";
-    // 优先改面板（top）的路由；改不了再退回当前窗口。
-    try {
-      if (window.top && window.top !== window) {
-        window.top.location.hash = target;
-        return;
+      if (!items.length) {
+        const empty = document.createElement("li");
+        empty.className = "space-empty";
+        empty.textContent = "还没有长期记忆，先去聊几句吧。";
+        spaceMemories.appendChild(empty);
       }
-    } catch (error) {
-      // 沙箱禁止跨层导航时，尝试当前窗口。
-    }
-    try {
-      window.location.hash = target;
-      return;
-    } catch (error) {
-      if (auto) return; // 独立打开且无法跳转时，停留在已登录卡片
+      for (const row of items) {
+        const li = document.createElement("li");
+        const tag = document.createElement("span");
+        tag.className = "space-kind";
+        tag.textContent = row.kind || "记忆";
+        const text = document.createElement("span");
+        text.textContent = row.slot_key
+          ? `${row.slot_key}: ${row.content}`
+          : row.content || "";
+        li.append(tag, text);
+        spaceMemories.appendChild(li);
+      }
       setStatus(
         authedStatus,
-        "无法自动跳转。请从 AstrBot 面板左侧「login」再次打开，或手动把地址末尾的 /login 改为 /status。",
+        `已同步 · ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`
+      );
+    } catch (error) {
+      setStatus(
+        authedStatus,
+        `数据读取失败：${error && error.message ? error.message : "未知错误"}`,
         "bad"
       );
     }
@@ -398,8 +422,8 @@
       state.registered = true;
       if (result.session_token) saveToken(result.session_token);
       setStatus(status, `欢迎回来，${result.username}。正在进入记忆空间…`, "ok");
-      showAuthed(result.username, { message: "登录成功，正在进入记忆空间…" });
-      window.setTimeout(() => goSpace({ auto: true }), 350);
+      showAuthed(result.username, { message: "登录成功。" });
+      loadSpace();
     } catch (error) {
       setStatus(status, error.message || "登录失败，请稍后再试。", "bad");
       setFieldError(identityField, identityError, error.message || "登录失败。");
@@ -485,8 +509,8 @@
   // ------------------------------------------------------------------ 教程导航
   function onOnboardLogin() {
     if (state.authenticated) {
-      goSpace({ auto: true });
-      showAuthed(state.username, { message: "账户已创建，正在进入记忆空间…" });
+      showAuthed(state.username, { message: "账户已创建。" });
+      loadSpace();
       return;
     }
     showLogin({
@@ -512,7 +536,7 @@
   });
 
   // ------------------------------------------------------------------ 已登录
-  enterSpace.addEventListener("click", () => goSpace());
+  enterSpace.addEventListener("click", () => loadSpace());
   logout.addEventListener("click", async () => {
     try {
       await api("/auth/logout", {
@@ -551,6 +575,7 @@
       };
       if (state.authenticated) {
         showAuthed(state.username);
+        loadSpace();
       } else if (state.registered) {
         showLogin({
           prefill: state.username,

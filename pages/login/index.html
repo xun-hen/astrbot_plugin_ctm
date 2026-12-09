@@ -412,13 +412,17 @@
           </span>
           <span class="card-kicker">Memoria</span>
         </div>
-        <h2>已登录</h2>
+        <h2>记忆空间</h2>
         <p class="sub">
-          当前账户：<strong class="authed-name" id="authed-name">–</strong><br />
-          会话有效，可以继续进入记忆空间。
+          欢迎回来，<strong class="authed-name" id="authed-name">–</strong>
+          <span class="muted-inline">· 会话有效</span>
         </p>
+        <div class="space-stats" id="space-stats" aria-live="polite"></div>
+        <h3 class="space-title">最近长期记忆</h3>
+        <ul class="space-list" id="space-memories"></ul>
+        <p class="space-note" id="authed-status" role="status" aria-live="polite"></p>
         <button class="submit" type="button" id="enter-space">
-          <span>进入记忆空间</span>
+          <span>刷新数据</span>
           <svg class="arrow" viewBox="0 0 20 20" aria-hidden="true">
             <path
               d="M4 10h11m0 0-4.2-4.2M15 10l-4.2 4.2"
@@ -431,7 +435,6 @@
           </svg>
         </button>
         <button class="ghost full" type="button" id="logout">退出登录</button>
-        <p class="status" id="authed-status" role="status" aria-live="polite"></p>
       </div>
 
       <!-- 登录卡片 -->
