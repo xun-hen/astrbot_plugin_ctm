@@ -196,24 +196,53 @@
   // 进入「同行空间」状态页：页面 URL 形如
   //   .../#/plugin-view/astrbot_plugin_ctm/login
   // 登录成功后换成 .../status。
+  // 面板把插件页放在 iframe 里：iframe 自身的 hash 是资源地址，
+  // 真正的 #/plugin-view/<plugin>/<page> 在 top/parent 上。
   function spaceTarget() {
-    const hash = window.location.hash || "";
-    if (!hash.includes("/plugin-view/")) return "";
-    return hash.replace(/\/login(?:\?.*)?$/, "/status");
+    const candidates = [];
+    try {
+      if (window.top && window.top.location) candidates.push(window.top.location.href);
+    } catch (error) {
+      // 跨域/沙箱时读不到，继续试下一个。
+    }
+    try {
+      if (window.parent && window.parent.location) {
+        candidates.push(window.parent.location.href);
+      }
+    } catch (error) {
+      // 同上
+    }
+    candidates.push(window.location.href);
+    for (const href of candidates) {
+      const match = String(href).match(/#\/plugin-view\/([^/?#]+)\/[^/?#]+/);
+      if (match) return `#/plugin-view/${match[1]}/status`;
+    }
+    return "";
   }
 
   function goSpace({ auto = false } = {}) {
-    const target = spaceTarget();
-    if (!target) {
-      if (auto) return; // 独立打开时不跳转，停留在已登录卡片
+    const target =
+      spaceTarget() || "#/plugin-view/astrbot_plugin_ctm/status";
+    // 优先改面板（top）的路由；改不了再退回当前窗口。
+    try {
+      if (window.top && window.top !== window) {
+        window.top.location.hash = target;
+        return;
+      }
+    } catch (error) {
+      // 沙箱禁止跨层导航时，尝试当前窗口。
+    }
+    try {
+      window.location.hash = target;
+      return;
+    } catch (error) {
+      if (auto) return; // 独立打开且无法跳转时，停留在已登录卡片
       setStatus(
         authedStatus,
-        "请从 AstrBot 面板的插件页打开本页，登录后会自动进入记忆空间。",
+        "无法自动跳转。请从 AstrBot 面板左侧「login」再次打开，或手动把地址末尾的 /login 改为 /status。",
         "bad"
       );
-      return;
     }
-    window.location.hash = target;
   }
 
   // ------------------------------------------------------------------ 通用 UI
