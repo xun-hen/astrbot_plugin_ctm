@@ -558,6 +558,201 @@
   });
 
 
+
+  // ------------------------------------------------------------------ 纯 SVG 图表（零依赖）
+  const SVG_NS = "http://www.w3.org/2000/svg";
+
+  function svgNode(tag, attrs = {}) {
+    const element = document.createElementNS(SVG_NS, tag);
+    for (const [key, value] of Object.entries(attrs)) {
+      element.setAttribute(key, String(value));
+    }
+    return element;
+  }
+
+  function chartLegend(series) {
+    const legend = node("div", "chart-legend");
+    for (const item of series) {
+      const entry = node("span");
+      const dot = node("i");
+      dot.style.background = item.color;
+      entry.append(dot, node("span", null, item.name));
+      legend.appendChild(entry);
+    }
+    return legend;
+  }
+
+  function lineChart(series, { width = 760, height = 190 } = {}) {
+    const points = series.flatMap((item) => item.data || []);
+    if (points.length < 2) {
+      return emptyNote("历史点还不多（每分钟采样一次），聊几句后再来看。");
+    }
+    const pad = { left: 34, right: 12, top: 12, bottom: 24 };
+    let minAt = Math.min(...points.map((item) => item.at));
+    let maxAt = Math.max(...points.map((item) => item.at));
+    if (maxAt - minAt < 60000) {
+      minAt -= 1800000;
+      maxAt += 1800000;
+    }
+    const x = (at) =>
+      pad.left + ((at - minAt) / (maxAt - minAt)) * (width - pad.left - pad.right);
+    const y = (value) =>
+      pad.top + (1 - value) * (height - pad.top - pad.bottom);
+
+    const chart = svgNode("svg", {
+      viewBox: `0 0 ${width} ${height}`,
+      class: "chart",
+      role: "img",
+      "aria-label": "状态曲线",
+    });
+    for (let step = 0; step <= 4; step += 1) {
+      const value = step / 4;
+      const lineY = y(value);
+      chart.appendChild(
+        svgNode("line", {
+          x1: pad.left,
+          x2: width - pad.right,
+          y1: lineY,
+          y2: lineY,
+          class: "chart-grid",
+        })
+      );
+      const label = svgNode("text", {
+        x: pad.left - 6,
+        y: lineY + 3,
+        class: "chart-label",
+        "text-anchor": "end",
+      });
+      label.textContent = value.toFixed(2);
+      chart.appendChild(label);
+    }
+    const timeLabel = (at, anchor) => {
+      const text = svgNode("text", {
+        x: x(at),
+        y: height - 6,
+        class: "chart-label",
+        "text-anchor": anchor,
+      });
+      const date = new Date(at * 1000);
+      text.textContent = `${String(date.getHours()).padStart(2, "0")}:${String(
+        date.getMinutes()
+      ).padStart(2, "0")}`;
+      return text;
+    };
+    chart.append(
+      timeLabel(minAt, "start"),
+      timeLabel((minAt + maxAt) / 2, "middle"),
+      timeLabel(maxAt, "end")
+    );
+
+    for (const item of series) {
+      const data = (item.data || []).filter((point) => Number.isFinite(point.at));
+      if (!data.length) continue;
+      if (data.length >= 2) {
+        const polyline = svgNode("polyline", {
+          points: data.map((point) => `${x(point.at)},${y(point.value)}`).join(" "),
+          class: "chart-line",
+          stroke: item.color,
+        });
+        chart.appendChild(polyline);
+        const area = svgNode("polygon", {
+          points: `${x(data[0].at)},${y(0)} ${data
+            .map((point) => `${x(point.at)},${y(point.value)}`)
+            .join(" ")} ${x(data[data.length - 1].at)},${y(0)}`,
+          fill: item.color,
+          opacity: "0.08",
+        });
+        chart.insertBefore(area, chart.firstChild.nextSibling);
+      }
+      const last = data[data.length - 1];
+      chart.appendChild(
+        svgNode("circle", {
+          cx: x(last.at),
+          cy: y(last.value),
+          r: 3,
+          fill: item.color,
+        })
+      );
+    }
+    return chart;
+  }
+
+  function radarChart(items, { size = 230 } = {}) {
+    if (items.length < 3) return emptyNote("数据不足，暂不绘制雷达图。");
+    const cx = size / 2;
+    const cy = size / 2 + 4;
+    const radius = size * 0.31;
+    const angle = (index) => -Math.PI / 2 + (index * Math.PI * 2) / items.length;
+    const point = (index, ratio) => [
+      cx + Math.cos(angle(index)) * radius * ratio,
+      cy + Math.sin(angle(index)) * radius * ratio,
+    ];
+    const chart = svgNode("svg", {
+      viewBox: `0 0 ${size} ${size}`,
+      class: "chart chart-radar",
+      role: "img",
+      "aria-label": "状态雷达",
+    });
+    for (const ratio of [0.25, 0.5, 0.75, 1]) {
+      const ring = svgNode("polygon", {
+        points: items
+          .map((_, index) => point(index, ratio).join(","))
+          .join(" "),
+        class: "chart-grid-ring",
+      });
+      chart.appendChild(ring);
+    }
+    items.forEach((item, index) => {
+      const [ax, ay] = point(index, 1);
+      chart.appendChild(
+        svgNode("line", {
+          x1: cx,
+          y1: cy,
+          x2: ax,
+          y2: ay,
+          class: "chart-grid",
+        })
+      );
+      const [lx, ly] = point(index, 1.2);
+      const label = svgNode("text", {
+        x: lx,
+        y: ly,
+        class: "chart-label",
+        "text-anchor": lx > cx + 2 ? "start" : lx < cx - 2 ? "end" : "middle",
+        "dominant-baseline": "middle",
+      });
+      label.textContent = item.label;
+      chart.appendChild(label);
+    });
+    const polygon = svgNode("polygon", {
+      points: items
+        .map((item, index) =>
+          point(index, Math.max(0.04, Math.min(1, Number(item.value) || 0))).join(",")
+        )
+        .join(" "),
+      class: "chart-radar-data",
+    });
+    chart.appendChild(polygon);
+    return chart;
+  }
+
+  function barChart(items) {
+    const box = node("div", "bar-chart");
+    const max = Math.max(1, ...items.map((item) => Number(item.value) || 0));
+    for (const item of items) {
+      const row = node("div", "bar-row");
+      row.append(node("span", "bar-label", item.label));
+      const track = node("div", "bar-track");
+      const fill = node("i");
+      fill.style.width = `${Math.round(((Number(item.value) || 0) / max) * 100)}%`;
+      if (item.color) fill.style.background = item.color;
+      track.appendChild(fill);
+      row.append(track, node("span", "bar-value", String(item.value ?? 0)));
+      box.appendChild(row);
+    }
+    return box;
+  }
+
   // ------------------------------------------------------------------ 同行小屋后台
   const TAB_TITLES = {
     overview: "概览",
@@ -586,6 +781,40 @@
 
   function emptyNote(text) {
     return node("p", "console-empty", text);
+  }
+
+  function foldPanel(title, content, { copyText = "" } = {}) {
+    const box = node("div", "panel-block");
+    const head = node("div", "panel-head");
+    const heading = node("h3", null, title);
+    heading.style.margin = "0";
+    const tools = node("div", "fold-tools");
+    const toggle = node("button", null, "收起");
+    const copy = node("button", null, "复制");
+    toggle.type = "button";
+    copy.type = "button";
+    const body = node("div", "fold-body");
+    body.appendChild(content);
+    toggle.addEventListener("click", () => {
+      body.hidden = !body.hidden;
+      toggle.textContent = body.hidden ? "展开" : "收起";
+    });
+    copy.addEventListener("click", async () => {
+      const text = copyText || body.textContent || "";
+      try {
+        await navigator.clipboard.writeText(text);
+        copy.textContent = "已复制";
+      } catch (error) {
+        copy.textContent = "复制失败";
+      }
+      window.setTimeout(() => {
+        copy.textContent = "复制";
+      }, 1400);
+    });
+    tools.append(toggle, copy);
+    head.append(heading, tools);
+    box.append(head, body);
+    return box;
   }
 
   const PLATFORM_LABELS = {
@@ -706,16 +935,40 @@
   function table(headers, rows, options = {}) {
     const pageSize = options.pageSize || 10;
     const statusColumn = options.statusColumn ?? -1;
+    const tableId = options.tableId || "";
+    const storageKey = tableId ? `ctm.cols.${tableId}` : "";
     const wrap = node("div", "table-wrap");
     if (!rows.length) {
       wrap.appendChild(emptyNote("暂无记录。"));
       return wrap;
     }
 
-    // 自动隐藏整列为 0 的列（例如决策里的「丢弃」长期为 0）。
+    // 自动隐藏整列为 0 的列；用户手动选择过的列设置优先并持久化。
     const hidden = new Set();
     for (let index = 0; index < headers.length; index += 1) {
       if (rows.every((row) => cellText(row[index]) === "0")) hidden.add(index);
+    }
+    if (storageKey) {
+      try {
+        const stored = JSON.parse(localStorage.getItem(storageKey) || "null");
+        if (Array.isArray(stored)) {
+          hidden.clear();
+          stored
+            .map((value) => Number(value))
+            .filter((value) => Number.isInteger(value) && value >= 0 && value < headers.length)
+            .forEach((value) => hidden.add(value));
+        }
+      } catch (error) {
+        // 忽略损坏的本地设置
+      }
+    }
+    function persist() {
+      if (!storageKey) return;
+      try {
+        localStorage.setItem(storageKey, JSON.stringify([...hidden]));
+      } catch (error) {
+        // 忽略隐私模式限制
+      }
     }
 
     const toolbar = node("div", "table-toolbar");
@@ -732,14 +985,39 @@
     filter.appendChild(new Option("全部状态", ""));
     for (const status of statuses) filter.appendChild(new Option(status, status));
     if (!statuses.length) filter.hidden = true;
-    toolbar.append(search, filter);
+    const columnMenu = document.createElement("details");
+    columnMenu.className = "column-menu";
+    const columnSummary = document.createElement("summary");
+    columnSummary.textContent = "列";
+    const columnPop = node("div", "column-pop");
+    headers.forEach((header, index) => {
+      const label = document.createElement("label");
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.checked = !hidden.has(index);
+      checkbox.addEventListener("change", () => {
+        if (!checkbox.checked) {
+          const visibleCount = headers.length - hidden.size;
+          if (visibleCount <= 1) {
+            checkbox.checked = true;
+            return;
+          }
+          hidden.add(index);
+        } else {
+          hidden.delete(index);
+        }
+        persist();
+        render();
+      });
+      label.append(checkbox, node("span", null, header));
+      columnPop.appendChild(label);
+    });
+    columnMenu.append(columnSummary, columnPop);
+    toolbar.append(search, filter, columnMenu);
 
     const tableEl = node("table");
     const thead = document.createElement("thead");
     const headRow = document.createElement("tr");
-    headers.forEach((header, index) => {
-      if (!hidden.has(index)) headRow.appendChild(node("th", null, header));
-    });
     thead.appendChild(headRow);
     const tbody = document.createElement("tbody");
 
@@ -776,6 +1054,10 @@
       const data = filtered();
       const pages = Math.max(1, Math.ceil(data.length / pageSize));
       page = Math.max(0, Math.min(page, pages - 1));
+      headRow.replaceChildren();
+      headers.forEach((header, index) => {
+        if (!hidden.has(index)) headRow.appendChild(node("th", null, header));
+      });
       tbody.replaceChildren();
       for (const row of data.slice(page * pageSize, (page + 1) * pageSize)) {
         const tr = document.createElement("tr");
@@ -962,10 +1244,14 @@
       );
       list.appendChild(row);
     }
+    const selfcheckText = (selfcheck.items || [])
+      .map((item) => `[${item.level}] ${item.title}: ${item.detail}`)
+      .join("\n");
     consoleBody.appendChild(
-      panel(
+      foldPanel(
         `自检 · ${selfcheck.ok ? "通过" : "有阻断项"}`,
-        list.childElementCount ? list : emptyNote("暂无自检数据")
+        list.childElementCount ? list : emptyNote("暂无自检数据"),
+        { copyText: selfcheckText }
       )
     );
 
@@ -1009,7 +1295,7 @@
               detailTitle: "长期记忆",
             },
           ]),
-          { statusColumn: 3, searchPlaceholder: "搜索内容 / 类型 / 作用域…" }
+          { statusColumn: 3, tableId: "memories", searchPlaceholder: "搜索内容 / 类型 / 作用域…" }
         )
       )
     );
@@ -1035,7 +1321,7 @@
                 },
                 badgeCell(row.status || "–"),
               ]),
-              { statusColumn: 3, searchPlaceholder: "搜索标题 / 会话…" }
+              { statusColumn: 3, tableId: "topics", searchPlaceholder: "搜索标题 / 会话…" }
             )
           : emptyNote("暂无话题。")
       )
@@ -1059,7 +1345,7 @@
                 String(row.tokens ?? "–"),
                 String(row.dropped ?? "–"),
               ]),
-              { statusColumn: 2, searchPlaceholder: "搜索会话 / 动作 / 人格…" }
+              { statusColumn: 2, tableId: "turns", searchPlaceholder: "搜索会话 / 动作 / 人格…" }
             )
           : emptyNote("暂无决策记录。")
       )
@@ -1084,6 +1370,31 @@
       ])
     );
 
+    consoleBody.appendChild(
+      panel(
+        "判定来源分布",
+        barChart(
+          Object.entries(data.sources || {}).map(([label, value]) => ({
+            label,
+            value,
+            color: label === "llm" ? "#b7a5ff" : "#7de8d6",
+          }))
+        )
+      )
+    );
+    consoleBody.appendChild(
+      panel(
+        "相似度分桶",
+        barChart(
+          (data.similarity_buckets || []).map((bucket) => ({
+            label: bucket.label,
+            value: bucket.count,
+            color: "#ffb48a",
+          }))
+        )
+      )
+    );
+
     const series = relation.items || [];
     const relationBox = node("div");
     const latest = series.slice(-5).reverse();
@@ -1092,7 +1403,7 @@
     }
     for (const point of latest) {
       const line = node("div", "relation-line");
-      line.appendChild(node("span", null, fmtTime(point.at)));
+      line.appendChild(node("span", null, fmtShort(point.at)));
       line.appendChild(node("span", null, `张力 ${Number(point.tension).toFixed(2)}`));
       const bar = node("div", "relation-bar");
       const fill = node("i");
@@ -1178,7 +1489,7 @@
                 row.source || "–",
                 String(row.similarity ?? "–"),
               ]),
-              { statusColumn: 3, searchPlaceholder: "搜索会话 / 判定 / 来源…" }
+              { statusColumn: 3, tableId: "strategies", searchPlaceholder: "搜索会话 / 判定 / 来源…" }
             )
           : emptyNote("暂无判定记录。")
       )
@@ -1235,6 +1546,51 @@
       );
     }
 
+    let latestRelation = null;
+    try {
+      const relation = await api("/relation", { params: { limit: 5 } });
+      latestRelation = (relation.items || []).slice(-1)[0] || null;
+    } catch (error) {
+      latestRelation = null;
+    }
+
+    const personaKey = (items[0] && items[0].persona_key) || "default";
+    let history = [];
+    try {
+      const data = await api("/character/history", {
+        params: { hours: 24, persona_key: personaKey },
+      });
+      history = data.items || [];
+    } catch (error) {
+      history = [];
+    }
+    const energySeries = history.map((row) => ({ at: Number(row.at), value: Number(row.energy) }));
+    const moodSeries = history.map((row) => ({ at: Number(row.at), value: Number(row.mood) }));
+    const chartSeries = [
+      { name: "精力", color: "#ffb48a", data: energySeries },
+      { name: "心情", color: "#7de8d6", data: moodSeries },
+    ];
+    const chartBox = node("div", "chart-box");
+    chartBox.appendChild(chartLegend(chartSeries));
+    chartBox.appendChild(lineChart(chartSeries));
+    consoleBody.appendChild(panel("24 小时状态曲线", chartBox));
+
+    if (latestRelation) {
+      const radarBox = node("div", "chart-box");
+      radarBox.appendChild(
+        radarChart(
+          [
+            { label: "精力", value: Number(items[0]?.energy ?? 0) },
+            { label: "心情", value: Number(items[0]?.mood ?? 0) },
+            { label: "亲密度", value: Number(latestRelation.intimacy ?? 0) },
+            { label: "张力", value: Number(latestRelation.tension ?? 0) },
+          ],
+          { size: 260 }
+        )
+      );
+      consoleBody.appendChild(panel("当前状态雷达", radarBox));
+    }
+
     const explain = node("div");
     for (const line of [
       "精力：清醒时缓慢下降，睡眠时段恢复，深夜聊天会额外消耗；空闲默认约 2%/小时。",
@@ -1246,92 +1602,126 @@
     }
     consoleBody.appendChild(panel("小屋状态怎么变", explain));
 
-    try {
-      const relation = await api("/relation", { params: { limit: 5 } });
-      const latest = (relation.items || []).slice(-1)[0];
-      if (latest) {
-        const box = node("div");
-        const line = node("div", "relation-line");
-        line.append(
-          node("span", null, fmtTime(latest.at)),
-          node("span", null, `张力 ${Number(latest.tension).toFixed(2)}`),
-          node("span", null, `亲密度 ${Number(latest.intimacy).toFixed(2)}`)
-        );
-        box.appendChild(line);
-        consoleBody.appendChild(panel("关系近况", box));
-      }
-    } catch (error) {
-      // 关系快照不是必须的
-    }
   }
 
   async function renderCareTab() {
     const data = await api("/intents", { params: { limit: 30 } });
-    const items = data.items || [];
     if (!data.enabled) {
       consoleBody.appendChild(
         panel("主动关怀", emptyNote("主动行为未启用（proactive.enabled=false）。"))
       );
       return;
     }
-    const list = node("div");
+    const items = data.items || [];
+    const counts = { all: items.length };
     for (const row of items) {
-      const item = node("div", "care-item");
-      const main = node("div", "care-main");
-      main.append(
-        node("span", "care-kind", `${row.kind || "care"} · ${row.status || ""}`),
-        node("span", null, row.content_hint || "（无内容提示）"),
-        node(
-          "span",
-          "care-meta",
-          `${fmtTime(row.created_at)} · 置信度 ${Number(row.confidence ?? 0).toFixed(2)} · ${row.persona_key || "default"}`
-        )
-      );
-      item.appendChild(main);
-      if (row.status === "pending") {
-        const ack = node("button", "ghost", "标记接管");
-        ack.type = "button";
-        let ackArmed = false;
-        let ackTimer = null;
-        ack.addEventListener("click", async () => {
-          if (!ackArmed) {
-            ackArmed = true;
-            ack.textContent = "确认接管？";
-            window.clearTimeout(ackTimer);
-            ackTimer = window.setTimeout(() => {
-              ackArmed = false;
-              ack.textContent = "标记接管";
-            }, 5000);
-            return;
-          }
-          ackArmed = false;
-          window.clearTimeout(ackTimer);
-          try {
-            await api("/intents/ack", { method: "POST", body: { id: row.id } });
-            await loadTab("care");
-            setStatus(consoleStatus, "已标记为已接管。", "ok");
-          } catch (error) {
-            setStatus(consoleStatus, `操作失败：${error.message || error}`, "bad");
-          }
-        });
-        item.appendChild(ack);
-      }
-      list.appendChild(item);
+      const key = String(row.status || "unknown");
+      counts[key] = (counts[key] || 0) + 1;
     }
+    const statTilesData = [
+      ["待处理", String(counts.pending || 0)],
+      ["已投递", String(counts.sent || 0)],
+      ["已接管", String(counts.acked || 0)],
+      ["跳过/过期", String((counts.skipped || 0) + (counts.expired || 0))],
+    ];
+    consoleBody.appendChild(statTiles(statTilesData));
+
+    const tabs = node("div", "care-tabs");
+    let filter = "all";
+    const tabDefs = [
+      ["all", `全部 ${counts.all || 0}`],
+      ["pending", `待处理 ${counts.pending || 0}`],
+      ["sent", `已投递 ${counts.sent || 0}`],
+      ["acked", `已接管 ${counts.acked || 0}`],
+    ];
+    const list = node("div");
+    const panelBox = node("div");
+
+    function paint() {
+      tabs.replaceChildren();
+      for (const [key, label] of tabDefs) {
+        const button = node("button", key === filter ? "is-active" : null, label);
+        button.type = "button";
+        button.addEventListener("click", () => {
+          filter = key;
+          paint();
+        });
+        tabs.appendChild(button);
+      }
+      list.replaceChildren();
+      const visible = items.filter(
+        (row) => filter === "all" || String(row.status || "") === filter
+      );
+      for (const row of visible) {
+        const item = node("div", "care-item");
+        const main = node("div", "care-main");
+        main.append(
+          node("span", "care-kind", `${row.kind || "care"} · ${row.status || ""}`),
+          node("span", null, row.content_hint || "（无内容提示）"),
+          node(
+            "span",
+            "care-meta",
+            `${fmtShort(row.created_at)} · 置信度 ${Number(row.confidence ?? 0).toFixed(2)} · ${row.persona_key || "default"}`
+          )
+        );
+        item.appendChild(main);
+        if (row.status === "pending") {
+          const ack = node("button", "ghost", "标记接管");
+          ack.type = "button";
+          let ackArmed = false;
+          let ackTimer = null;
+          ack.addEventListener("click", async () => {
+            if (!ackArmed) {
+              ackArmed = true;
+              ack.textContent = "确认接管？";
+              window.clearTimeout(ackTimer);
+              ackTimer = window.setTimeout(() => {
+                ackArmed = false;
+                ack.textContent = "标记接管";
+              }, 5000);
+              return;
+            }
+            ackArmed = false;
+            window.clearTimeout(ackTimer);
+            try {
+              await api("/intents/ack", { method: "POST", body: { id: row.id } });
+              await loadTab("care");
+              setStatus(consoleStatus, "已标记为已接管。", "ok");
+            } catch (error) {
+              setStatus(consoleStatus, `操作失败：${error.message || error}`, "bad");
+            }
+          });
+          item.appendChild(ack);
+        }
+        list.appendChild(item);
+      }
+      if (!visible.length) {
+        list.appendChild(emptyNote("这个分组还没有记录。"));
+      }
+    }
+
+    panelBox.append(tabs, list);
     consoleBody.appendChild(
-      panel(
-        `主动关怀 · ${items.length} 条`,
-        items.length
-          ? list
-          : emptyNote("还没有主动关怀记录。它会在你安静一阵子后，挑个合适的时机开口。")
-      )
+      panel(`关怀记录 · ${items.length} 条`, items.length ? panelBox : emptyNote("还没有主动关怀记录。它会在你安静一阵子后，挑个合适的时机开口。"))
     );
     consoleBody.appendChild(
       panel(
-        "说明",
-        emptyNote("主动消息只回原会话；静默 8h、每日 ≤1 条、静音时段与精力门都通过才会发送。")
+        "触发条件与边界",
+        (() => {
+          const box = node("div");
+          for (const line of [
+            "静默 ≥ 8 小时后才会进入候选；每日最多 1 条。",
+            "静音时段、精力门、未回复保护任一不通过就不发送。",
+            "只回到原会话，不群发、不跨会话；发送后记录为 sent。",
+            "pending 表示已生成但尚未发送，可手动标记接管。",
+          ]) {
+            box.appendChild(emptyNote(line));
+          }
+          return box;
+        })()
       )
     );
+    paint();
   }
 
   async function renderHealthTab() {
@@ -1356,7 +1746,10 @@
       );
       info.appendChild(row);
     }
-    consoleBody.appendChild(panel("自检明细", info));
+    const healthText = (selfcheck.items || [])
+      .map((item) => `[${item.level}] ${item.title}: ${item.detail}`)
+      .join("\n");
+    consoleBody.appendChild(foldPanel("自检明细", info, { copyText: healthText }));
     const meta = node("div");
     for (const [key, value] of [
       ["数据库路径", db.path || "–"],

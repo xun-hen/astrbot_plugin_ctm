@@ -220,6 +220,13 @@ class StoreCharacterTest(unittest.TestCase):
         self.store.save_character("p", energy=0.5, mood=0.5, updated_at=2.0)
         self.assertEqual(self.store.load_character("p")["energy"], 0.5)
 
+    def test_history_is_sampled_once_per_minute(self) -> None:
+        self.store.save_character("p", energy=0.5, mood=0.5, updated_at=1000.0)
+        self.store.save_character("p", energy=0.6, mood=0.6, updated_at=1030.0)
+        self.store.save_character("p", energy=0.7, mood=0.7, updated_at=1100.0)
+        rows = self.store.character_history("p", since=0)
+        self.assertEqual([round(row["energy"], 2) for row in rows], [0.5, 0.7])
+
     def test_reasons_trimmed_to_three(self) -> None:
         self.store.save_character(
             "p", energy=0.5, mood=0.5, updated_at=1.0, reasons=["1", "2", "3", "4"]
@@ -250,7 +257,7 @@ class MigrationTest(unittest.TestCase):
             store = Store(path)
             store.init()
             version = store._require().execute("PRAGMA user_version").fetchone()[0]  # noqa: SLF001
-            self.assertEqual(version, 5)
+            self.assertEqual(version, 6)
             names = {
                 row[0]
                 for row in store._require()  # noqa: SLF001
@@ -261,6 +268,7 @@ class MigrationTest(unittest.TestCase):
             self.assertIn("proactive_intents", names)
             self.assertIn("local_accounts", names)
             self.assertIn("auth_sessions", names)
+            self.assertIn("character_history", names)
             self.assertEqual(store.stats()["sessions"], 1)
             store.close()
         finally:
@@ -274,7 +282,7 @@ class MigrationTest(unittest.TestCase):
             store.init()
             store.init()
             version = store._require().execute("PRAGMA user_version").fetchone()[0]  # noqa: SLF001
-            self.assertEqual(version, 5)
+            self.assertEqual(version, 6)
             store.close()
         finally:
             tmp.cleanup()

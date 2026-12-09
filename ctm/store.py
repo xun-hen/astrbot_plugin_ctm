@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Sequence
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 SCHEMA_DIR = Path(__file__).with_name("sql")
 #: 按版本号升序的迁移脚本；migrate() 只执行比当前 user_version 新的那些。
 MIGRATIONS = (
@@ -22,6 +22,7 @@ MIGRATIONS = (
     (3, "003_character_state.sql"),
     (4, "004_proactive.sql"),
     (5, "005_auth.sql"),
+    (6, "006_character_history.sql"),
 )
 
 
@@ -667,7 +668,44 @@ class Store:
                     dumps(dict(extra or {})),
                 ),
             )
+            # 历史采样：每 persona 每分钟最多一条，保留 7 天（供 24h 曲线）。
+            last = conn.execute(
+                "SELECT at FROM character_history WHERE persona_key = ? "
+                "ORDER BY at DESC LIMIT 1",
+                (persona_key,),
+            ).fetchone()
+            if last is None or float(updated_at) - float(last["at"]) >= 60.0:
+                conn.execute(
+                    "INSERT OR REPLACE INTO character_history("
+                    "persona_key, at, energy, mood) VALUES (?, ?, ?, ?)",
+                    (
+                        persona_key,
+                        float(updated_at),
+                        max(0.0, min(1.0, float(energy))),
+                        max(0.0, min(1.0, float(mood))),
+                    ),
+                )
+                conn.execute(
+                    "DELETE FROM character_history WHERE at < ?",
+                    (float(updated_at) - 7 * 86400.0,),
+                )
             conn.commit()
+
+    def character_history(
+        self,
+        persona_key: str,
+        *,
+        since: float,
+        limit: int = 2000,
+    ) -> list[dict[str, Any]]:
+        """读取某 persona 在 `since` 之后的状态采样（按时间升序）。"""
+        with self._lock:
+            rows = self._require().execute(
+                "SELECT persona_key, at, energy, mood FROM character_history "
+                "WHERE persona_key = ? AND at >= ? ORDER BY at ASC LIMIT ?",
+                (persona_key, float(since), int(limit)),
+            ).fetchall()
+        return [self._row_to_dict(row) for row in rows]
 
     def list_characters(self, limit: int = 100) -> list[dict[str, Any]]:
         """列出全部 persona 的角色状态（按更新时间倒序）。"""

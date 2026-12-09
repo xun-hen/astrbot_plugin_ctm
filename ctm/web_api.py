@@ -381,6 +381,47 @@ class PageApi:
             )
         return json_response({"items": items, "enabled": True})
 
+    async def api_character_history(self) -> Any:
+        """角色状态历史（24h 曲线用）：每 persona 每分钟一条，保留 7 天。"""
+        try:
+            hours = int(request.query.get("hours") or 24)
+        except ValueError:
+            return error_response("hours must be an integer", status_code=400)
+        hours = max(1, min(168, hours))
+        persona_key = str(request.query.get("persona_key") or "").strip()
+        since = time.time() - hours * 3600
+        try:
+            if persona_key:
+                rows = self.plugin.store.character_history(
+                    persona_key, since=since
+                )
+            else:
+                rows = []
+                for item in self.plugin.store.list_characters():
+                    rows.extend(
+                        self.plugin.store.character_history(
+                            str(item.get("persona_key") or "default"),
+                            since=since,
+                        )
+                    )
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"history read failed: {exc}", status_code=500)
+        rows.sort(key=lambda row: float(row.get("at") or 0.0))
+        return json_response(
+            {
+                "hours": hours,
+                "items": [
+                    {
+                        "persona_key": str(row.get("persona_key") or "default"),
+                        "at": float(row.get("at") or 0.0),
+                        "energy": round(float(row.get("energy") or 0.0), 4),
+                        "mood": round(float(row.get("mood") or 0.0), 4),
+                    }
+                    for row in rows
+                ],
+            }
+        )
+
     async def api_intents(self) -> Any:
         """最近的主动意图（M2）。"""
         plugin = self.plugin
@@ -599,6 +640,7 @@ ROUTES = (
     ("/{plugin}/topics", "api_topics", ("GET",), "Recent topics"),
     ("/{plugin}/memories", "api_memories", ("GET",), "Recent long-term memories"),
     ("/{plugin}/character", "api_character", ("GET",), "Character state (M1)"),
+    ("/{plugin}/character/history", "api_character_history", ("GET",), "Character history for charts"),
     ("/{plugin}/intents", "api_intents", ("GET",), "Proactive intents (M2)"),
     ("/{plugin}/intents/ack", "api_intents_ack", ("POST",), "Ack proactive intent"),
     ("/{plugin}/auth/status", "api_auth_status", ("GET",), "Local account status"),
