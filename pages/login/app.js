@@ -577,25 +577,121 @@
     return node("p", "console-empty", text);
   }
 
-  function table(headers, rows) {
-    const wrap = node("div");
+  const PLATFORM_LABELS = {
+    webchat: "网页聊天",
+    default: "QQ",
+    aiocqhttp: "QQ",
+    qq_official: "QQ 官方",
+    telegram: "Telegram",
+    lark: "飞书",
+    dingtalk: "钉钉",
+    wecom: "企业微信",
+    weixin_personal_pxjc: "微信",
+  };
+
+  function sessionLabel(value) {
+    const text = String(value || "");
+    const parts = text.split(":");
+    if (parts.length < 2) return text || "–";
+    const isScope = parts[0] === "user" || parts[0] === "group";
+    const platform = isScope && parts[1] ? parts[1] : parts[0];
+    let label = PLATFORM_LABELS[platform];
+    if (!label && platform.startsWith("weixin")) label = "微信";
+    if (!label) label = platform;
+    const tail = isScope ? parts.slice(2).join(":") : parts[parts.length - 1];
+    if (tail.toLowerCase().includes("astrbot")) return `${label} · 测试`;
+    const match = tail.match(/[A-Za-z0-9]{3,}/g);
+    const token = match && match.length ? match[0] : "";
+    const suffix = token.slice(0, 4).toUpperCase();
+    return suffix ? `${label} · ${suffix}` : label;
+  }
+
+  function fmtShort(value) {
+    const seconds = Number(value);
+    if (!Number.isFinite(seconds) || seconds <= 0) return "–";
+    const date = new Date(seconds * 1000);
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, "0");
+    const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+    if (
+      date.getFullYear() === now.getFullYear() &&
+      date.getMonth() === now.getMonth() &&
+      date.getDate() === now.getDate()
+    ) {
+      return clock;
+    }
+    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`;
+  }
+
+  function levelFor(value) {
+    const text = String(value || "").toLowerCase();
+    if (["ok", "active", "continue", "sent", "acked", "delivered"].includes(text)) {
+      return "ok";
+    }
+    if (["pending", "soft_boundary", "candidate", "new_topic"].includes(text)) {
+      return "warn";
+    }
+    if (["error", "hard_switch", "expired", "skipped", "stale"].includes(text)) {
+      return "error";
+    }
+    if (["archived", "popped", "info", "none"].includes(text)) return "info";
+    return "info";
+  }
+
+  function badgeCell(value) {
+    const text = String(value || "–");
+    return node("span", `badge ${levelFor(text)}`, text);
+  }
+
+  function appendCell(tr, cell) {
+    let td;
+    if (cell instanceof window.Node) {
+      td = node("td");
+      td.appendChild(cell);
+    } else if (cell && typeof cell === "object") {
+      td = node("td", cell.wrap ? "wrap" : null, cell.text ?? "–");
+      if (cell.title) td.title = String(cell.title);
+    } else {
+      td = node("td", null, cell ?? "–");
+    }
+    tr.appendChild(td);
+  }
+
+  function table(headers, rows, pageSize = 10) {
+    const wrap = node("div", "table-wrap");
+    if (!rows.length) {
+      wrap.appendChild(emptyNote("暂无记录。"));
+      return wrap;
+    }
     const tableEl = node("table");
     const thead = document.createElement("thead");
     const headRow = document.createElement("tr");
     for (const header of headers) headRow.appendChild(node("th", null, header));
     thead.appendChild(headRow);
     const tbody = document.createElement("tbody");
-    for (const cells of rows) {
-      const tr = document.createElement("tr");
-      for (const cell of cells) {
-        const td = node("td", cell && cell.wrap ? "wrap" : null, cell && cell.text !== undefined ? cell.text : cell);
-        if (cell && cell.wrap) td.classList.add("wrap");
-        tr.appendChild(td);
+    let shown = 0;
+
+    function renderChunk() {
+      for (const cells of rows.slice(shown, shown + pageSize)) {
+        const tr = document.createElement("tr");
+        for (const cell of cells) appendCell(tr, cell);
+        tbody.appendChild(tr);
       }
-      tbody.appendChild(tr);
+      shown = Math.min(rows.length, shown + pageSize);
+      info.textContent = `已显示 ${shown} / ${rows.length} 条`;
+      more.hidden = shown >= rows.length;
+      if (!more.hidden) more.textContent = `显示更多（剩 ${rows.length - shown}）`;
     }
+
+    const footer = node("div", "table-footer");
+    const info = node("span", "table-info", "");
+    const more = node("button", "ghost table-more", "显示更多");
+    more.type = "button";
+    more.addEventListener("click", renderChunk);
+    footer.append(info, more);
     tableEl.append(thead, tbody);
-    wrap.appendChild(tableEl);
+    wrap.append(tableEl, footer);
+    renderChunk();
     return wrap;
   }
 
@@ -775,10 +871,10 @@
         table(
           ["时间", "作用域", "类型", "状态", "内容"],
           items.map((row) => [
-            fmtTime(row.at),
-            shortSession(row.scope),
+            fmtShort(row.at),
+            { text: sessionLabel(row.scope), title: row.scope },
             row.kind || "–",
-            row.status || "–",
+            badgeCell(row.status || "–"),
             { text: row.slot_key ? `${row.slot_key}: ${row.content}` : row.content || "", wrap: true },
           ])
         )
@@ -796,10 +892,10 @@
           ? table(
               ["时间", "会话", "标题", "状态"],
               items.map((row) => [
-                fmtTime(row.at),
-                shortSession(row.session),
+                fmtShort(row.at),
+                { text: sessionLabel(row.session), title: row.session },
                 { text: row.title || "–", wrap: true },
-                row.status || "–",
+                badgeCell(row.status || "–"),
               ])
             )
           : emptyNote("暂无话题。")
@@ -817,9 +913,9 @@
           ? table(
               ["时间", "会话", "动作", "人格", "Tokens", "丢弃"],
               items.map((row) => [
-                fmtTime(row.at),
-                shortSession(row.session),
-                row.action || "–",
+                fmtShort(row.at),
+                { text: sessionLabel(row.session), title: row.session },
+                badgeCell(row.action || "–"),
                 row.persona || "–",
                 String(row.tokens ?? "–"),
                 String(row.dropped ?? "–"),
@@ -919,10 +1015,10 @@
           ? table(
               ["时间", "会话", "动作", "判定", "来源", "相似度"],
               recent.map((row) => [
-                fmtTime(row.at),
-                shortSession(row.session),
-                row.action || "–",
-                row.verdict || "–",
+                fmtShort(row.at),
+                { text: sessionLabel(row.session), title: row.session },
+                badgeCell(row.action || "–"),
+                badgeCell(row.verdict || "–"),
                 row.source || "–",
                 String(row.similarity ?? "–"),
               ])
