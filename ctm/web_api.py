@@ -430,8 +430,12 @@ class PageApi:
 
     # ------------------------------------------------------------------ 登录页账户
     async def api_auth_status(self) -> Any:
-        """登录页首屏：是否已注册、当前会话是否有效。"""
-        token = request.cookies.get(AUTH_COOKIE)
+        """登录页首屏：是否已注册、当前会话是否有效。
+
+        兼容两种调用方式：页面 bridge 用 `?token=` 传会话（bridge 不透传 Cookie），
+        直接访问时退回 Cookie。
+        """
+        token = str(request.query.get("token") or "") or request.cookies.get(AUTH_COOKIE)
         try:
             data = self.plugin.auth_service.status(token)
         except Exception as exc:  # noqa: BLE001
@@ -456,7 +460,12 @@ class PageApi:
         except Exception as exc:  # noqa: BLE001
             return error_response(f"register failed: {exc}", status_code=500)
         return json_response(
-            {"registered": True, "authenticated": True, **account},
+            {
+                "registered": True,
+                "authenticated": True,
+                "session_token": token,
+                **account,
+            },
             headers={"Set-Cookie": _auth_cookie(token)},
         )
 
@@ -476,13 +485,19 @@ class PageApi:
         except Exception as exc:  # noqa: BLE001
             return error_response(f"login failed: {exc}", status_code=500)
         return json_response(
-            {"registered": True, "authenticated": True, **account},
+            {
+                "registered": True,
+                "authenticated": True,
+                "session_token": token,
+                **account,
+            },
             headers={"Set-Cookie": _auth_cookie(token)},
         )
 
     async def api_auth_logout(self) -> Any:
-        """退出登录并清掉 Cookie。"""
-        token = request.cookies.get(AUTH_COOKIE)
+        """退出登录并清掉 Cookie；bridge 场景用 body.token。"""
+        body = await _read_body()
+        token = str(body.get("token") or "") or request.cookies.get(AUTH_COOKIE)
         try:
             self.plugin.auth_service.logout(token)
         except Exception:  # noqa: BLE001 - 登出失败也清 Cookie

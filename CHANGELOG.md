@@ -1,5 +1,19 @@
 # CHANGELOG
 
+## v0.9.0-preview.8（预览版，未发布市场）
+
+### 修复：面板内登录页无法读取账户状态
+
+- 根因：登录页在 AstrBot 面板 iframe 里直接 `fetch` 插件扩展 API，绕过了面板鉴权；
+  而官方 bridge 又不透传 `Set-Cookie`。
+- 修复：登录页优先走 `window.AstrBotPluginPage.apiGet/apiPost`；注册/登录响应额外返回
+  `session_token`，前端存 localStorage 并在 `?token=` / `body.token` 里随请求带上；
+  服务端同时兼容 Cookie（独立打开时仍可用）。
+- 错误提示、重复注册识别、登出清理同步适配 bridge 的错误结构。
+- 未改数据库结构；账户/会话数据与 preview.7 兼容。
+
+---
+
 ## v0.9.0-preview.7（预览版，未发布市场）
 
 ### 登录页：服务端账户，真正可用

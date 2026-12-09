@@ -8,6 +8,11 @@
   "use strict";
 
   const API_BASE = "/api/v1/plugins/extensions/astrbot_plugin_ctm";
+  // 页面在 AstrBot 面板 iframe 里时优先走官方 bridge（自带面板鉴权）；
+  // 独立打开/本地调试时才退回 fetch。bridge 不透传 Set-Cookie，所以会话
+  // token 同时放在响应 JSON 里，前端存 localStorage 并随请求带上。
+  const bridge = window.AstrBotPluginPage || window.AstrBotPluginView;
+  const TOKEN_KEY = "ctm.session.token";
   const $ = (id) => document.getElementById(id);
   const root = document.documentElement;
 
@@ -60,7 +65,46 @@
   let busy = false;
 
   // ------------------------------------------------------------------ API
-  async function api(path, { method = "GET", body = null } = {}) {
+  function readToken() {
+    try {
+      return localStorage.getItem(TOKEN_KEY) || "";
+    } catch (error) {
+      return "";
+    }
+  }
+
+  function saveToken(token) {
+    try {
+      localStorage.setItem(TOKEN_KEY, token || "");
+    } catch (error) {
+      // 隐私模式下可能禁止存储；本次会话仍可继续使用返回值。
+    }
+  }
+
+  function clearToken() {
+    try {
+      localStorage.removeItem(TOKEN_KEY);
+    } catch (error) {
+      // 忽略
+    }
+  }
+
+  async function api(path, { method = "GET", body = null, params = null } = {}) {
+    const endpoint = path.replace(/^\/+/, "");
+    if (bridge && typeof bridge.apiGet === "function") {
+      try {
+        if (method === "GET") {
+          return (await bridge.apiGet(endpoint, params || undefined)) || {};
+        }
+        return (await bridge.apiPost(endpoint, body || {})) || {};
+      } catch (error) {
+        const message =
+          error && error.message ? String(error.message) : "面板 bridge 请求失败";
+        const wrapped = new Error(message);
+        wrapped.bridge = true;
+        throw wrapped;
+      }
+    }
     const response = await fetch(`${API_BASE}${path}`, {
       method,
       credentials: "same-origin",
@@ -310,6 +354,7 @@
         },
       });
       state.registered = true;
+      if (result.session_token) saveToken(result.session_token);
       setStatus(status, `欢迎回来，${result.username}。正在进入记忆空间…`, "ok");
       showAuthed(result.username, { message: "登录成功，正在进入记忆空间…" });
       window.setTimeout(() => goSpace({ auto: true }), 350);
@@ -368,10 +413,14 @@
       state.registered = true;
       state.authenticated = true;
       state.username = result.username;
+      if (result.session_token) saveToken(result.session_token);
       createForm.reset();
       goStep(3);
     } catch (error) {
-      if (error.code === "already_registered") {
+      if (
+        error.code === "already_registered" ||
+        String(error.message || "").includes("已经创建")
+      ) {
         state.registered = true;
         state.username = newUsername.value.trim() || state.username;
         setStatus(createStatus, error.message, "bad");
@@ -424,10 +473,14 @@
   enterSpace.addEventListener("click", () => goSpace());
   logout.addEventListener("click", async () => {
     try {
-      await api("/auth/logout", { method: "POST" });
+      await api("/auth/logout", {
+        method: "POST",
+        body: { token: readToken() },
+      });
     } catch (error) {
-      // 即使请求失败也回到登录页；Cookie 可能已失效。
+      // 即使请求失败也回到登录页；会话可能已失效。
     }
+    clearToken();
     state = { registered: true, authenticated: false, username: state.username };
     identity.value = state.username || "";
     password.value = "";
@@ -446,7 +499,9 @@
   // ------------------------------------------------------------------ 首屏
   (async function boot() {
     try {
-      const data = await api("/auth/status");
+      const data = await api("/auth/status", {
+        params: readToken() ? { token: readToken() } : null,
+      });
       state = {
         registered: Boolean(data.registered),
         authenticated: Boolean(data.authenticated),
