@@ -63,33 +63,58 @@
         </p>
         <h1>把每一次对话，<br />编织成会生长的记忆。</h1>
         <p class="lede">
-          话题软边界、长期记忆与角色状态收束在同一个决策点。
-          它会记得你上次没说完的话，也会在你回来时自然地接上。
+          它不是又一个记忆插件，而是把「话题路由 + 长期记忆 + 角色状态」
+          收束成一个决策点：每轮只判定一次、只注入一次，记得你，却不打扰你。
         </p>
 
-        <ul class="features" role="list">
+        <p class="section-label">它能做什么</p>
+        <ul class="features features-grid" role="list">
           <li>
             <span class="feature-dot f1" aria-hidden="true"></span>
             <div>
               <strong>长期记忆</strong>
-              <span>跨会话的偏好、约定与故事</span>
+              <span>跨会话记住偏好、约定、任务与故事，按相关性召回，而不是把历史整段塞回去。</span>
             </div>
           </li>
           <li>
             <span class="feature-dot f2" aria-hidden="true"></span>
             <div>
               <strong>话题软边界</strong>
-              <span>换话题只压栈，旧情绪不丢失</span>
+              <span>换话题只压栈、不清空；聊回旧话题时自动接上，不假装没聊过。</span>
             </div>
           </li>
           <li>
             <span class="feature-dot f3" aria-hidden="true"></span>
             <div>
               <strong>角色状态</strong>
-              <span>精力与心情随时段缓慢生长</span>
+              <span>精力与心情随时段缓慢变化，深夜会累、被安慰会回暖，语气跟着状态走。</span>
+            </div>
+          </li>
+          <li>
+            <span class="feature-dot f4" aria-hidden="true"></span>
+            <div>
+              <strong>主动关怀</strong>
+              <span>沉默 8 小时后，挑合适时机问一句「上次那件事后来怎样了」，只回原会话。</span>
+            </div>
+          </li>
+          <li>
+            <span class="feature-dot f5" aria-hidden="true"></span>
+            <div>
+              <strong>表达编排</strong>
+              <span>按人格与状态输出「是否分段 / 软化 / 表情意图」，不内置渲染，交给宿主决定。</span>
+            </div>
+          </li>
+          <li>
+            <span class="feature-dot f6" aria-hidden="true"></span>
+            <div>
+              <strong>本地自托管</strong>
+              <span>零第三方依赖，SQLite 存账户与记忆；不绑定邮箱，不上传云端。</span>
             </div>
           </li>
         </ul>
+        <p class="brand-note">
+          每轮只注入一次、有预算上限；默认不主动群发，不跨会话说话。
+        </p>
       </div>
 
       <footer class="brand-foot">
@@ -607,6 +632,8 @@
         <button type="button" data-tab="memories">长期记忆</button>
         <button type="button" data-tab="topics">话题</button>
         <button type="button" data-tab="turns">决策</button>
+        <button type="button" data-tab="character">角色状态</button>
+        <button type="button" data-tab="care">主动关怀</button>
         <button type="button" data-tab="strategies">策略</button>
         <button type="button" data-tab="health">健康</button>
       </nav>

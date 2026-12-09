@@ -553,6 +553,8 @@
     memories: "长期记忆",
     topics: "话题",
     turns: "决策",
+    character: "角色状态",
+    care: "主动关怀",
     strategies: "策略",
     health: "健康",
   };
@@ -644,6 +646,8 @@
       else if (tab === "memories") await renderMemoriesTab();
       else if (tab === "topics") await renderTopicsTab();
       else if (tab === "turns") await renderTurnsTab();
+      else if (tab === "character") await renderCharacterTab();
+      else if (tab === "care") await renderCareTab();
       else if (tab === "strategies") await renderStrategiesTab();
       else await renderHealthTab();
       pending.remove();
@@ -659,11 +663,61 @@
     }
   }
 
+  function greeting() {
+    const hour = new Date().getHours();
+    if (hour < 5) return "夜深了";
+    if (hour < 9) return "早上好";
+    if (hour < 12) return "上午好";
+    if (hour < 14) return "中午好";
+    if (hour < 18) return "下午好";
+    if (hour < 23) return "晚上好";
+    return "夜深了";
+  }
+
+  function levelText(value, low, high, lowText, midText, highText) {
+    if (value < low) return lowText;
+    if (value < high) return midText;
+    return highText;
+  }
+
   async function renderOverviewTab() {
     const overview = await api("/overview");
     const diag = overview.diag || {};
     const tables = overview.tables || {};
     const longterm = overview.longterm || {};
+    let character = null;
+    try {
+      const data = await api("/character");
+      if (data.enabled && (data.items || []).length) character = data.items[0];
+    } catch (error) {
+      character = null;
+    }
+    let pendingCare = 0;
+    try {
+      const intents = await api("/intents", { params: { limit: 50 } });
+      pendingCare = (intents.items || []).filter((row) => row.status === "pending").length;
+    } catch (error) {
+      pendingCare = 0;
+    }
+
+    const hero = node("div", "warm-hero");
+    hero.appendChild(node("h3", null, `${greeting()}，${state.username || "朋友"}`));
+    if (character) {
+      hero.appendChild(
+        node(
+          "p",
+          null,
+          `小屋现在：精力${levelText(character.energy, 0.4, 0.7, "偏低", "正常", "充足")}（${Number(character.energy).toFixed(2)}）· 心情${levelText(character.mood, 0.4, 0.65, "有点低", "平稳", "不错")}（${Number(character.mood).toFixed(2)}）；${character.time_context || "刚聊过"}。` +
+            (pendingCare ? ` 有 ${pendingCare} 条主动关怀在等你。` : " 今天也在这里陪你。")
+        )
+      );
+    } else {
+      hero.appendChild(
+        node("p", null, "今天也在这里陪你。每轮只注入一次记忆，安静但不缺席。")
+      );
+    }
+    consoleBody.appendChild(hero);
+
     consoleBody.appendChild(
       statTiles([
         ["长期记忆", String(longterm.items ?? "–")],
@@ -874,6 +928,130 @@
               ])
             )
           : emptyNote("暂无判定记录。")
+      )
+    );
+  }
+
+  async function renderCharacterTab() {
+    const data = await api("/character");
+    if (!data.enabled) {
+      consoleBody.appendChild(
+        panel("角色状态", emptyNote("角色状态层未启用（character.enabled=false）。"))
+      );
+      return;
+    }
+    const items = data.items || [];
+    if (!items.length) {
+      consoleBody.appendChild(
+        panel("角色状态", emptyNote("还没有角色状态，聊几句后就会开始生长。"))
+      );
+    }
+    for (const item of items) {
+      const card = node("div", "character-card");
+      const head = node("div", "character-head");
+      head.append(
+        node("span", "character-name", `persona · ${item.persona_key}`),
+        node("span", "character-time", item.time_context || "")
+      );
+      card.appendChild(head);
+
+      for (const [label, value, className] of [
+        ["精力", Number(item.energy), "energy"],
+        ["心情", Number(item.mood), "mood"],
+      ]) {
+        const meter = node("div", `meter ${className}`);
+        const row = node("div", "meter-row");
+        row.append(node("span", null, label), node("strong", null, value.toFixed(2)));
+        const bar = node("div", "meter-bar");
+        const fill = node("i");
+        fill.style.width = `${Math.round(value * 100)}%`;
+        bar.appendChild(fill);
+        meter.append(row, bar);
+        card.appendChild(meter);
+      }
+
+      if ((item.reasons || []).length) {
+        const reasons = node("div", "character-reasons");
+        for (const reason of item.reasons) {
+          reasons.appendChild(node("span", "reason-chip", reason));
+        }
+        card.appendChild(reasons);
+      }
+      consoleBody.appendChild(
+        panel(`角色状态 · ${items.length} 个 persona`, card)
+      );
+    }
+
+    try {
+      const relation = await api("/relation", { params: { limit: 5 } });
+      const latest = (relation.items || []).slice(-1)[0];
+      if (latest) {
+        const box = node("div");
+        const line = node("div", "relation-line");
+        line.append(
+          node("span", null, fmtTime(latest.at)),
+          node("span", null, `张力 ${Number(latest.tension).toFixed(2)}`),
+          node("span", null, `亲密度 ${Number(latest.intimacy).toFixed(2)}`)
+        );
+        box.appendChild(line);
+        consoleBody.appendChild(panel("关系近况", box));
+      }
+    } catch (error) {
+      // 关系快照不是必须的
+    }
+  }
+
+  async function renderCareTab() {
+    const data = await api("/intents", { params: { limit: 30 } });
+    const items = data.items || [];
+    if (!data.enabled) {
+      consoleBody.appendChild(
+        panel("主动关怀", emptyNote("主动行为未启用（proactive.enabled=false）。"))
+      );
+      return;
+    }
+    const list = node("div");
+    for (const row of items) {
+      const item = node("div", "care-item");
+      const main = node("div", "care-main");
+      main.append(
+        node("span", "care-kind", `${row.kind || "care"} · ${row.status || ""}`),
+        node("span", null, row.content_hint || "（无内容提示）"),
+        node(
+          "span",
+          "care-meta",
+          `${fmtTime(row.created_at)} · 置信度 ${Number(row.confidence ?? 0).toFixed(2)} · ${row.persona_key || "default"}`
+        )
+      );
+      item.appendChild(main);
+      if (row.status === "pending") {
+        const ack = node("button", "ghost", "标记接管");
+        ack.type = "button";
+        ack.addEventListener("click", async () => {
+          try {
+            await api("/intents/ack", { method: "POST", body: { id: row.id } });
+            await loadTab("care");
+            setStatus(consoleStatus, "已标记为已接管。", "ok");
+          } catch (error) {
+            setStatus(consoleStatus, `操作失败：${error.message || error}`, "bad");
+          }
+        });
+        item.appendChild(ack);
+      }
+      list.appendChild(item);
+    }
+    consoleBody.appendChild(
+      panel(
+        `主动关怀 · ${items.length} 条`,
+        items.length
+          ? list
+          : emptyNote("还没有主动关怀记录。它会在你安静一阵子后，挑个合适的时机开口。")
+      )
+    );
+    consoleBody.appendChild(
+      panel(
+        "说明",
+        emptyNote("主动消息只回原会话；静默 8h、每日 ≤1 条、静音时段与精力门都通过才会发送。")
       )
     );
   }

@@ -1577,11 +1577,224 @@ html[data-view="console"] #console {
   }
 }
 
+
+/* ------------------------------------------------------------------ 首页介绍 */
+.section-label {
+  margin: 28px 0 8px;
+  color: var(--muted-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.features-grid {
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.features-grid li {
+  padding: 11px 12px;
+}
+
+.features-grid strong {
+  font-size: 13px;
+}
+
+.features-grid span {
+  font-size: 11.6px;
+  line-height: 1.55;
+}
+
+.f4 {
+  background: #ffb48a;
+  box-shadow: 0 0 14px rgba(255, 180, 138, 0.45);
+}
+
+.f5 {
+  background: #f7a4b8;
+  box-shadow: 0 0 14px rgba(247, 164, 184, 0.4);
+}
+
+.f6 {
+  background: #9fd0ff;
+  box-shadow: 0 0 14px rgba(159, 208, 255, 0.4);
+}
+
+.brand-note {
+  margin: 16px 0 0;
+  color: var(--muted-2);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+/* ------------------------------------------------------------------ 小屋温馨组件 */
+.warm-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 18px 20px;
+  border: 1px solid rgba(255, 180, 138, 0.18);
+  border-radius: 16px;
+  background: linear-gradient(
+      135deg,
+      rgba(255, 180, 138, 0.1),
+      rgba(247, 164, 184, 0.05) 45%,
+      rgba(183, 165, 255, 0.06)
+    ),
+    rgba(16, 18, 23, 0.5);
+}
+
+.warm-hero::after {
+  content: "";
+  position: absolute;
+  right: -34px;
+  top: -44px;
+  width: 130px;
+  height: 130px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 180, 138, 0.3), transparent 70%);
+  filter: blur(8px);
+  pointer-events: none;
+}
+
+.warm-hero h3 {
+  margin: 0 0 5px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: var(--text);
+}
+
+.warm-hero p {
+  max-width: 60ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 12.6px;
+  line-height: 1.65;
+}
+
+.character-card {
+  display: grid;
+  gap: 11px;
+  padding: 15px 17px;
+  border: 1px solid rgba(255, 180, 138, 0.15);
+  border-radius: 14px;
+  background: rgba(255, 180, 138, 0.035);
+}
+
+.character-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.character-name {
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 560;
+}
+
+.character-time {
+  color: var(--muted-2);
+  font-size: 11px;
+}
+
+.meter {
+  display: grid;
+  gap: 4px;
+}
+
+.meter-row {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 11.4px;
+}
+
+.meter-bar {
+  height: 6px;
+  overflow: hidden;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.meter-bar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ffb48a, #f7a4b8);
+}
+
+.meter.mood .meter-bar i {
+  background: linear-gradient(90deg, #b7a5ff, #7de8d6);
+}
+
+.character-reasons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.reason-chip {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.02);
+  color: var(--muted);
+  font-size: 10.5px;
+}
+
+.care-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.05);
+  color: var(--muted);
+  font-size: 12.4px;
+}
+
+.care-item:last-child {
+  border-bottom: 0;
+}
+
+.care-main {
+  display: grid;
+  gap: 3px;
+}
+
+.care-kind {
+  color: #ffb48a;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.care-meta {
+  color: var(--muted-2);
+  font-size: 10.8px;
+}
+
+.care-item .ghost {
+  flex: none;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+}
+
+.care-empty {
+  color: var(--muted-2);
+  font-size: 12.5px;
+}
+
 /* ------------------------------------------------------------------ 响应式 */
 @media (max-width: 1024px) {
   /* 面板里的 iframe 通常不到 1024px：登录/已登录时收起品牌叙事，
    * 让表单和摘要不用先滚动一大段。首次教程仍保留品牌。 */
-  html[data-view="login"] .brand,
   html[data-view="authed"] .brand {
     display: none;
   }
@@ -1609,6 +1822,10 @@ html[data-view="console"] #console {
 
   .features {
     margin-top: 24px;
+  }
+
+  .features-grid {
+    grid-template-columns: 1fr;
   }
 
   .constellation {
