@@ -439,7 +439,7 @@
     event.preventDefault();
     setStatus(
       status,
-      "本地账户无法自助找回密码。请让管理员执行 /ctm reset-auth 后重新注册。"
+      "账户无法自助找回密码。请让管理员执行 /ctm reset-auth 后重新注册。"
     );
   });
 
