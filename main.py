@@ -19,6 +19,7 @@ import contextlib
 import json
 import time
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -31,6 +32,7 @@ from astrbot.core.agent.message import TextPart
 from .config import PLUGIN_NAME, Config, load_config
 from .ctm import bindings, modes
 from .ctm import character as character_mod
+from .ctm import expression as expression_mod
 from .ctm.adaptive import AdaptiveConfig, AdaptiveDebounce
 from .ctm.aggregation import Aggregator
 from .ctm.archiver import ArchiveJob, Archiver
@@ -60,6 +62,8 @@ DECISION_EXTRA = "ctm_decision"
 LT_RECALL_EXTRA = "ctm_lt_recall"
 #: 本轮角色状态快照（M1），由 `_decision_payload` 合并进 decision_json。
 CHARACTER_EXTRA = "ctm_character"
+#: 本轮表达意图（M3），通过 event extra 暴露给宿主插件。
+EXPRESSION_EXTRA = "ctm_expression"
 
 #: 当前活跃实例。**只给页面 API 用**（重载后路由还指着旧对象，会看到陈旧状态）。
 #: 注意：handler 仍然是类方法，不依赖这个指针（v0.4.0 的坑）。
@@ -638,6 +642,14 @@ class CtmPlugin(Star):
                     session_id=session_id,
                     error=f"character:{exc}",
                 )
+        try:
+            decision = await self._apply_expression(event, decision, session_id)
+        except Exception as exc:  # noqa: BLE001 - 表达意图失败不影响回复
+            log_event(
+                LogCode.EXPRESSION,
+                session_id=session_id,
+                error=str(exc),
+            )
         event.set_extra(DECISION_EXTRA, decision)
         self.diag.turns += 1
         self.diag.decisions += 1
@@ -1314,6 +1326,86 @@ class CtmPlugin(Star):
         self._save_character_state(state)
         self.diag.mark("character_inject")
         return int(remaining) - cost
+
+    # ------------------------------------------------------------------ 表达编排（M3）
+    async def _apply_expression(
+        self,
+        event: AstrMessageEvent,
+        decision: TurnDecision,
+        session_id: str,
+    ) -> TurnDecision:
+        """推导本轮表达意图并挂到决策与事件上（M3）。
+
+        `expression.enabled=false` 时原样返回：不写 extra、不调回调，
+        `TurnDecision.expression` 保持 None（`to_dict()` 不出现该字段）。
+        """
+        if not self.cfg.expression.enabled:
+            return decision
+        state = None
+        try:
+            snapshot = event.get_extra(CHARACTER_EXTRA)
+        except Exception:  # noqa: BLE001
+            snapshot = None
+        if isinstance(snapshot, dict):
+            energy_value = snapshot.get("energy")
+            mood_value = snapshot.get("mood")
+            state = character_mod.CharacterState(
+                persona_key=str(snapshot.get("persona_key") or "default"),
+                energy=(
+                    character_mod.DEFAULT_ENERGY
+                    if energy_value is None
+                    else float(energy_value)
+                ),
+                mood=0.55 if mood_value is None else float(mood_value),
+                updated_at=float(snapshot.get("updated_at") or 0.0),
+                reasons=tuple(
+                    str(item) for item in (snapshot.get("reasons") or [])
+                ),
+            )
+        expression = expression_mod.derive_expression(
+            decision.persona_mode, state
+        )
+        decision = replace(decision, expression=expression)
+        try:
+            event.set_extra(EXPRESSION_EXTRA, expression)
+        except Exception:  # noqa: BLE001
+            pass
+        self.diag.mark("expression")
+        await self._dispatch_expression(expression, decision)
+        return decision
+
+    async def _dispatch_expression(
+        self, expression: dict[str, Any], decision: TurnDecision
+    ) -> None:
+        """把表达意图交给宿主插件（`on_ctm_expression(expression, decision)`）。
+
+        单个宿主异常只记 WARN，不影响其它宿主与主链路。
+        """
+        try:
+            from astrbot.core.star.star import star_map
+        except Exception:  # noqa: BLE001 - 老框架没有宿主钩子就跳过
+            return
+        for meta in list(star_map.values()):
+            star = getattr(meta, "star_cls", None)
+            if star is None or star is self:
+                continue
+            if not getattr(meta, "activated", True):
+                continue
+            handler = getattr(star, "on_ctm_expression", None)
+            if not callable(handler):
+                continue
+            name = str(getattr(meta, "name", "") or "")
+            try:
+                result = handler(expression, decision)
+                if asyncio.iscoroutine(result):
+                    await result
+            except Exception as exc:  # noqa: BLE001
+                log_event(
+                    LogCode.EXPRESSION,
+                    session_id=decision.session_id,
+                    plugin=name,
+                    error=str(exc),
+                )
 
     # ------------------------------------------------------------------ 主动行为（M2）
     def _start_proactive(self) -> None:

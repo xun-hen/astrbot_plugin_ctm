@@ -223,12 +223,12 @@ class ObservabilityConfig:
 
 @dataclass(frozen=True)
 class CharacterConfig:
-    """角色状态层配置（对应 schema.character，v0.9.0 起，默认关闭）。
+    """角色状态层配置（对应 schema.character，v0.9.0 起，默认开启）。
 
     Attributes:
         enabled: 是否启用角色状态层。
         inject: 是否把「角色此刻」段注入 Prompt。
-        energy_decay_per_hour: 清醒时段每小时精力衰减。
+        energy_decay_per_hour: 清醒时段每小时精力衰减（v0.9.0-preview.3 起调慢到 0.02）。
         energy_sleep_recover_per_hour: 睡眠时段每小时精力恢复。
         mood_baseline: 心情回归基线。
         mood_regress_per_hour: 每小时向基线回归速度。
@@ -239,9 +239,9 @@ class CharacterConfig:
         timezone: 计算时段用的时区（来自 basic.timezone，不是独立面板键）。
     """
 
-    enabled: bool = False
+    enabled: bool = True
     inject: bool = True
-    energy_decay_per_hour: float = 0.06
+    energy_decay_per_hour: float = 0.02
     energy_sleep_recover_per_hour: float = 0.18
     mood_baseline: float = 0.55
     mood_regress_per_hour: float = 0.05
@@ -254,7 +254,7 @@ class CharacterConfig:
 
 @dataclass(frozen=True)
 class ProactiveConfig:
-    """主动行为钩子配置（对应 schema.proactive，v0.9.0 起，默认关闭）。
+    """主动行为钩子配置（对应 schema.proactive，v0.9.0 起，默认开启）。
 
     Attributes:
         enabled: 是否启用主动行为。
@@ -273,7 +273,7 @@ class ProactiveConfig:
         timezone: 计算静音时段与每日上限用的时区（来自 basic.timezone）。
     """
 
-    enabled: bool = False
+    enabled: bool = True
     self_send: bool = True
     quiet_hours: str = "23:00-08:00"
     min_silence_hours: int = 8
@@ -287,6 +287,20 @@ class ProactiveConfig:
     callback_plugins: tuple[str, ...] = ()
     scan_interval_minutes: int = 10
     timezone: str = "Asia/Shanghai"
+
+
+@dataclass(frozen=True)
+class ExpressionConfig:
+    """表达编排钩子配置（对应 schema.expression，v0.9.0-preview.3 起，默认开启）。
+
+    只输出「表达意图」（是否分段、是否软化、表情意图），不内置任何 TTS/表情包渲染；
+    宿主插件可注册 `on_ctm_expression(expression, decision)` 接管实际表达。
+
+    Attributes:
+        enabled: 是否启用表达编排（关闭时 TurnDecision.expression 为 None）。
+    """
+
+    enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -306,8 +320,9 @@ class Config:
         adapter: 适配器配置。
         injection: 注入配置。
         observability: 可观测性配置。
-        character: 角色状态层配置（默认关闭）。
-        proactive: 主动行为钩子配置（默认关闭）。
+        character: 角色状态层配置（默认开启）。
+        proactive: 主动行为钩子配置（默认开启）。
+        expression: 表达编排钩子配置（默认开启）。
     """
 
     enabled: bool = True
@@ -322,6 +337,7 @@ class Config:
     longterm: LongTermConfig = field(default_factory=LongTermConfig)
     character: CharacterConfig = field(default_factory=CharacterConfig)
     proactive: ProactiveConfig = field(default_factory=ProactiveConfig)
+    expression: ExpressionConfig = field(default_factory=ExpressionConfig)
 
 
 def _group(raw: dict[str, Any], name: str) -> dict[str, Any]:
@@ -485,6 +501,14 @@ def _load_proactive(raw: dict[str, Any], timezone: str) -> ProactiveConfig:
             raw, "scan_interval_minutes", defaults.scan_interval_minutes, 1, 1440
         ),
         timezone=timezone,
+    )
+
+
+def _load_expression(raw: dict[str, Any]) -> ExpressionConfig:
+    """解析 `expression` 分组；缺键/非法值回退默认。"""
+    defaults = ExpressionConfig()
+    return ExpressionConfig(
+        enabled=_bool(raw, "enabled", defaults.enabled),
     )
 
 
@@ -842,6 +866,7 @@ def load_config(raw: dict[str, Any] | None) -> Config:
         longterm=LongTermConfig.from_dict(_group(raw, "longterm")),
         character=_load_character(_group(raw, "character"), tz_name),
         proactive=_load_proactive(_group(raw, "proactive"), tz_name),
+        expression=_load_expression(_group(raw, "expression")),
     )
     # 仅当两项都还是旧默认值时自动升级到 30/15；面板里改过任一项就不动。
     new_defaults = TopicConfig()

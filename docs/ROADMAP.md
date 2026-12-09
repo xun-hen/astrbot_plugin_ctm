@@ -1,8 +1,8 @@
 # ROADMAP · 陪伴能力增强（v0.9.x）
 
-> 状态：**M0/M1/M2 已实现**（`v0.9.0-preview.2`，schema v4）；M3–M6 仍在规划中。
+> 状态：**M0/M1/M2/M3 已实现**（`v0.9.0-preview.3`，schema v4）；M4–M6 仍在规划中。
 > 依据：`astrbot_plugin_ctm 功能增强报告`（2026-12-03）+ 真机使用数据 + 现有架构评审。
-> 当前基线：`v0.9.0-preview.2`（market `v0.8.6`，schema v4，单测见 `docs/TESTING.md`）。
+> 当前基线：`v0.9.0-preview.3`（market `v0.8.6`，schema v4，单测见 `docs/TESTING.md`）。
 
 ---
 
@@ -13,7 +13,8 @@ CTM 是**对话认知层中间件**：在 `on_llm_request` 单点决定「话题
 
 不变项（任何里程碑都不得破坏）：
 
-1. **可选、默认关闭**：每个新模块一个配置组，`enabled=false` 时行为与当前版本逐字节一致。
+1. **可选、可关闭**：每个新模块一个配置组，`enabled=false` 时行为与旧版逐字节一致。
+   > 例外（用户决定，2026-12-09）：v0.9.0-preview.3 起 M1–M3 三组默认开启；关闭后仍与旧版一致。
 2. **零第三方依赖**：只用标准库 + AstrBot 原生能力。
 3. **记忆/关系数据不变**：新表只增不改，`SCHEMA_VERSION` 只递增。
 4. **自检契约**：`/ctm doctor` 的 6 固定项不增不减；新模块只在启用时追加可选检查项。
@@ -69,7 +70,7 @@ CTM 是**对话认知层中间件**：在 `on_llm_request` 单点决定「话题
 | M0 | 真机运行时验证归零 | — | 无 |
 | M1 | 角色状态层（P1） | `v0.9.0-preview.1` ✅ | M0 |
 | M2 | 主动行为钩子（P1） | `v0.9.0-preview.2` ✅ | M1 |
-| M3 | 表达编排钩子（P2） | `v0.9.0-preview.3` | M1 |
+| M3 | 表达编排钩子（P2） | `v0.9.0-preview.3` ✅ | M1 |
 | M4 | 策略可视化（P2，只读 + 一次性纠正） | `v0.9.1-preview.1` | M1–M3 |
 | M5 | 拓展注册机制（P3） | `v0.9.2-preview.1` | M2/M3 稳定 |
 | M6 | 平台兼容性声明（P3） | `v0.9.3` | M4 |
@@ -136,7 +137,7 @@ CREATE TABLE IF NOT EXISTS character_state (
 
 只增表、不改旧表；迁移幂等，旧库启动自动升级。
 
-### 5.3 配置组 `character`（默认关闭）
+### 5.3 配置组 `character`（v0.9.0-preview.3 起默认开启）
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
@@ -234,7 +235,7 @@ class ProactiveIntent:
 4. 发送失败 → `WARN_PROACTIVE_SEND`，最多重试 1 次，随后 `skipped`；
 5. 页面 `GET /ctm/intents`、`POST /ctm/intents/ack`（仅管理员）。
 
-### 6.6 配置组 `proactive`（默认关闭）
+### 6.6 配置组 `proactive`（v0.9.0-preview.3 起默认开启）
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
@@ -264,10 +265,13 @@ class ProactiveIntent:
 
 ## 7. M3 · 表达编排钩子
 
+> 状态：**已实现于 `v0.9.0-preview.3`**（默认开启，可关闭）。代码：`ctm/expression.py`；
+> 测试：`tests/test_expression.py`。
+
 - `TurnDecision` 增加 `expression: dict | None`：`{segment: bool, soften: bool, emoji_intent: str, reason: str}`；
 - 由 `persona_mode` + 角色状态推导（例：comfort → 软化；playful → 允许表情意图）；
 - 通过 `event.set_extra("ctm_expression", …)` 暴露，可选回调 `on_ctm_expression`；
-- 配置组 `expression.enabled=false`；关闭时字段为 `None`；
+- 配置组 `expression`；关闭时字段为 `None`（v0.9.0-preview.3 起默认开启）；
 - **不内置 TTS/表情包渲染**，只输出意图；
 - 测试：人格模式映射、关闭时 `to_dict()` 无该字段。
 
@@ -350,7 +354,7 @@ class ProactiveIntent:
 v0.8.6             当前市场版
 v0.9.0-preview.1   M1 角色状态层 ✅
 v0.9.0-preview.2   M2 主动行为钩子 ✅
-v0.9.0-preview.3   M3 表达编排钩子
+v0.9.0-preview.3   M3 表达编排钩子 ✅
 v0.9.1-preview.1   M4 策略可视化（只读 + 一次性纠正）
 v0.9.2-preview.1   M5 拓展注册
 v0.9.3             M6 平台兼容性 + 转正式候选

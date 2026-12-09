@@ -59,10 +59,11 @@ class SnapshotPureTest(unittest.TestCase):
         self.assertEqual(baseline, with_new)
         self.assertNotIn("角色此刻", baseline)
 
-    def test_defaults_are_off(self) -> None:
+    def test_new_switches_default_on(self) -> None:
         cfg = load_config({})
-        self.assertFalse(cfg.character.enabled)
-        self.assertFalse(cfg.proactive.enabled)
+        self.assertTrue(cfg.character.enabled)
+        self.assertTrue(cfg.proactive.enabled)
+        self.assertTrue(cfg.expression.enabled)
 
 
 class _FakeContext:
@@ -144,8 +145,8 @@ class SnapshotPluginTest(unittest.IsolatedAsyncioTestCase):
         plugin.store.init()
         return plugin
 
-    async def test_default_config_has_no_character_segment(self) -> None:
-        plugin = self.make()
+    async def test_character_optout_has_no_segment(self) -> None:
+        plugin = self.make(character={"enabled": False})
         try:
             event = _FakeEvent()
             await plugin.on_message(event)

@@ -38,10 +38,12 @@ class TurnDecision:
     judge_source: str = ""
     judge_similarity: float = 0.0
     judge_reason: str = ""
+    #: 表达意图（M3）；`expression.enabled=false` 时为 None，`to_dict()` 不输出该字段。
+    expression: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        """导出为可 JSON 序列化的字典。"""
-        return {
+        """导出为可 JSON 序列化的字典（expression 关闭时不出现）。"""
+        payload = {
             "turn_id": self.turn_id,
             "session_id": self.session_id,
             "topic_action": self.topic_action.value,
@@ -66,6 +68,9 @@ class TurnDecision:
             "judge_similarity": self.judge_similarity,
             "judge_reason": self.judge_reason,
         }
+        if self.expression is not None:
+            payload["expression"] = self.expression
+        return payload
 
 
 class Cognition:

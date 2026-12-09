@@ -42,6 +42,8 @@ class LogCode(str, Enum):
     LONGTERM_RECALL = "INFO_LONGTERM_RECALL"
     #: 角色状态层（M1）：状态演进/注入（INFO，默认关闭时不出现）。
     CHARACTER = "INFO_CHARACTER"
+    #: 表达编排（M3）：宿主回调异常只 WARN，不影响主链路。
+    EXPRESSION = "WARN_EXPRESSION"
     #: 主动行为（M2）：成功投递、宿主接管、发送失败、润色失败。
     PROACTIVE_SENT = "INFO_PROACTIVE_SENT"
     PROACTIVE_SEND = "WARN_PROACTIVE_SEND"

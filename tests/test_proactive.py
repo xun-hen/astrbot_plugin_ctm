@@ -372,7 +372,7 @@ class HelpersTest(unittest.TestCase):
 
     def test_config_defaults_and_parsing(self) -> None:
         default = load_config({}).proactive
-        self.assertFalse(default.enabled)
+        self.assertTrue(default.enabled)
         self.assertTrue(default.self_send)
         self.assertEqual(default.sources, ("promise", "tension"))
 

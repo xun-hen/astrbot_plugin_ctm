@@ -632,14 +632,14 @@
   "character": {
     "description": "角色状态（M1）",
     "type": "object",
-    "hint": "按 persona 维护精力/心情两个慢变量，注入一小段「角色此刻」。默认关闭，关闭时行为与旧版完全一致。",
+    "hint": "按 persona 维护精力/心情两个慢变量，注入一小段「角色此刻」。v0.9.0-preview.3 起默认开启；关闭时行为与旧版完全一致。",
     "obvious_hint": true,
     "items": {
       "enabled": {
         "description": "启用角色状态",
         "type": "bool",
-        "default": false,
-        "hint": "关闭时不读写 character_state、不注入、不写 decision_json 的 character 字段。"
+        "default": true,
+        "hint": "关闭时不读写 character_state、不注入、不写 decision_json 的 character 字段；v0.9.0-preview.3 起默认开启。"
       },
       "inject": {
         "description": "注入「角色此刻」",
@@ -650,8 +650,8 @@
       "energy_decay_per_hour": {
         "description": "清醒每小时精力衰减",
         "type": "float",
-        "default": 0.06,
-        "hint": "只影响后续轮次的状态演进，未发生交互的时间也按小时计。"
+        "default": 0.02,
+        "hint": "只影响后续轮次的状态演进，未发生交互的时间也按小时计；默认 0.02（每小时约 2%），空闲时掉得很慢。"
       },
       "energy_sleep_recover_per_hour": {
         "description": "睡眠每小时精力恢复",
@@ -700,14 +700,14 @@
   "proactive": {
     "description": "主动行为（M2）",
     "type": "object",
-    "hint": "默认关闭。开启后按关系张力/承诺/长期任务生成一句主动问候，只回原会话，硬闸门全部通过才会发送。",
+    "hint": "v0.9.0-preview.3 起默认开启。按关系张力/承诺/长期任务生成一句主动问候，只回原会话，硬闸门全部通过才会发送。",
     "obvious_hint": true,
     "items": {
       "enabled": {
         "description": "启用主动行为",
         "type": "bool",
-        "default": false,
-        "hint": "关闭时不建表、不扫描、不发送；开启后由后台按扫描间隔检查。"
+        "default": true,
+        "hint": "关闭时不建表、不扫描、不发送；v0.9.0-preview.3 起默认开启，开启后由后台按扫描间隔检查。"
       },
       "self_send": {
         "description": "无宿主时自己发送",
@@ -760,8 +760,15 @@
       "sources": {
         "description": "候选来源",
         "type": "list",
-        "default": ["promise", "tension"],
-        "options": ["promise", "tension", "follow_up"],
+        "default": [
+          "promise",
+          "tension"
+        ],
+        "options": [
+          "promise",
+          "tension",
+          "follow_up"
+        ],
         "hint": "promise=未完成承诺；tension=高张力会话；follow_up=长期任务记忆。"
       },
       "polish_provider_id": {
@@ -781,6 +788,20 @@
         "type": "int",
         "default": 10,
         "hint": "后台多久检查一次候选；不会在静音时段或闸门未通过时发送。"
+      }
+    }
+  },
+  "expression": {
+    "description": "表达编排（M3）",
+    "type": "object",
+    "hint": "把人格模式 + 角色状态翻译成表达意图（是否分段/软化/表情意图），只输出意图、不渲染。v0.9.0-preview.3 起默认开启。",
+    "obvious_hint": true,
+    "items": {
+      "enabled": {
+        "description": "启用表达编排",
+        "type": "bool",
+        "default": true,
+        "hint": "关闭时 TurnDecision.expression 为 None，decision_json 不出现该字段；开启后通过 event extra ctm_expression 与宿主回调 on_ctm_expression 暴露。"
       }
     }
   }

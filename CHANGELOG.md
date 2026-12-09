@@ -1,6 +1,31 @@
 # CHANGELOG
 
+## v0.9.0-preview.3（预览版，未发布市场）
+
+### M3 表达编排钩子
+
+按 `docs/ROADMAP.md` §7 实现：只输出「表达意图」，不内置 TTS / 表情包 / 分段发送。
+
+- `TurnDecision` 增加 `expression: dict | None`（`segment` / `soften` / `emoji_intent` / `reason`）；
+  关闭时保持 `None`，`to_dict()` 不输出该字段。
+- 新增 `ctm/expression.py`：由 persona 模式 + 角色状态推导——`comfort` → 软化并建议分段、
+  `playful` → 允许表情意图、`serious` → 收敛；精力低（<0.4）建议分段、心情低（<0.4）建议软化。
+- 通过 `event.set_extra("ctm_expression", …)` 暴露；宿主插件可注册
+  `on_ctm_expression(expression, decision)` 接管实际表达，单个宿主异常只记 `WARN_EXPRESSION`。
+- 新增配置组 `expression`（默认开启，可关闭）。
+
+### 默认策略调整（按用户要求）
+
+- `character.enabled`、`proactive.enabled`、`expression.enabled` 默认改为 **开启**；
+  仍可在面板关闭，关闭时行为与旧版一致。
+- `character.energy_decay_per_hour` 由 `0.06` 调慢到 **`0.02`**：空闲时每小时只掉约 2% 精力，
+  睡眠恢复与深夜惩罚不变。
+- 新增 `tests/test_expression.py`（映射、开关、宿主回调容错）；全量单测从 283 增至 297。
+
+---
+
 ## v0.9.0-preview.2（预览版，未发布市场）
+
 
 ### M2 主动行为钩子（默认关闭）
 

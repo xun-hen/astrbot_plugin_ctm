@@ -164,7 +164,8 @@ class SegmentTest(unittest.TestCase):
 class ConfigTest(unittest.TestCase):
     def test_character_defaults_and_parsing(self) -> None:
         default = load_config({}).character
-        self.assertFalse(default.enabled)
+        self.assertTrue(default.enabled)
+        self.assertAlmostEqual(default.energy_decay_per_hour, 0.02)
         self.assertTrue(default.inject)
         self.assertEqual(default.max_inject_chars, 60)
         self.assertEqual(default.sleep_start, "23:30")
