@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import json
 import time
 from collections import deque
@@ -33,6 +34,7 @@ from .config import PLUGIN_NAME, Config, load_config
 from .ctm import bindings, modes
 from .ctm import character as character_mod
 from .ctm import expression as expression_mod
+from .ctm.overrides import JudgeOverride
 from .ctm.adaptive import AdaptiveConfig, AdaptiveDebounce
 from .ctm.aggregation import Aggregator
 from .ctm.archiver import ArchiveJob, Archiver
@@ -114,6 +116,8 @@ class CtmPlugin(Star):
         configure(self._emit_log)
 
         self.store = Store(self._resolve_db_path())
+        # M4 一次性判定纠正：读写 plugin_meta，take() 原子消费。
+        self.judge_override = JudgeOverride(self.store)
         self.perception = Perception(self.cfg.topic)
         self.topic_sm = TopicStateMachine(self.store, self.cfg.topic)
         self.memory = MemoryStore(self.store, self.cfg.memory)
@@ -591,14 +595,37 @@ class CtmPlugin(Star):
                 verdict = None
         debug = self.cfg.topic.debug_mode
         switched = False
+        # M4 一次性判定纠正：take() 原子消费，只影响本轮；auto 不会跳过冷却。
+        overridden_action: TopicAction | None = None
+        try:
+            forced = self.judge_override.take(session_id)
+        except Exception as exc:  # noqa: BLE001 - 覆盖失败不影响主链路
+            forced = None
+            log_event(LogCode.OVERRIDE, session_id=session_id, error=str(exc))
+        if forced:
+            try:
+                overridden_action = TopicAction(str(forced))
+            except ValueError:
+                overridden_action = None
+            if overridden_action is not None:
+                log_event(
+                    LogCode.OVERRIDE,
+                    session_id=session_id,
+                    action=overridden_action.value,
+                )
         try:
             decision = self.cognition.decide(
-                signal, state, candidates, relationship, verdict=verdict
+                signal,
+                state,
+                candidates,
+                relationship,
+                verdict=verdict,
+                forced_action=overridden_action,
             )
         except Exception as exc:  # noqa: BLE001
             log_event(LogCode.STORE_ERROR, session_id=session_id, error=str(exc))
             return
-        if modes.should_auto_switch(
+        if overridden_action is None and modes.should_auto_switch(
             self.cfg.topic.mode,
             verdict,
             self.cfg.topic.auto_threshold,
@@ -667,6 +694,21 @@ class CtmPlugin(Star):
         self.diag.recall_items += len(decision.recall_items)
         self.diag.dropped_items += len(decision.dropped_items)
         self.diag.injected_tokens += decision.estimated_tokens
+        # 短期召回可观测（2026-12-08 报告问题 3）：与长期召回共用同一套字段口径。
+        if decision.recall_items or decision.dropped_items:
+            log_event(
+                LogCode.RECALL,
+                session_id=session_id,
+                turn_id=decision.turn_id,
+                kept=[
+                    f"{item.memory_id}:{item.memory_type.value}"
+                    for item in decision.recall_items
+                ],
+                scores=[round(item.score, 3) for item in decision.recall_items],
+                usage=[round(item.usage, 3) for item in decision.recall_items],
+                dropped=len(decision.dropped_items),
+                tokens=decision.estimated_tokens,
+            )
         log_event(
             LogCode.DECISION,
             session_id=session_id,
@@ -1171,6 +1213,7 @@ class CtmPlugin(Star):
         if self.lt is None:
             return 0
         group_id = str(event.get_group_id() or "")
+        query = (req.prompt or event.message_str or "").strip()
         try:
             text = await self.lt.recall(
                 session_id=event.unified_msg_origin,
@@ -1178,14 +1221,41 @@ class CtmPlugin(Star):
                 sender_id=event.get_sender_id(),
                 group_id=group_id,
                 is_group=bool(group_id),
-                query=(req.prompt or event.message_str or "").strip(),
+                query=query,
                 max_tokens=max_tokens,
             )
         except Exception:  # noqa: BLE001
             return 0
+        # 2026-12-08 报告问题 3：召回必须可观测——命中数、注入条目 id/分数/usage、
+        # 是否被预算裁剪、query 哈希（不落原文）全部进一条结构化日志。
+        detail = getattr(self.lt, "last_recall", None) or {}
         if not text:
+            try:
+                log_event(
+                    LogCode.LONGTERM_RECALL,
+                    session_id=event.unified_msg_origin,
+                    hits=int(detail.get("hits") or 0),
+                    injected=0,
+                    cut=int(detail.get("cut") or 0),
+                    query_sha=hashlib.sha1(
+                        query.encode("utf-8", "ignore")
+                    ).hexdigest()[:8],
+                )
+            except Exception:  # noqa: BLE001
+                pass
             return 0
-        stats = {"chars": len(text), "tokens": max(1, len(text) // 4)}
+        stats = {
+            "chars": len(text),
+            "tokens": max(1, len(text) // 4),
+            "hits": int(detail.get("hits") or 0),
+            "injected": int(detail.get("injected") or 0),
+            "ids": list(detail.get("ids") or []),
+            "scores": list(detail.get("scores") or []),
+            "usage": list(detail.get("usage") or []),
+            "cut": int(detail.get("cut") or 0),
+            "explored": bool(detail.get("explored")),
+            "query_sha": hashlib.sha1(query.encode("utf-8", "ignore")).hexdigest()[:8],
+        }
         try:
             event.set_extra(LT_RECALL_EXTRA, stats)
             self.diag.mark("lt_recall")
@@ -1196,6 +1266,14 @@ class CtmPlugin(Star):
                 session_id=event.unified_msg_origin,
                 chars=stats["chars"],
                 tokens=stats["tokens"],
+                hits=stats["hits"],
+                injected=stats["injected"],
+                ids=stats["ids"],
+                scores=stats["scores"],
+                usage=stats["usage"],
+                cut=stats["cut"],
+                explored=stats["explored"],
+                query_sha=stats["query_sha"],
             )
         except Exception:  # noqa: BLE001 - 统计失败不影响注入
             pass
@@ -1462,19 +1540,53 @@ class CtmPlugin(Star):
                 )
 
     async def _send_proactive(self, session_id: str, text: str) -> bool:
-        """CTM 自发送：只回原会话（`context.send_message`）。"""
+        """CTM 自发送：只回原会话（`context.send_message`）。
+
+        2026-12-08 报告 4.1：proactive 串到别的通道时，先看这条日志里的
+        `session_id` / `platform` 是不是原会话——发送目标永远只来自意图行，
+        不允许回退到"首个可用通道"。
+        """
+        platform = session_id.split(":", 1)[0] if session_id else ""
+        if not session_id or session_id.count(":") < 1 or not platform:
+            log_event(
+                LogCode.PROACTIVE_SEND,
+                session_id=session_id or "-",
+                platform=platform,
+                error="invalid_session",
+            )
+            return False
         try:
             from astrbot.api.event import MessageChain
             from astrbot.api.message_components import Plain
 
-            return bool(
+            ok = bool(
                 await self.context.send_message(
                     session_id, MessageChain([Plain(text)])
                 )
             )
         except Exception as exc:  # noqa: BLE001
-            log_event(LogCode.PROACTIVE_SEND, session_id=session_id, error=str(exc))
+            log_event(
+                LogCode.PROACTIVE_SEND,
+                session_id=session_id,
+                platform=platform,
+                error=str(exc),
+            )
             return False
+        if ok:
+            log_event(
+                LogCode.PROACTIVE_SENT,
+                session_id=session_id,
+                platform=platform,
+                chars=len(text),
+            )
+        else:
+            log_event(
+                LogCode.PROACTIVE_SEND,
+                session_id=session_id,
+                platform=platform,
+                error="no_platform",
+            )
+        return ok
 
     async def _dispatch_proactive(self, intent: Any) -> bool:
         """把意图交给宿主插件（`on_ctm_proactive_intent`）；异常交给管理器降级。"""
@@ -1555,6 +1667,21 @@ class CtmPlugin(Star):
             snapshot = None
         if isinstance(snapshot, dict):
             payload["character"] = snapshot
+        # M4 张力时间序列（/relation）：把本轮关系快照一起落库，
+        # 历史行没有该字段时页面按空点处理。
+        relationship = decision.relationship
+        if relationship is not None:
+            payload["relationship"] = {
+                "intimacy": round(float(relationship.intimacy), 3),
+                "tension": round(float(relationship.tension), 3),
+                "pending": len(
+                    [
+                        item
+                        for item in relationship.pending_promises
+                        if isinstance(item, dict) and not item.get("done")
+                    ]
+                ),
+            }
         return payload
 
     def _observe_longterm(self, event: AstrMessageEvent, response_text: str) -> None:

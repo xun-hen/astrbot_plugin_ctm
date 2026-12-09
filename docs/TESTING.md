@@ -1,7 +1,7 @@
 # 测试流程手册（CTM）
 
 > 目标：**任何一层改动都能用同一套流程验证**，避免"改了没测 / 测了没验真机 / 验了没看数据"。
-> 对应插件 **v0.9.0-preview.3**（`preview` 分支；市场版是 v0.8.6，HEAD 见 `git log`）。
+> 对应插件 **v0.9.0-preview.4**（`preview` 分支；市场版是 v0.8.6，HEAD 见 `git log`）。
 > 关联文档：[README.md](../README.md)、[排障手册](TROUBLESHOOTING.md)、[设计说明](DESIGN.md)、
 > [能力路线图](ROADMAP.md)、[tests/README.md](../tests/README.md)。
 
@@ -44,7 +44,7 @@ APP="C:/Users/Administrator/AppData/Local/AstrBot/backend/app"
 | --- | --- | --- | --- |
 | Python | 3.12.12（AstrBot 自带） | 同 | 只用标准库，零第三方依赖 |
 | AstrBot | **4.26.5** | **4.29.4** | `astrbot_version: ">=4.26"` |
-| 插件版本 | v0.9.0-preview.3（preview） | v0.8.6（市场） | 发版必须 bump `metadata.yaml` |
+| 插件版本 | v0.9.0-preview.4（preview） | v0.8.6（市场） | 发版必须 bump `metadata.yaml` |
 | DB schema | `user_version=2` | 同（迁移自动） | v0.6.1 起有 `plugin_meta` 表 |
 
 ### 1.3 凭据（**绝不进仓库**）
@@ -84,7 +84,7 @@ cd "$CTM"
 PYTHONPATH="$WS;$APP" "$PY" -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：`Ran 297 tests in ... OK`（0 skipped）。
+**期望**：`Ran 317 tests in ... OK`（0 skipped）。
 
 ### 3.2 纯标准库子集（无 AstrBot 时，CI 用）
 
@@ -93,7 +93,7 @@ cd "$CTM"
 PYTHONPATH="$WS" "$PY" -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：`Ran 297 tests ... OK (skipped=31)`。条件跳过的是需要 AstrBot 的接线/注入用例，
+**期望**：`Ran 317 tests ... OK (skipped=32)`。条件跳过的是需要 AstrBot 的接线/注入用例，
 适合放进 CI 守回归。
 
 ### 3.3 用例分组（改哪块跑哪块）
@@ -125,6 +125,8 @@ PYTHONPATH="$WS" "$PY" -m unittest tests.test_archiver_summary -v    # 摘要链
 | `test_proactive.py` | M2 主动行为：9 道闸门、去重、宿主异常降级、无平台调用、24h 模拟 |
 | `test_injection_snapshot.py` | 回归护栏：新开关关闭时注入逐字节不变；开启时角色段独立注入 |
 | `test_expression.py` | M3 表达编排：人格映射、角色状态修正、开关语义、宿主回调容错 |
+| `test_recall_bugfix.py` | 12-08 报告：近重复/usage/探索位、槽位取最新、召回统计、标题回填幂等 |
+| `test_strategies.py` | M4：来源/分桶统计、张力序列、覆盖 TTL/单次/并发/审计 |
 
 ### 3.4 真机单测（M0 验收口径）
 
@@ -137,10 +139,10 @@ cd /vol1/@appdata/astrbot/data/plugins/astrbot_plugin_ctm
 env -u PYTHONPATH PYTHONIOENCODING=utf-8   /vol1/@apphome/astrbot/penv/bin/python3 -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：`Ran 297 tests ... OK (skipped=0)`。
+**期望**：`Ran 317 tests ... OK (skipped=0)`。
 
-> 2026-12-09 实测：`v0.9.0-preview.3` 全量 `Ran 297 tests ... OK`（0 skipped）。
-> 历史：v0.8.6 = 235 项、v0.9.0-preview.2 = 283 项。若出现 skip，`skipUnless` 只会因为
+> 2026-12-09 实测：`v0.9.0-preview.4` 全量 `Ran 317 tests ... OK`（0 skipped）。
+> 历史：v0.8.6 = 235 项、preview.2 = 283 项、preview.3 = 297 项。若出现 skip，`skipUnless` 只会因为
 > `import astrbot` 失败，先确认用的是 `penv/bin/python3` 且工作目录是插件目录。
 
 ### 3.5 定位失败

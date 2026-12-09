@@ -17,6 +17,8 @@ from astrbot.api import logger
 from ..config import PLUGIN_NAME
 from . import selfcheck
 from . import character as character_mod
+from . import strategies
+from .overrides import VALID_ACTIONS
 
 try:  # 老版本没有页面 API 时整体降级
     from astrbot.api.web import error_response, json_response, request
@@ -398,6 +400,72 @@ class PageApi:
         plugin.store.update_proactive_status(intent_id, "acked")
         return json_response({"status": "acked"})
 
+    # ------------------------------------------------------------------ M4 策略可视化
+    async def api_strategies(self) -> Any:
+        """判定来源分布 / 相似度分桶 / 最近原因链（只读）。"""
+        plugin = self.plugin
+        try:
+            rows = plugin.store.recent_turn_logs(200)
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"strategies read failed: {exc}", status_code=500)
+        data = strategies.summarize_strategies(rows)
+        try:
+            data["override_audit"] = plugin.judge_override.audit(10)
+        except Exception:  # noqa: BLE001
+            data["override_audit"] = []
+        data["expression_enabled"] = bool(
+            getattr(plugin.cfg.expression, "enabled", False)
+        )
+        data["character_enabled"] = bool(
+            getattr(plugin.cfg.character, "enabled", False)
+        )
+        return json_response(data)
+
+    async def api_relation(self) -> Any:
+        """关系张力时间序列（来自 turn_logs.decision_json.relationship）。"""
+        try:
+            limit = parse_limit(request.query.get("limit"))
+        except ValueError as exc:
+            return error_response(str(exc), status_code=400)
+        session = str(request.query.get("session") or "")
+        try:
+            rows = self.plugin.store.recent_turn_logs(200)
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"relation read failed: {exc}", status_code=500)
+        return json_response(
+            {
+                "session": session,
+                "items": strategies.relation_series(
+                    rows, session_id=session, limit=limit
+                ),
+            }
+        )
+
+    async def api_judge_override(self) -> Any:
+        """一次性覆盖下一轮判定（写操作，10 分钟 TTL，用掉即删）。
+
+        路由挂在 AstrBot 插件页面 bridge 下，只有已登录的面板会话能调到；
+        插件层不再区分普通用户/管理员（与既有写路由一致）。
+        """
+        body = await _read_body()
+        session_id = _as_id(body.get("session_id"))
+        action = _as_id(body.get("action")).lower()
+        if not session_id:
+            return error_response("session_id required", status_code=400)
+        if action not in VALID_ACTIONS:
+            return error_response(
+                f"action must be one of {list(VALID_ACTIONS)}", status_code=400
+            )
+        try:
+            entry = self.plugin.judge_override.set(
+                session_id, action, actor="page"
+            )
+        except ValueError as exc:
+            return error_response(str(exc), status_code=400)
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"override failed: {exc}", status_code=500)
+        return json_response(entry)
+
     async def api_health(self) -> Any:
         """健康检查。"""
         plugin = self.plugin
@@ -427,6 +495,9 @@ ROUTES = (
     ("/{plugin}/character", "api_character", ("GET",), "Character state (M1)"),
     ("/{plugin}/intents", "api_intents", ("GET",), "Proactive intents (M2)"),
     ("/{plugin}/intents/ack", "api_intents_ack", ("POST",), "Ack proactive intent"),
+    ("/{plugin}/strategies", "api_strategies", ("GET",), "Judge strategy stats (M4)"),
+    ("/{plugin}/relation", "api_relation", ("GET",), "Tension series (M4)"),
+    ("/{plugin}/judge/override", "api_judge_override", ("POST",), "One-shot judge override (M4)"),
     ("/{plugin}/health", "api_health", ("GET",), "Health"),
     ("/{plugin}/selfcheck", "api_selfcheck", ("GET",), "Self check"),
     # 写操作（页面从 bridge 的 apiPost 调用）

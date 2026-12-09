@@ -246,6 +246,8 @@ class LongTermMemory:
         self._closed = False
         self._turns: dict[str, int] = {}
         self._calls: dict[str, deque[float]] = {}
+        #: 最近一次召回的可观测快照（供插件层写结构化日志；无命中时为 None）。
+        self.last_recall: dict[str, Any] | None = None
 
     # ------------------------------------------------------------------ lifecycle
     async def start(self) -> None:
@@ -354,7 +356,27 @@ class LongTermMemory:
             return None
         result = Retriever(cfg).select(rows, query=query, now=now)
         if result.empty:
+            self.last_recall = {
+                "hits": result.hits,
+                "injected": 0,
+                "ids": [],
+                "scores": [],
+                "usage": [],
+                "cut": 0,
+                "dropped": result.dropped[:10],
+                "explored": False,
+            }
             return None
+        self.last_recall = {
+            "hits": result.hits,
+            "injected": len(result.rows),
+            "ids": [str(row.get("id") or "")[:8] for row in result.rows],
+            "scores": result.scores,
+            "usage": [int(row.get("use_count") or 0) for row in result.rows],
+            "cut": 1 if result.dropped else 0,
+            "dropped": result.dropped[:10],
+            "explored": bool(result.explored),
+        }
         self.store.touch([str(row["id"]) for row in result.rows])
         return result.text
 

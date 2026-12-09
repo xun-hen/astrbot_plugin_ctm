@@ -1,9 +1,9 @@
 # 与你的记忆相伴（Cognitive Turn Manager）
 
-> **状态：v0.9.0-preview.3（预览版，未上市场）**。市场/默认分支装到的是 `v0.8.6` 正式版；
+> **状态：v0.9.0-preview.4（预览版，未上市场）**。市场/默认分支装到的是 `v0.8.6` 正式版；
 > 本分支在市场版之上新增 **角色状态层（M1）**、**主动行为钩子（M2）**、**表达编排钩子（M3）**
 > （v0.9.0-preview.3 起默认开启，可在面板关闭），并保留多图聚合、记忆召回衰减/门控、
-> 长期记忆槽位与指令残句清理。
+> 长期记忆槽位与指令残句清理；v0.9.0-preview.4 起提供策略可视化与一次性判定纠正。
 > 长期记忆（跨会话抽取 / 召回 / 管理）、话题软边界、关系状态与异步归档已实现；
 > `on_message → on_llm_request → on_llm_response` 全链路可用，默认配置即可工作，核心零第三方依赖，
 > 预览版装法见下方「预览版」章节。
@@ -33,6 +33,7 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 | 角色状态（M1，预览版） | 按 persona 维护精力/心情两个慢变量，派生的时段（深夜/清晨/午休），每轮注入一小段「角色此刻」；默认开启，精力空闲衰减 2%/小时 |
 | 主动行为（M2，预览版） | 张力/未完成承诺/长期任务 → 一句主动问候；静默 8h、每日 ≤1 条、静音时段、精力门等硬闸门，只回原会话；默认开启 |
 | 表达编排（M3，预览版） | 人格模式 + 角色状态 → 表达意图（分段 / 软化 / 表情意图），经 `ctm_expression` 与回调暴露，不内置渲染；默认开启 |
+| 策略可视化（M4，预览版） | `GET /strategies`、`GET /relation`、`GET /character` 只读；页面「策略」分区；`POST /judge/override` 一次性纠正（10 分钟 TTL） |
 | 可管理 | `/ctm` 命令 + `memory_search / memory_save / memory_forget` 工具 |
 | 自检 | `/ctm doctor` + 状态页红条：白名单 / handler 绑定 / 入口心跳 / DB / 版本一屏看清 |
 | 可回退 | `basic.enabled=false` 完全停用；长期记忆可单独关闭 |
@@ -45,7 +46,7 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 
 要求 AstrBot `>= 4.26`，Python 3.10+。
 
-### 预览版（v0.9.0-preview.3）安装
+### 预览版（v0.9.0-preview.4）安装
 
 > 市场版 `v0.8.6` 已把 preview.1–.6 的内容转正。后续修复继续在 **`preview` 分支** 迭代
 > （未发布市场），需要尝鲜按下面的方式装；从市场或裸仓库地址装到的就是 `v0.8.6`。
@@ -69,9 +70,9 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
   装到的是**市场稳定版 `v0.8.6`**。
 - 不要用 `POST /api/v1/plugins/{id}/update` 升级预览版：不带 `download_url` 时它拉默认分支 `main`，
   等于把已装的预览版降回稳定版。
-- 预览版用 semver 预发布号：`v0.9.0-preview.3` **低于**将来的 `v0.9.0`、**高于**市场版 `v0.8.6`。
+- 预览版用 semver 预发布号：`v0.9.0-preview.4` **低于**将来的 `v0.9.0`、**高于**市场版 `v0.8.6`。
   所以装预览版不会被市场 `0.8.6` 覆盖升级，将来正式版也能正常提示升级。
-- 本预览版在市场版基础上新增角色状态层、主动行为钩子与表达编排钩子（v0.9.0-preview.3 起默认开启，可在面板关闭）；
+- 本预览版在市场版基础上新增角色状态层、主动行为钩子、表达编排钩子与策略可视化（前三组 v0.9.0-preview.3 起默认开启，可在面板关闭）；
   完整改动见 `CHANGELOG.md` 顶部。
 
 ## 配置要点
@@ -116,6 +117,7 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
 | `proactive.min_silence_hours` | `8` | 用户沉默多久才考虑主动 |
 | `proactive.daily_cap` | `1` | 每会话每日主动上限 |
 | `proactive.sources` | `["promise","tension"]` | 候选来源：promise / tension / follow_up |
+| `proactive.allowed_platforms` | `[]` | 允许主动投递的平台（空=全部）；只想 webchat 主动时填 `["webchat"]` |
 
 敏感内容（密码、密钥、证件号、银行卡号）默认拒绝写入长期记忆。
 

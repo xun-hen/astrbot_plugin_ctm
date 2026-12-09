@@ -1,8 +1,8 @@
 # ROADMAP · 陪伴能力增强（v0.9.x）
 
-> 状态：**M0/M1/M2/M3 已实现**（`v0.9.0-preview.3`，schema v4）；M4–M6 仍在规划中。
+> 状态：**M0–M4 已实现**（`v0.9.0-preview.4`，schema v4）；M5–M6 仍在规划中。
 > 依据：`astrbot_plugin_ctm 功能增强报告`（2026-12-03）+ 真机使用数据 + 现有架构评审。
-> 当前基线：`v0.9.0-preview.3`（market `v0.8.6`，schema v4，单测见 `docs/TESTING.md`）。
+> 当前基线：`v0.9.0-preview.4`（market `v0.8.6`，schema v4，单测见 `docs/TESTING.md`）。
 
 ---
 
@@ -71,7 +71,7 @@ CTM 是**对话认知层中间件**：在 `on_llm_request` 单点决定「话题
 | M1 | 角色状态层（P1） | `v0.9.0-preview.1` ✅ | M0 |
 | M2 | 主动行为钩子（P1） | `v0.9.0-preview.2` ✅ | M1 |
 | M3 | 表达编排钩子（P2） | `v0.9.0-preview.3` ✅ | M1 |
-| M4 | 策略可视化（P2，只读 + 一次性纠正） | `v0.9.1-preview.1` | M1–M3 |
+| M4 | 策略可视化（P2，只读 + 一次性纠正） | `v0.9.0-preview.4` ✅ | M1–M3 |
 | M5 | 拓展注册机制（P3） | `v0.9.2-preview.1` | M2/M3 稳定 |
 | M6 | 平台兼容性声明（P3） | `v0.9.3` | M4 |
 
@@ -279,6 +279,9 @@ class ProactiveIntent:
 
 ## 8. M4 · 策略可视化（只读 + 一次性纠正）
 
+> 状态：**已实现于 `v0.9.0-preview.4`**。代码：`ctm/strategies.py`、`ctm/overrides.py`；
+> 测试：`tests/test_strategies.py`；页面「同行空间」新增「策略」分区。
+
 只读接口：
 
 | 路由 | 内容 |
@@ -355,7 +358,7 @@ v0.8.6             当前市场版
 v0.9.0-preview.1   M1 角色状态层 ✅
 v0.9.0-preview.2   M2 主动行为钩子 ✅
 v0.9.0-preview.3   M3 表达编排钩子 ✅
-v0.9.1-preview.1   M4 策略可视化（只读 + 一次性纠正）
+v0.9.0-preview.4   M4 策略可视化（只读 + 一次性纠正）✅
 v0.9.2-preview.1   M5 拓展注册
 v0.9.3             M6 平台兼容性 + 转正式候选
 ```

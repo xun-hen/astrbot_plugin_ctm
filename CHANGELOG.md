@@ -1,6 +1,36 @@
 # CHANGELOG
 
+## v0.9.0-preview.4（预览版，未发布市场）
+
+### M4 策略可视化
+
+按 `docs/ROADMAP.md` §8 实现，页面「同行空间」新增只读「策略」分区。
+
+- 新增 `ctm/strategies.py`：判定来源/结论分布、相似度分桶、最近原因链（含 character/expression 快照）、
+  张力时间序列（`decision_json.relationship`）。
+- 新增 `GET /strategies`、`GET /relation`；`GET /character` 沿用 M1。
+- 新增唯一写接口 `POST /judge/override`：`{session_id, action}`，10 分钟 TTL、用掉即删、
+  并发只生效一次（`Store.take_meta` 原子消费）、写审计（最近 20 条）；
+  只覆盖下一轮判定，不跳过 `auto` 冷却，不做人格锁定。
+- `decision_json` 增加 `relationship` 快照，供 `/relation` 与审计使用。
+
+### 2026-12-08 问题报告修复
+
+- **召回可观测（问题 3）**：新增 `INFO_RECALL`（短期）与扩展 `INFO_LONGTERM_RECALL`
+  （hits / 注入 id / score / usage / cut / explored / query_sha），回答"这一轮到底召回了什么"。
+- **注入同质化（问题 1）**：长期记忆增加字符 2-gram 近重复过滤（Overlap ≥ 0.82）、
+  usage 负反馈（反复注入轻微降权）、以及"全部入选者都被用过时换入一条未使用候选"的探索位。
+- **版本事实冲突（问题 2）**：同槽位只召回 `updated_at` 最新的一条；抽取提示词收紧
+  `slot_key`（版本/模型/配置值等可替换属性必须给稳定槽位）。
+- **proactive 串通道（问题 4.1）**：新增 `proactive.allowed_platforms` 平台白名单；
+  自发送日志带 `session_id`/`platform`，拒绝非法 session，不再回退到"首个可用通道"。
+- **标题回填（问题 5）**：补回归测试锁定幂等（第二次启动不再重写）。
+- 新增测试 `tests/test_recall_bugfix.py`、`tests/test_strategies.py`；全量 317 项。
+
+---
+
 ## v0.9.0-preview.3（预览版，未发布市场）
+
 
 ### M3 表达编排钩子
 

@@ -788,6 +788,12 @@
         "type": "int",
         "default": 10,
         "hint": "后台多久检查一次候选；不会在静音时段或闸门未通过时发送。"
+      },
+      "allowed_platforms": {
+        "description": "允许主动投递的平台",
+        "type": "list",
+        "default": [],
+        "hint": "留空表示所有平台；只想让 webchat 主动时填 [\"webchat\"]，避免串到 QQ/微信。"
       }
     }
   },

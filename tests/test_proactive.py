@@ -167,6 +167,31 @@ class GateTest(unittest.TestCase):
         )
         self.assertEqual(self.gate(), (False, "disabled"))
 
+    def test_platform_filtered(self) -> None:
+        self.manager = pa.ProactiveManager(
+            self.store,
+            None,
+            make_cfg(allowed_platforms=("webchat",)),
+            clock=lambda: self.now,
+        )
+        self.assertEqual(
+            self.gate(candidate(session_id="qq:FriendMessage:1")),
+            (False, "platform_filtered"),
+        )
+
+    def test_platform_allowed(self) -> None:
+        self.manager = pa.ProactiveManager(
+            self.store,
+            None,
+            make_cfg(allowed_platforms=("webchat",)),
+            clock=lambda: self.now,
+        )
+        self.store.sessions["webchat:FriendMessage:1"] = self.now - 9 * 3600
+        self.assertEqual(
+            self.gate(candidate(session_id="webchat:FriendMessage:1")),
+            (True, "ok"),
+        )
+
     def test_quiet_hours(self) -> None:
         now = ts(2026, 12, 5, 2, 0)
         self.now = now
@@ -383,6 +408,7 @@ class HelpersTest(unittest.TestCase):
                     "daily_cap": 99,
                     "sources": ["tension", "bogus"],
                     "min_silence_hours": -3,
+                    "allowed_platforms": ["webchat"],
                 }
             }
         ).proactive
@@ -390,6 +416,7 @@ class HelpersTest(unittest.TestCase):
         self.assertEqual(parsed.daily_cap, 10)  # clamp
         self.assertEqual(parsed.sources, ("tension",))
         self.assertEqual(parsed.min_silence_hours, 0)  # clamp
+        self.assertEqual(parsed.allowed_platforms, ("webchat",))
 
 
 class StoreIntentTest(unittest.TestCase):

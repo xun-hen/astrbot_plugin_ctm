@@ -40,10 +40,14 @@ class LogCode(str, Enum):
     AGGREGATION_MERGED = "INFO_AGGREGATION_MERGED"
     #: 长期记忆召回（条数/字符数/预估 token/记忆 id），用于回答"到底注入了什么"。
     LONGTERM_RECALL = "INFO_LONGTERM_RECALL"
+    #: 短期记忆召回（条目 id/分数/丢弃数），与 LONGTERM_RECALL 一起构成召回可观测。
+    RECALL = "INFO_RECALL"
     #: 角色状态层（M1）：状态演进/注入（INFO，默认关闭时不出现）。
     CHARACTER = "INFO_CHARACTER"
     #: 表达编排（M3）：宿主回调异常只 WARN，不影响主链路。
     EXPRESSION = "WARN_EXPRESSION"
+    #: 一次性判定纠正（M4）：设置/使用/过期（审计与日志同源）。
+    OVERRIDE = "INFO_OVERRIDE"
     #: 主动行为（M2）：成功投递、宿主接管、发送失败、润色失败。
     PROACTIVE_SENT = "INFO_PROACTIVE_SENT"
     PROACTIVE_SEND = "WARN_PROACTIVE_SEND"

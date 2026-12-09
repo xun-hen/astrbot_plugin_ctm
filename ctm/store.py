@@ -1104,6 +1104,23 @@ class Store:
             )
             conn.commit()
 
+    def take_meta(self, key: str) -> Any:
+        """原子地取出并删除一条元数据（一次性覆盖的并发安全实现）。
+
+        读取与删除在同一个 `_lock` 临界区里完成，多个并发请求只有一个能拿到值
+        （M4「一次性判定纠正」的并发点击只生效一次）。
+        """
+        with self._lock:
+            conn = self._require()
+            row = conn.execute(
+                "SELECT value FROM plugin_meta WHERE key = ?", (key,)
+            ).fetchone()
+            if row is None:
+                return None
+            conn.execute("DELETE FROM plugin_meta WHERE key = ?", (key,))
+            conn.commit()
+        return loads(row["value"], None)
+
     # ------------------------------------------------------------------ internals
     def _row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         """把 Row 转成 dict。"""

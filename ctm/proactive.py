@@ -277,6 +277,11 @@ class ProactiveManager:
         cfg = self._cfg
         if not cfg.enabled:
             return False, "disabled"
+        # 平台白名单（2026-12-08 报告 4.1）：只允许指定通道主动，避免 webchat 的
+        # 意图被发到 QQ/微信等其它通道（session 前缀就是平台名）。
+        platform = candidate.session_id.split(":", 1)[0] if candidate.session_id else ""
+        if cfg.allowed_platforms and platform not in cfg.allowed_platforms:
+            return False, "platform_filtered"
         if in_quiet_hours(now, cfg.quiet_hours, cfg.timezone):
             return False, "quiet_hours"
         last_active = float(self._store.session_last_active(candidate.session_id) or 0.0)

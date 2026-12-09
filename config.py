@@ -270,6 +270,7 @@ class ProactiveConfig:
         polish_provider_id: 可选润色模型；空=不润色。
         callback_plugins: 允许接管的宿主插件名；空=任意注册了钩子的插件。
         scan_interval_minutes: 后台扫描间隔（分钟）。
+        allowed_platforms: 允许主动投递的平台名（空=全部）；用于避免串通道。
         timezone: 计算静音时段与每日上限用的时区（来自 basic.timezone）。
     """
 
@@ -286,6 +287,7 @@ class ProactiveConfig:
     polish_provider_id: str = ""
     callback_plugins: tuple[str, ...] = ()
     scan_interval_minutes: int = 10
+    allowed_platforms: tuple[str, ...] = ()
     timezone: str = "Asia/Shanghai"
 
 
@@ -499,6 +501,9 @@ def _load_proactive(raw: dict[str, Any], timezone: str) -> ProactiveConfig:
         ),
         scan_interval_minutes=_int(
             raw, "scan_interval_minutes", defaults.scan_interval_minutes, 1, 1440
+        ),
+        allowed_platforms=_str_list(
+            raw, "allowed_platforms", defaults.allowed_platforms
         ),
         timezone=timezone,
     )
