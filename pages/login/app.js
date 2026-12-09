@@ -89,14 +89,26 @@
     }
   }
 
+  function unwrap(payload) {
+    if (
+      payload &&
+      typeof payload === "object" &&
+      "status" in payload &&
+      "data" in payload
+    ) {
+      return payload.data || {};
+    }
+    return payload || {};
+  }
+
   async function api(path, { method = "GET", body = null, params = null } = {}) {
     const endpoint = path.replace(/^\/+/, "");
     if (bridge && typeof bridge.apiGet === "function") {
       try {
         if (method === "GET") {
-          return (await bridge.apiGet(endpoint, params || undefined)) || {};
+          return unwrap(await bridge.apiGet(endpoint, params || undefined));
         }
-        return (await bridge.apiPost(endpoint, body || {})) || {};
+        return unwrap(await bridge.apiPost(endpoint, body || {}));
       } catch (error) {
         const message =
           error && error.message ? String(error.message) : "面板 bridge 请求失败";
