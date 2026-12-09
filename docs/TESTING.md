@@ -141,8 +141,8 @@ env -u PYTHONPATH PYTHONIOENCODING=utf-8   /vol1/@apphome/astrbot/penv/bin/pytho
 
 **期望**：`Ran 327 tests ... OK (skipped=0)`。
 
-> 2026-12-09 实测：真机 AstrBot 4.30.3 / Python 3.12.4，`v0.9.0-preview.7` 全量
-> `Ran 327 tests ... OK`（0 skipped，约 147s）。
+> 2026-12-09 实测：真机 AstrBot 4.30.3 / Python 3.12.4，`v0.9.0-preview.9` 全量
+> `Ran 327 tests ... OK`（0 skipped，约 146s）。
 > 历史：v0.8.6 = 235 项、preview.2 = 283 项、preview.3 = 297 项。若出现 skip，`skipUnless` 只会因为
 > `import astrbot` 失败，先确认用的是 `penv/bin/python3` 且工作目录是插件目录。
 
