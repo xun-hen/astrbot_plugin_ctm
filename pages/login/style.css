@@ -1111,12 +1111,12 @@ html[data-view="boot"] #boot-card {
 }
 
 .space-tile span {
-  font-size: 10.5px;
+  font-size: 10px;
   color: var(--muted-2);
 }
 
 .space-tile strong {
-  font-size: 18px;
+  font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.02em;
   color: var(--text-dim);
@@ -1168,7 +1168,7 @@ html[data-view="boot"] #boot-card {
 .space-note {
   min-height: 16px;
   margin: 0 0 10px;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--muted-2);
 }
 
@@ -1814,6 +1814,211 @@ html[data-view="console"] #console {
 .care-empty {
   color: var(--muted-2);
   font-size: 12.5px;
+}
+
+
+/* ------------------------------------------------------------------ 表格工具 & 细节 */
+.table-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.table-search,
+.table-filter {
+  height: 34px;
+  min-width: 0;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.028);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  outline: none;
+}
+
+.table-search {
+  flex: 1;
+  max-width: 320px;
+}
+
+.table-search::placeholder {
+  color: var(--muted-2);
+}
+
+.table-search:focus,
+.table-filter:focus {
+  border-color: rgba(183, 165, 255, 0.55);
+  box-shadow: 0 0 0 3px rgba(139, 124, 246, 0.13);
+}
+
+.table-filter {
+  flex: none;
+  min-width: 104px;
+}
+
+.table-pager {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.table-pager .ghost {
+  height: 30px;
+  padding: 0 10px;
+  font-size: 11.5px;
+}
+
+.table-pager .ghost[disabled] {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.page-label {
+  color: var(--muted-2);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.clamp {
+  display: -webkit-box;
+  max-width: 520px;
+  overflow: hidden;
+  color: inherit;
+  line-height: 1.5;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  cursor: pointer;
+}
+
+.clamp:hover {
+  color: var(--text-dim);
+}
+
+.console td {
+  color: #a8aeb8;
+  font-size: 12.8px;
+}
+
+.console th {
+  font-size: 11.8px;
+  letter-spacing: 0.02em;
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.04);
+  text-transform: none;
+  letter-spacing: 0.01em;
+  font-size: 10.5px;
+}
+
+.badge::before {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.9;
+}
+
+.badge.ok {
+  background: rgba(142, 230, 191, 0.1);
+  border-color: rgba(142, 230, 191, 0.25);
+}
+
+.badge.warn {
+  background: rgba(255, 210, 138, 0.1);
+  border-color: rgba(255, 210, 138, 0.28);
+}
+
+.badge.error {
+  background: rgba(255, 157, 157, 0.1);
+  border-color: rgba(255, 157, 157, 0.28);
+}
+
+.badge.info {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+/* 详情弹窗 */
+.modal {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(4, 5, 7, 0.68);
+  backdrop-filter: blur(6px);
+}
+
+.modal[hidden] {
+  display: none;
+}
+
+.modal-card {
+  width: min(640px, 100%);
+  max-height: min(76vh, 640px);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line-strong);
+  border-radius: 16px;
+  background: #12141a;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.6);
+}
+
+.modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.modal-head h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--text-dim);
+}
+
+.modal-close {
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.modal-close:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+
+.modal-body {
+  padding: 18px;
+  overflow-y: auto;
+  color: var(--text-dim);
+  font-size: 13px;
+  line-height: 1.75;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+body.modal-open {
+  overflow: hidden;
 }
 
 /* ------------------------------------------------------------------ 响应式 */

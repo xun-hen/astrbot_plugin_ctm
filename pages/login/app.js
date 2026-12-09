@@ -312,6 +312,17 @@
     createForm.setAttribute("aria-busy", value ? "true" : "false");
   }
 
+  const detailModal = $("detail-modal");
+  if (detailModal) {
+    detailModal.addEventListener("click", (event) => {
+      if (event.target === detailModal) closeDetail();
+    });
+    $("detail-close")?.addEventListener("click", () => closeDetail());
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && !detailModal.hidden) closeDetail();
+    });
+  }
+
   const bootRetry = $("boot-retry");
   if (bootRetry) {
     bootRetry.addEventListener("click", () => window.location.reload());
@@ -613,14 +624,14 @@
     const now = new Date();
     const pad = (n) => String(n).padStart(2, "0");
     const clock = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
-    if (
-      date.getFullYear() === now.getFullYear() &&
-      date.getMonth() === now.getMonth() &&
-      date.getDate() === now.getDate()
-    ) {
-      return clock;
-    }
-    return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`;
+    const sameYear = date.getFullYear() === now.getFullYear();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfDate = new Date(date.getFullYear(), date.getMonth(), date.getDate());
+    const dayDiff = Math.round((startOfToday - startOfDate) / 86400000);
+    if (dayDiff === 0) return `今天 ${clock}`;
+    if (dayDiff === 1) return `昨天 ${clock}`;
+    if (sameYear) return `${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${clock}`;
+    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
   }
 
   function levelFor(value) {
@@ -643,55 +654,171 @@
     return node("span", `badge ${levelFor(text)}`, text);
   }
 
+  function openDetail(title, text) {
+    const modal = $("detail-modal");
+    const titleNode = $("detail-title");
+    const bodyNode = $("detail-body");
+    if (!modal || !titleNode || !bodyNode) return;
+    titleNode.textContent = title || "详情";
+    bodyNode.textContent = String(text || "");
+    modal.hidden = false;
+    document.body.classList.add("modal-open");
+    $("detail-close")?.focus();
+  }
+
+  function closeDetail() {
+    const modal = $("detail-modal");
+    if (!modal) return;
+    modal.hidden = true;
+    document.body.classList.remove("modal-open");
+  }
+
   function appendCell(tr, cell) {
     let td;
     if (cell instanceof window.Node) {
       td = node("td");
       td.appendChild(cell);
     } else if (cell && typeof cell === "object") {
-      td = node("td", cell.wrap ? "wrap" : null, cell.text ?? "–");
-      if (cell.title) td.title = String(cell.title);
+      td = node("td", cell.wrap ? "wrap" : null);
+      if (cell.wrap) {
+        const inner = node("div", "clamp", cell.text ?? "–");
+        if (cell.title) inner.title = String(cell.title);
+        inner.addEventListener("click", () =>
+          openDetail(cell.detailTitle || "详情", cell.text ?? "")
+        );
+        td.appendChild(inner);
+      } else {
+        td.textContent = String(cell.text ?? "–");
+        if (cell.title) td.title = String(cell.title);
+      }
     } else {
       td = node("td", null, cell ?? "–");
     }
     tr.appendChild(td);
   }
 
-  function table(headers, rows, pageSize = 10) {
+  function cellText(cell) {
+    if (cell instanceof window.Node) return cell.textContent || "";
+    if (cell && typeof cell === "object") return String(cell.text ?? "");
+    return String(cell ?? "");
+  }
+
+  function table(headers, rows, options = {}) {
+    const pageSize = options.pageSize || 10;
+    const statusColumn = options.statusColumn ?? -1;
     const wrap = node("div", "table-wrap");
     if (!rows.length) {
       wrap.appendChild(emptyNote("暂无记录。"));
       return wrap;
     }
+
+    // 自动隐藏整列为 0 的列（例如决策里的「丢弃」长期为 0）。
+    const hidden = new Set();
+    for (let index = 0; index < headers.length; index += 1) {
+      if (rows.every((row) => cellText(row[index]) === "0")) hidden.add(index);
+    }
+
+    const toolbar = node("div", "table-toolbar");
+    const search = document.createElement("input");
+    search.type = "search";
+    search.className = "table-search";
+    search.placeholder = options.searchPlaceholder || "搜索…";
+    const filter = document.createElement("select");
+    filter.className = "table-filter";
+    const statuses =
+      statusColumn >= 0
+        ? [...new Set(rows.map((row) => cellText(row[statusColumn])).filter(Boolean))]
+        : [];
+    filter.appendChild(new Option("全部状态", ""));
+    for (const status of statuses) filter.appendChild(new Option(status, status));
+    if (!statuses.length) filter.hidden = true;
+    toolbar.append(search, filter);
+
     const tableEl = node("table");
     const thead = document.createElement("thead");
     const headRow = document.createElement("tr");
-    for (const header of headers) headRow.appendChild(node("th", null, header));
+    headers.forEach((header, index) => {
+      if (!hidden.has(index)) headRow.appendChild(node("th", null, header));
+    });
     thead.appendChild(headRow);
     const tbody = document.createElement("tbody");
-    let shown = 0;
-
-    function renderChunk() {
-      for (const cells of rows.slice(shown, shown + pageSize)) {
-        const tr = document.createElement("tr");
-        for (const cell of cells) appendCell(tr, cell);
-        tbody.appendChild(tr);
-      }
-      shown = Math.min(rows.length, shown + pageSize);
-      info.textContent = `已显示 ${shown} / ${rows.length} 条`;
-      more.hidden = shown >= rows.length;
-      if (!more.hidden) more.textContent = `显示更多（剩 ${rows.length - shown}）`;
-    }
 
     const footer = node("div", "table-footer");
     const info = node("span", "table-info", "");
-    const more = node("button", "ghost table-more", "显示更多");
-    more.type = "button";
-    more.addEventListener("click", renderChunk);
-    footer.append(info, more);
+    const pager = node("div", "table-pager");
+    const prev = node("button", "ghost", "上一页");
+    const pageLabel = node("span", "page-label", "");
+    const next = node("button", "ghost", "下一页");
+    for (const button of [prev, next]) button.type = "button";
+    pager.append(prev, pageLabel, next);
+    footer.append(info, pager);
+
+    let query = "";
+    let statusFilter = "";
+    let page = 0;
+
+    function filtered() {
+      const needle = query.trim().toLowerCase();
+      return rows.filter((row) => {
+        if (statusFilter && statusColumn >= 0) {
+          if (cellText(row[statusColumn]) !== statusFilter) return false;
+        }
+        if (!needle) return true;
+        const haystack = headers
+          .map((header, index) => (hidden.has(index) ? "" : `${header} ${cellText(row[index])}`))
+          .join(" ")
+          .toLowerCase();
+        return haystack.includes(needle);
+      });
+    }
+
+    function render() {
+      const data = filtered();
+      const pages = Math.max(1, Math.ceil(data.length / pageSize));
+      page = Math.max(0, Math.min(page, pages - 1));
+      tbody.replaceChildren();
+      for (const row of data.slice(page * pageSize, (page + 1) * pageSize)) {
+        const tr = document.createElement("tr");
+        row.forEach((cell, index) => {
+          if (!hidden.has(index)) appendCell(tr, cell);
+        });
+        tbody.appendChild(tr);
+      }
+      if (!data.length) {
+        const tr = document.createElement("tr");
+        const td = node("td", null, "没有匹配的记录。");
+        td.colSpan = headers.length - hidden.size;
+        tr.appendChild(td);
+        tbody.appendChild(tr);
+      }
+      info.textContent = `共 ${data.length} 条${data.length !== rows.length ? `（全部 ${rows.length}）` : ""}`;
+      pageLabel.textContent = `第 ${page + 1} / ${pages} 页`;
+      prev.disabled = page <= 0;
+      next.disabled = page >= pages - 1;
+    }
+
+    search.addEventListener("input", () => {
+      query = search.value;
+      page = 0;
+      render();
+    });
+    filter.addEventListener("change", () => {
+      statusFilter = filter.value;
+      page = 0;
+      render();
+    });
+    prev.addEventListener("click", () => {
+      page -= 1;
+      render();
+    });
+    next.addEventListener("click", () => {
+      page += 1;
+      render();
+    });
+
     tableEl.append(thead, tbody);
-    wrap.append(tableEl, footer);
-    renderChunk();
+    wrap.append(toolbar, tableEl, footer);
+    render();
     return wrap;
   }
 
@@ -875,8 +1002,14 @@
             { text: sessionLabel(row.scope), title: row.scope },
             row.kind || "–",
             badgeCell(row.status || "–"),
-            { text: row.slot_key ? `${row.slot_key}: ${row.content}` : row.content || "", wrap: true },
-          ])
+            {
+              text: row.slot_key ? `${row.slot_key}: ${row.content}` : row.content || "",
+              wrap: true,
+              title: row.content || "",
+              detailTitle: "长期记忆",
+            },
+          ]),
+          { statusColumn: 3, searchPlaceholder: "搜索内容 / 类型 / 作用域…" }
         )
       )
     );
@@ -894,9 +1027,15 @@
               items.map((row) => [
                 fmtShort(row.at),
                 { text: sessionLabel(row.session), title: row.session },
-                { text: row.title || "–", wrap: true },
+                {
+                  text: row.title || "–",
+                  wrap: true,
+                  title: row.title || "",
+                  detailTitle: "话题标题",
+                },
                 badgeCell(row.status || "–"),
-              ])
+              ]),
+              { statusColumn: 3, searchPlaceholder: "搜索标题 / 会话…" }
             )
           : emptyNote("暂无话题。")
       )
@@ -919,7 +1058,8 @@
                 row.persona || "–",
                 String(row.tokens ?? "–"),
                 String(row.dropped ?? "–"),
-              ])
+              ]),
+              { statusColumn: 2, searchPlaceholder: "搜索会话 / 动作 / 人格…" }
             )
           : emptyNote("暂无决策记录。")
       )
@@ -982,6 +1122,8 @@
     const submitOverride = node("button", "ghost", "覆盖下一轮");
     submitOverride.type = "submit";
     form.append(sessionInput, actionSelect, submitOverride);
+    let overrideArmed = false;
+    let overrideTimer = null;
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       const sessionId = sessionInput.value.trim();
@@ -989,6 +1131,20 @@
         setStatus(consoleStatus, "请填写会话 ID。", "bad");
         return;
       }
+      // 二次确认：避免误触改动下一轮判定。
+      if (!overrideArmed) {
+        overrideArmed = true;
+        submitOverride.textContent = "再点一次确认覆盖";
+        window.clearTimeout(overrideTimer);
+        overrideTimer = window.setTimeout(() => {
+          overrideArmed = false;
+          submitOverride.textContent = "覆盖下一轮";
+        }, 5000);
+        return;
+      }
+      overrideArmed = false;
+      window.clearTimeout(overrideTimer);
+      submitOverride.textContent = "覆盖下一轮";
       try {
         await api("/judge/override", {
           method: "POST",
@@ -1021,7 +1177,8 @@
                 badgeCell(row.verdict || "–"),
                 row.source || "–",
                 String(row.similarity ?? "–"),
-              ])
+              ]),
+              { statusColumn: 3, searchPlaceholder: "搜索会话 / 判定 / 来源…" }
             )
           : emptyNote("暂无判定记录。")
       )
@@ -1078,6 +1235,17 @@
       );
     }
 
+    const explain = node("div");
+    for (const line of [
+      "精力：清醒时缓慢下降，睡眠时段恢复，深夜聊天会额外消耗；空闲默认约 2%/小时。",
+      "心情：向基线缓慢回归，负情绪会下压、正向反馈会回暖，不会被单轮情绪永久带偏。",
+      "时段：深夜/清晨/午休由当前时间与上次交互实时派生，不落库。",
+      "作用域：按 persona 分开保存，换会话语气一致。",
+    ]) {
+      explain.appendChild(emptyNote(line));
+    }
+    consoleBody.appendChild(panel("小屋状态怎么变", explain));
+
     try {
       const relation = await api("/relation", { params: { limit: 5 } });
       const latest = (relation.items || []).slice(-1)[0];
@@ -1123,7 +1291,21 @@
       if (row.status === "pending") {
         const ack = node("button", "ghost", "标记接管");
         ack.type = "button";
+        let ackArmed = false;
+        let ackTimer = null;
         ack.addEventListener("click", async () => {
+          if (!ackArmed) {
+            ackArmed = true;
+            ack.textContent = "确认接管？";
+            window.clearTimeout(ackTimer);
+            ackTimer = window.setTimeout(() => {
+              ackArmed = false;
+              ack.textContent = "标记接管";
+            }, 5000);
+            return;
+          }
+          ackArmed = false;
+          window.clearTimeout(ackTimer);
           try {
             await api("/intents/ack", { method: "POST", body: { id: row.id } });
             await loadTab("care");
