@@ -109,12 +109,8 @@
           return unwrap(await bridge.apiGet(endpoint, params || undefined));
         }
         return unwrap(await bridge.apiPost(endpoint, body || {}));
-      } catch (error) {
-        const message =
-          error && error.message ? String(error.message) : "面板 bridge 请求失败";
-        const wrapped = new Error(message);
-        wrapped.bridge = true;
-        throw wrapped;
+      } catch (bridgeError) {
+        console.error("CTM bridge request failed, fallback to fetch:", bridgeError);
       }
     }
     const response = await fetch(`${API_BASE}${path}`, {
@@ -250,6 +246,11 @@
     createSpinner.hidden = !value;
     createLabel.textContent = value ? "正在创建…" : "创建账户";
     createForm.setAttribute("aria-busy", value ? "true" : "false");
+  }
+
+  const bootRetry = $("boot-retry");
+  if (bootRetry) {
+    bootRetry.addEventListener("click", () => window.location.reload());
   }
 
   // 个别宿主页面的 CSS 会覆盖 hidden。
@@ -530,8 +531,10 @@
         showOnboarding(1);
       }
     } catch (error) {
+      console.error("CTM auth status failed:", error);
       showBootError(
-        "无法读取账户状态。请从 AstrBot 面板的「插件 → 与你的记忆相伴 → 页面」打开本页。"
+        `无法读取账户状态：${error && error.message ? error.message : "未知错误"}。
+         请刷新页面；仍失败请从 AstrBot 面板的「插件 → 与你的记忆相伴 → 页面」重新打开。`
       );
     }
   })();
