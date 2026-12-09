@@ -877,6 +877,171 @@ input {
   border-bottom-color: var(--line-strong);
 }
 
+/* ------------------------------------------------------------------ 新手教程 */
+/* 首次进入（无本地账户）显示教程；有账户或本会话跳过后显示登录。
+ * 首帧由 <head> 里的内联脚本打上 data-visitor，避免闪一下登录卡片。 */
+#onboard-card {
+  display: none;
+}
+
+html[data-visitor="first"] #login-card {
+  display: none;
+}
+
+html[data-visitor="first"] #onboard-card {
+  display: block;
+}
+
+.onboard-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 22px;
+}
+
+.steps {
+  display: flex;
+  gap: 6px;
+}
+
+.step-dot {
+  width: 26px;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.12);
+  transition: background 0.35s var(--ease), width 0.35s var(--ease);
+}
+
+.step-dot.is-active {
+  background: linear-gradient(90deg, var(--accent), var(--mint));
+}
+
+.step-dot.is-active:first-child {
+  width: 34px;
+}
+
+.skip {
+  padding: 2px 4px;
+  border: 0;
+  background: transparent;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.onboard .eyebrow {
+  margin-bottom: 14px;
+}
+
+.onboard-step h2 {
+  margin: 0;
+  font-size: 23px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+}
+
+.onboard-list {
+  display: grid;
+  gap: 14px;
+  margin: 22px 0 24px;
+  padding: 0;
+  list-style: none;
+}
+
+.onboard-list li {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.onboard-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.028);
+}
+
+.onboard-icon svg {
+  width: 18px;
+  height: 18px;
+}
+
+.onboard-icon.i1 {
+  color: var(--accent);
+  box-shadow: 0 0 20px rgba(183, 165, 255, 0.12);
+}
+
+.onboard-icon.i2 {
+  color: var(--mint);
+  box-shadow: 0 0 20px rgba(125, 232, 214, 0.1);
+}
+
+.onboard-icon.i3 {
+  color: var(--rose);
+  box-shadow: 0 0 20px rgba(240, 183, 208, 0.1);
+}
+
+.onboard-list strong {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 560;
+  color: var(--text-dim);
+}
+
+.onboard-list span {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.4px;
+  line-height: 1.55;
+  color: var(--muted-2);
+}
+
+.onboard-actions {
+  display: grid;
+  grid-template-columns: 0.42fr 1fr;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.onboard-actions .ghost,
+.onboard-actions .submit {
+  height: 46px;
+}
+
+.onboard-step.done {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 26px 0 10px;
+  text-align: center;
+}
+
+.success-mark {
+  display: inline-flex;
+  width: 54px;
+  height: 54px;
+  margin-bottom: 12px;
+  color: var(--success);
+}
+
+.success-mark svg {
+  width: 100%;
+  height: 100%;
+}
+
+.done .sub {
+  max-width: 34ch;
+  margin: 10px auto 24px;
+}
+
+.done .submit {
+  width: 100%;
+}
+
 /* ------------------------------------------------------------------ 响应式 */
 @media (max-width: 1024px) {
   .shell {

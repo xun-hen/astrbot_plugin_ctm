@@ -40,8 +40,9 @@ desc: |-
   v0.9.0-preview.3（预览版）：M3 表达编排钩子（分段/软化/表情意图，经 event extra 与 on_ctm_expression 暴露，不内置渲染）；0.9.x 三组新功能改为默认开启；空闲精力衰减调慢到 0.02/小时。
   v0.9.0-preview.4（预览版）：M4 策略可视化（/strategies、/relation、一次性判定纠正 /judge/override + 页面策略分区）；按 12-08 报告修召回同质化/版本冲突/召回不可观测/proactive 串通道。
   v0.9.0-preview.5（预览版）：新增 pages/login 登录页（Linear 风格暗色设计，零外部资源、响应式、演示交互），AstrBot 自动发现为插件页面。
+  v0.9.0-preview.6（预览版）：登录页改为首次进入自动新手教程，3 步引导创建本地账户（用户名+密码、无需邮箱、不申请内测）；账户仅存本地哈希。
   记忆按用户/群聊隔离，默认 SQLite 自包含，零第三方依赖。
-version: v0.9.0-preview.5
+version: v0.9.0-preview.6
 author: xun-hen
 repo: https://github.com/xun-hen/astrbot_plugin_ctm
 astrbot_version: ">=4.26"
