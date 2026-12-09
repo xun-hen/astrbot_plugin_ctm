@@ -1,6 +1,21 @@
 # CHANGELOG
 
+## v0.9.0-preview.5（预览版，未发布市场）
+
+### 新增登录页（插件页面）
+
+- `pages/login/`：登录页 + 样式 + 交互，AstrBot 会按 `pages/<name>/index.html` 自动发现，
+  无需改 metadata、无需构建、无外部 CDN / 字体 / 图片。
+- 视觉按 Linear 设计规范落地：近黑分层背景、低饱和紫/薄荷渐变、1px 描边、精确字距、
+  克制的 aurora 与星座动效；桌面双栏、≤1024 单栏、≤560 手机布局。
+- 交互：字段校验与错误态、密码显隐、记住登录、提交 loading/成功态、SSO 与"忘记密码"
+  均为演示反馈（不发送任何网络请求，真实鉴权由 AstrBot 面板负责）。
+- 无障碍：label/aria-invalid/aria-live、键盘焦点环、`prefers-reduced-motion` 降级。
+
+---
+
 ## v0.9.0-preview.4（预览版，未发布市场）
+
 
 ### M4 策略可视化
 

@@ -39,8 +39,9 @@ desc: |-
   v0.9.0-preview.2（预览版）：M2 主动行为钩子——张力/未完成承诺/长期任务生成意图，9 道硬闸门后只回原会话；宿主可注册 on_ctm_proactive_intent 接管；schema 3→4；默认关闭。
   v0.9.0-preview.3（预览版）：M3 表达编排钩子（分段/软化/表情意图，经 event extra 与 on_ctm_expression 暴露，不内置渲染）；0.9.x 三组新功能改为默认开启；空闲精力衰减调慢到 0.02/小时。
   v0.9.0-preview.4（预览版）：M4 策略可视化（/strategies、/relation、一次性判定纠正 /judge/override + 页面策略分区）；按 12-08 报告修召回同质化/版本冲突/召回不可观测/proactive 串通道。
+  v0.9.0-preview.5（预览版）：新增 pages/login 登录页（Linear 风格暗色设计，零外部资源、响应式、演示交互），AstrBot 自动发现为插件页面。
   记忆按用户/群聊隔离，默认 SQLite 自包含，零第三方依赖。
-version: v0.9.0-preview.4
+version: v0.9.0-preview.5
 author: xun-hen
 repo: https://github.com/xun-hen/astrbot_plugin_ctm
 astrbot_version: ">=4.26"
