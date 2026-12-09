@@ -1571,8 +1571,17 @@
       { name: "心情", color: "#7de8d6", data: moodSeries },
     ];
     const chartBox = node("div", "chart-box");
-    chartBox.appendChild(chartLegend(chartSeries));
-    chartBox.appendChild(lineChart(chartSeries));
+    if (history.length >= 2) {
+      chartBox.appendChild(chartLegend(chartSeries));
+      chartBox.appendChild(lineChart(chartSeries));
+    } else {
+      const current = items[0] || {};
+      chartBox.appendChild(
+        emptyNote(
+          `曲线从本版本开始记录（每分钟采样一次）。当前：精力 ${Number(current.energy ?? 0).toFixed(2)} · 心情 ${Number(current.mood ?? 0).toFixed(2)}；聊几句后再来看趋势。`
+        )
+      );
+    }
     consoleBody.appendChild(panel("24 小时状态曲线", chartBox));
 
     if (latestRelation) {
