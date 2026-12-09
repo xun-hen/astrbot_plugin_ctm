@@ -44,7 +44,7 @@ APP="C:/Users/Administrator/AppData/Local/AstrBot/backend/app"
 | --- | --- | --- | --- |
 | Python | 3.12.12（AstrBot 自带） | 同 | 只用标准库，零第三方依赖 |
 | AstrBot | **4.26.5** | **4.29.4** | `astrbot_version: ">=4.26"` |
-| 插件版本 | v0.9.0-preview.6（preview） | v0.8.6（市场） | 发版必须 bump `metadata.yaml` |
+| 插件版本 | v0.9.0-preview.7（preview） | v0.8.6（市场） | 发版必须 bump `metadata.yaml` |
 | DB schema | `user_version=2` | 同（迁移自动） | v0.6.1 起有 `plugin_meta` 表 |
 
 ### 1.3 凭据（**绝不进仓库**）
@@ -84,7 +84,7 @@ cd "$CTM"
 PYTHONPATH="$WS;$APP" "$PY" -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：`Ran 317 tests in ... OK`（0 skipped）。
+**期望**：`Ran 327 tests in ... OK`（0 skipped）。
 
 ### 3.2 纯标准库子集（无 AstrBot 时，CI 用）
 
@@ -93,7 +93,7 @@ cd "$CTM"
 PYTHONPATH="$WS" "$PY" -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：`Ran 317 tests ... OK (skipped=32)`。条件跳过的是需要 AstrBot 的接线/注入用例，
+**期望**：`Ran 327 tests ... OK (skipped=32)`。条件跳过的是需要 AstrBot 的接线/注入用例，
 适合放进 CI 守回归。
 
 ### 3.3 用例分组（改哪块跑哪块）
@@ -139,7 +139,7 @@ cd /vol1/@appdata/astrbot/data/plugins/astrbot_plugin_ctm
 env -u PYTHONPATH PYTHONIOENCODING=utf-8   /vol1/@apphome/astrbot/penv/bin/python3 -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：`Ran 317 tests ... OK (skipped=0)`。
+**期望**：`Ran 327 tests ... OK (skipped=0)`。
 
 > 2026-12-09 实测：真机 AstrBot 4.30.3 / Python 3.12.4，`v0.9.0-preview.4` 全量
 > `Ran 317 tests ... OK`（0 skipped，约 124s）。

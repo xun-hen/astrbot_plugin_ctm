@@ -1,0 +1,586 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-view="boot">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#07080a" />
+  <meta
+    name="description"
+    content="与你的记忆相伴 · 用用户名和密码创建本地账户，开始你的记忆空间。"
+  />
+  <title>登录 · 与你的记忆相伴</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="ambient" aria-hidden="true">
+    <span class="aurora aurora-a"></span>
+    <span class="aurora aurora-b"></span>
+    <span class="aurora aurora-c"></span>
+    <span class="grain"></span>
+  </div>
+
+  <main class="shell">
+    <!-- 左：品牌叙事 -->
+    <section class="brand" aria-label="产品介绍">
+      <header class="brand-head">
+        <span class="mark" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <path
+              d="M20 5.5c-7.4 0-13.4 5.6-13.4 12.6 0 3.8 1.7 7.2 4.5 9.5l-1.6 6.4 6.3-2.5c1.3.3 2.7.5 4.2.5 7.4 0 13.4-5.6 13.4-12.6S27.4 5.5 20 5.5Z"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linejoin="round"
+            />
+            <path
+              d="M13.6 18.4c1.9-1.5 4.1-1.5 6 0 1.9 1.5 4.1 1.5 6 0"
+              stroke="url(#mark-grad)"
+              stroke-width="1.8"
+              stroke-linecap="round"
+            />
+            <path
+              d="M13.6 23.2c1.9-1.5 4.1-1.5 6 0 1.9 1.5 4.1 1.5 6 0"
+              stroke="url(#mark-grad)"
+              stroke-width="1.8"
+              stroke-linecap="round"
+              opacity=".55"
+            />
+            <defs>
+              <linearGradient id="mark-grad" x1="13" y1="20" x2="27" y2="20">
+                <stop stop-color="#b7a5ff" />
+                <stop offset="1" stop-color="#7de8d6" />
+              </linearGradient>
+            </defs>
+          </svg>
+        </span>
+        <span class="brand-name">与你的记忆相伴</span>
+      </header>
+
+      <div class="brand-body">
+        <p class="eyebrow">
+          <span class="pulse"></span>
+          Cognitive Turn Manager · v0.9
+        </p>
+        <h1>把每一次对话，<br />编织成会生长的记忆。</h1>
+        <p class="lede">
+          话题软边界、长期记忆与角色状态收束在同一个决策点。
+          它会记得你上次没说完的话，也会在你回来时自然地接上。
+        </p>
+
+        <ul class="features" role="list">
+          <li>
+            <span class="feature-dot f1" aria-hidden="true"></span>
+            <div>
+              <strong>长期记忆</strong>
+              <span>跨会话的偏好、约定与故事</span>
+            </div>
+          </li>
+          <li>
+            <span class="feature-dot f2" aria-hidden="true"></span>
+            <div>
+              <strong>话题软边界</strong>
+              <span>换话题只压栈，旧情绪不丢失</span>
+            </div>
+          </li>
+          <li>
+            <span class="feature-dot f3" aria-hidden="true"></span>
+            <div>
+              <strong>角色状态</strong>
+              <span>精力与心情随时段缓慢生长</span>
+            </div>
+          </li>
+        </ul>
+      </div>
+
+      <footer class="brand-foot">
+        <span>自托管 · 无需邮箱</span>
+        <span class="sep" aria-hidden="true"></span>
+        <span>AstrBot Plugin</span>
+      </footer>
+
+      <div class="constellation" aria-hidden="true">
+        <svg viewBox="0 0 420 420" fill="none">
+          <circle cx="210" cy="210" r="150" stroke="rgba(255,255,255,.05)" />
+          <circle cx="210" cy="210" r="105" stroke="rgba(255,255,255,.045)" />
+          <circle cx="210" cy="210" r="62" stroke="rgba(255,255,255,.04)" />
+          <g class="nodes">
+            <circle cx="210" cy="60" r="3" fill="#b7a5ff" />
+            <circle cx="352" cy="262" r="2.4" fill="#7de8d6" />
+            <circle cx="90" cy="300" r="2.6" fill="#f0b7d0" />
+            <circle cx="300" cy="120" r="2" fill="#fff" opacity=".7" />
+            <circle cx="120" cy="148" r="2" fill="#fff" opacity=".5" />
+            <circle cx="262" cy="340" r="2" fill="#fff" opacity=".6" />
+          </g>
+          <g stroke="rgba(183,165,255,.18)" stroke-width="1">
+            <path d="M210 60 300 120 352 262 262 340 90 300 120 148Z" />
+            <path d="M210 60 120 148M300 120 352 262M90 300 262 340" />
+          </g>
+        </svg>
+      </div>
+    </section>
+
+    <!-- 右：首次进入 = 新手教程；之后 = 登录 -->
+    <section class="auth" aria-label="登录与账户创建">
+      <!-- 首屏：等服务端返回账户状态 -->
+      <div class="card boot" id="boot-card">
+        <span class="boot-spinner" aria-hidden="true"></span>
+        <p class="sub" id="boot-message">正在读取本地账户…</p>
+      </div>
+
+      <!-- 新手教程 / 创建本地账户 -->
+      <div class="card onboard" id="onboard-card">
+        <div class="onboard-top">
+          <div class="steps" aria-hidden="true">
+            <span class="step-dot is-active" data-step-dot="1"></span>
+            <span class="step-dot" data-step-dot="2"></span>
+            <span class="step-dot" data-step-dot="3"></span>
+          </div>
+          <button class="link subtle skip" type="button" id="onboard-skip">
+            稍后再说
+          </button>
+        </div>
+
+        <!-- 第 1 步：欢迎与引导 -->
+        <div class="onboard-step" data-step="1">
+          <p class="eyebrow">
+            <span class="pulse"></span>
+            第一次见面
+          </p>
+          <h2>你好，我是你的记忆伙伴</h2>
+          <p class="sub">
+            我会把聊天里值得记住的部分收进长期记忆：你的偏好、约定、
+            没聊完的事，以及每次回来时的心情。先花一分钟建一个只属于这台设备的账户。
+          </p>
+
+          <ul class="onboard-list" role="list">
+            <li>
+              <span class="onboard-icon i1" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none">
+                  <path
+                    d="M10 3.2c-3.5 0-6.3 2.4-6.3 5.4 0 1.6.8 3 2.1 4l-.7 2.6 2.6-1c.7.2 1.5.3 2.3.3 3.5 0 6.3-2.4 6.3-5.4S13.5 3.2 10 3.2Z"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </span>
+              <div>
+                <strong>不绑定邮箱</strong>
+                <span>只需要用户名和密码，账户保存在你的 AstrBot 实例里。</span>
+              </div>
+            </li>
+            <li>
+              <span class="onboard-icon i2" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none">
+                  <path
+                    d="M5.4 8.2V6.4a4.6 4.6 0 0 1 9.2 0v1.8M4.4 8.2h11.2c.5 0 .9.4.9.9v6.3c0 .5-.4.9-.9.9H4.4a.9.9 0 0 1-.9-.9V9.1c0-.5.4-.9.9-.9Z"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </span>
+              <div>
+                <strong>密码只存哈希</strong>
+                <span>服务端用 PBKDF2 加盐存储，登录通过 HttpOnly 会话保持。</span>
+              </div>
+            </li>
+            <li>
+              <span class="onboard-icon i3" aria-hidden="true">
+                <svg viewBox="0 0 20 20" fill="none">
+                  <path
+                    d="M10 2.8 16.4 6v8L10 17.2 3.6 14V6L10 2.8Zm0 0v14.4M3.6 6 10 9.2 16.4 6"
+                    stroke="currentColor"
+                    stroke-width="1.2"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </span>
+              <div>
+                <strong>换设备也能登录</strong>
+                <span>账户属于这个插件实例，手机和电脑用同一套用户名密码。</span>
+              </div>
+            </li>
+          </ul>
+
+          <button class="submit" type="button" id="onboard-next">
+            <span>开始创建账户</span>
+            <svg class="arrow" viewBox="0 0 20 20" aria-hidden="true">
+              <path
+                d="M4 10h11m0 0-4.2-4.2M15 10l-4.2 4.2"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+
+        <!-- 第 2 步：创建账户（用户名 + 密码） -->
+        <div class="onboard-step" data-step="2" hidden>
+          <h2>创建本地账户</h2>
+          <p class="sub">
+            不需要邮箱，也不会发送验证码。账户保存在你的 AstrBot 实例中，
+            之后在手机或电脑浏览器都能登录。
+          </p>
+
+          <form id="create-form" novalidate>
+            <div class="field" data-field="username">
+              <label for="new-username">用户名</label>
+              <div class="control">
+                <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+                  <path
+                    d="M10 10.2a3.3 3.3 0 1 0 0-6.6 3.3 3.3 0 0 0 0 6.6Zm-5.6 5.2c.6-2.1 2.9-3.4 5.6-3.4s5 1.3 5.6 3.4"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
+                  />
+                </svg>
+                <input
+                  id="new-username"
+                  name="new-username"
+                  type="text"
+                  autocomplete="username"
+                  placeholder="例如：小满"
+                  maxlength="20"
+                  aria-describedby="username-error"
+                  required
+                />
+              </div>
+              <p class="error" id="username-error" role="alert"></p>
+            </div>
+
+            <div class="field" data-field="new-password">
+              <label for="new-password">密码</label>
+              <div class="control">
+                <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+                  <path
+                    d="M6.2 8V6.3a3.8 3.8 0 1 1 7.6 0V8m-9 0h10.4c.6 0 1 .5 1 1v6.2c0 .6-.4 1-1 1H4.8c-.6 0-1-.4-1-1V9c0-.5.4-1 1-1Z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <input
+                  id="new-password"
+                  name="new-password"
+                  type="password"
+                  autocomplete="new-password"
+                  placeholder="至少 6 位"
+                  aria-describedby="new-password-error"
+                  required
+                />
+                <button
+                  class="reveal"
+                  type="button"
+                  id="reveal-new"
+                  aria-label="显示密码"
+                  aria-pressed="false"
+                >
+                  <svg class="eye open" viewBox="0 0 20 20" aria-hidden="true">
+                    <path
+                      d="M2.2 10S4.8 5.4 10 5.4 17.8 10 17.8 10 15.2 14.6 10 14.6 2.2 10 2.2 10Z"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.3"
+                    />
+                    <circle
+                      cx="10"
+                      cy="10"
+                      r="2.3"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.3"
+                    />
+                  </svg>
+                  <svg class="eye closed" viewBox="0 0 20 20" aria-hidden="true" hidden>
+                    <path
+                      d="M3 3l14 14M8.2 8.4a2.3 2.3 0 0 0 3.2 3.2M6.6 5.9C4.3 7 2.6 10 2.6 10s2.6 4.6 7.4 4.6c1.2 0 2.3-.3 3.3-.8M13.4 14.1c1.9-1.1 3.2-3.3 3.9-4.1 0 0-2.6-4.6-7.4-4.6-.8 0-1.5.1-2.2.3"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-width="1.3"
+                      stroke-linecap="round"
+                    />
+                  </svg>
+                </button>
+              </div>
+              <p class="error" id="new-password-error" role="alert"></p>
+            </div>
+
+            <div class="field" data-field="confirm">
+              <label for="confirm-password">确认密码</label>
+              <div class="control">
+                <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+                  <path
+                    d="m5 10.4 3.2 3.2L15 6.8"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.5"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+                <input
+                  id="confirm-password"
+                  name="confirm-password"
+                  type="password"
+                  autocomplete="new-password"
+                  placeholder="再输入一次"
+                  aria-describedby="confirm-error"
+                  required
+                />
+              </div>
+              <p class="error" id="confirm-error" role="alert"></p>
+            </div>
+
+            <div class="onboard-actions">
+              <button class="ghost" type="button" id="onboard-back">返回</button>
+              <button class="submit" type="submit" id="create-submit">
+                <span class="submit-label">创建账户</span>
+                <span class="spinner" aria-hidden="true" hidden></span>
+              </button>
+            </div>
+            <p class="status" id="create-status" role="status" aria-live="polite"></p>
+          </form>
+        </div>
+
+        <!-- 第 3 步：完成 -->
+        <div class="onboard-step done" data-step="3" hidden>
+          <span class="success-mark" aria-hidden="true">
+            <svg viewBox="0 0 44 44" fill="none">
+              <circle cx="22" cy="22" r="20" stroke="currentColor" stroke-width="1.4" opacity=".45" />
+              <path
+                d="m13.5 22.5 5.6 5.6L31 16.6"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </span>
+          <h2>账户已创建</h2>
+          <p class="sub">
+            记住你的用户名和密码——账户保存在你的 AstrBot 实例中，
+            换设备也能登录。现在可以进入记忆空间了。
+          </p>
+          <button class="submit" type="button" id="onboard-login">
+            <span>进入记忆空间</span>
+            <svg class="arrow" viewBox="0 0 20 20" aria-hidden="true">
+              <path
+                d="M4 10h11m0 0-4.2-4.2M15 10l-4.2 4.2"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 已登录 -->
+      <div class="card authed" id="authed-card">
+        <div class="card-head">
+          <span class="mark mark-sm" aria-hidden="true">
+            <svg viewBox="0 0 40 40" fill="none">
+              <path
+                d="M20 5.5c-7.4 0-13.4 5.6-13.4 12.6 0 3.8 1.7 7.2 4.5 9.5l-1.6 6.4 6.3-2.5c1.3.3 2.7.5 4.2.5 7.4 0 13.4-5.6 13.4-12.6S27.4 5.5 20 5.5Z"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+              />
+              <path
+                d="M13.6 18.4c1.9-1.5 4.1-1.5 6 0 1.9 1.5 4.1 1.5 6 0"
+                stroke="url(#mark-grad-3)"
+                stroke-width="1.8"
+                stroke-linecap="round"
+              />
+              <defs>
+                <linearGradient id="mark-grad-3" x1="13" y1="20" x2="27" y2="20">
+                  <stop stop-color="#b7a5ff" />
+                  <stop offset="1" stop-color="#7de8d6" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </span>
+          <span class="card-kicker">Memoria</span>
+        </div>
+        <h2>已登录</h2>
+        <p class="sub">
+          当前账户：<strong class="authed-name" id="authed-name">–</strong><br />
+          会话有效，可以继续进入记忆空间。
+        </p>
+        <button class="submit" type="button" id="enter-space">
+          <span>进入记忆空间</span>
+          <svg class="arrow" viewBox="0 0 20 20" aria-hidden="true">
+            <path
+              d="M4 10h11m0 0-4.2-4.2M15 10l-4.2 4.2"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.6"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            />
+          </svg>
+        </button>
+        <button class="ghost full" type="button" id="logout">退出登录</button>
+        <p class="status" id="authed-status" role="status" aria-live="polite"></p>
+      </div>
+
+      <!-- 登录卡片 -->
+      <div class="card" id="login-card">
+        <div class="card-head">
+          <span class="mark mark-sm" aria-hidden="true">
+            <svg viewBox="0 0 40 40" fill="none">
+              <path
+                d="M20 5.5c-7.4 0-13.4 5.6-13.4 12.6 0 3.8 1.7 7.2 4.5 9.5l-1.6 6.4 6.3-2.5c1.3.3 2.7.5 4.2.5 7.4 0 13.4-5.6 13.4-12.6S27.4 5.5 20 5.5Z"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linejoin="round"
+              />
+              <path
+                d="M13.6 18.4c1.9-1.5 4.1-1.5 6 0 1.9 1.5 4.1 1.5 6 0"
+                stroke="url(#mark-grad-2)"
+                stroke-width="1.8"
+                stroke-linecap="round"
+              />
+              <defs>
+                <linearGradient id="mark-grad-2" x1="13" y1="20" x2="27" y2="20">
+                  <stop stop-color="#b7a5ff" />
+                  <stop offset="1" stop-color="#7de8d6" />
+                </linearGradient>
+              </defs>
+            </svg>
+          </span>
+          <span class="card-kicker">Memoria</span>
+        </div>
+
+        <h2>欢迎回来</h2>
+        <p class="sub">登录后继续上次没有聊完的话题。</p>
+
+        <form id="login-form" novalidate>
+          <div class="field" data-field="identity">
+            <label for="identity">用户名</label>
+            <div class="control">
+              <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+                <path
+                  d="M10 10.2a3.3 3.3 0 1 0 0-6.6 3.3 3.3 0 0 0 0 6.6Zm-5.6 5.2c.6-2.1 2.9-3.4 5.6-3.4s5 1.3 5.6 3.4"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linecap="round"
+                />
+              </svg>
+              <input
+                id="identity"
+                name="identity"
+                type="text"
+                autocomplete="username"
+                placeholder="你的用户名"
+                spellcheck="false"
+                aria-describedby="identity-error"
+                required
+              />
+            </div>
+            <p class="error" id="identity-error" role="alert"></p>
+          </div>
+
+          <div class="field" data-field="password">
+            <div class="label-row">
+              <label for="password">密码</label>
+              <a class="link subtle" href="#" id="forgot">忘记密码？</a>
+            </div>
+            <div class="control">
+              <svg class="icon" viewBox="0 0 20 20" aria-hidden="true">
+                <path
+                  d="M6.2 8V6.3a3.8 3.8 0 1 1 7.6 0V8m-9 0h10.4c.6 0 1 .5 1 1v6.2c0 .6-.4 1-1 1H4.8c-.6 0-1-.4-1-1V9c0-.5.4-1 1-1Z"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.3"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                />
+              </svg>
+              <input
+                id="password"
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                placeholder="输入密码"
+                aria-describedby="password-error"
+                required
+              />
+              <button
+                class="reveal"
+                type="button"
+                id="reveal"
+                aria-label="显示密码"
+                aria-pressed="false"
+              >
+                <svg class="eye open" viewBox="0 0 20 20" aria-hidden="true">
+                  <path
+                    d="M2.2 10S4.8 5.4 10 5.4 17.8 10 17.8 10 15.2 14.6 10 14.6 2.2 10 2.2 10Z"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                  />
+                  <circle cx="10" cy="10" r="2.3" fill="none" stroke="currentColor" stroke-width="1.3" />
+                </svg>
+                <svg class="eye closed" viewBox="0 0 20 20" aria-hidden="true" hidden>
+                  <path
+                    d="M3 3l14 14M8.2 8.4a2.3 2.3 0 0 0 3.2 3.2M6.6 5.9C4.3 7 2.6 10 2.6 10s2.6 4.6 7.4 4.6c1.2 0 2.3-.3 3.3-.8M13.4 14.1c1.9-1.1 3.2-3.3 3.9-4.1 0 0-2.6-4.6-7.4-4.6-.8 0-1.5.1-2.2.3"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="1.3"
+                    stroke-linecap="round"
+                  />
+                </svg>
+              </button>
+            </div>
+            <p class="error" id="password-error" role="alert"></p>
+          </div>
+
+          <button class="submit" type="submit" id="submit">
+            <span class="submit-label">进入记忆空间</span>
+            <span class="spinner" aria-hidden="true" hidden></span>
+            <svg class="arrow" viewBox="0 0 20 20" aria-hidden="true">
+              <path
+                d="M4 10h11m0 0-4.2-4.2M15 10l-4.2 4.2"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              />
+            </svg>
+          </button>
+
+          <p class="status" id="status" role="status" aria-live="polite"></p>
+        </form>
+
+        <p class="card-foot" id="start-wrap" hidden>
+          第一次使用？
+          <a class="link" href="#" id="start-onboarding">跟着教程创建账户</a>
+        </p>
+      </div>
+
+      <p class="legal">
+        本地账户不绑定邮箱，密码只以哈希形式保存在插件数据库。
+        继续即表示同意
+        <a class="link subtle" href="#">服务条款</a>
+        与
+        <a class="link subtle" href="#">隐私说明</a>
+        。
+      </p>
+    </section>
+  </main>
+
+  <script src="./app.js" defer></script>
+<script>window.addEventListener("load",()=>setTimeout(()=>{const c=document.getElementById("onboard-card");const r=c.getBoundingClientRect();document.title="view="+document.documentElement.dataset.view+" display="+getComputedStyle(c).display+" rect="+r.width.toFixed(0)+"x"+r.height.toFixed(0)+" top="+r.top.toFixed(0);},1500));</script></body>
+</html>

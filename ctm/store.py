@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Sequence
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 SCHEMA_DIR = Path(__file__).with_name("sql")
 #: 按版本号升序的迁移脚本；migrate() 只执行比当前 user_version 新的那些。
 MIGRATIONS = (
@@ -21,6 +21,7 @@ MIGRATIONS = (
     (2, "002_plugin_meta.sql"),
     (3, "003_character_state.sql"),
     (4, "004_proactive.sql"),
+    (5, "005_auth.sql"),
 )
 
 
@@ -1120,6 +1121,101 @@ class Store:
             conn.execute("DELETE FROM plugin_meta WHERE key = ?", (key,))
             conn.commit()
         return loads(row["value"], None)
+
+    # ------------------------------------------------------------------ 本地账户（登录页）
+    def create_local_account(
+        self, *, username: str, password_hash: str, now: float
+    ) -> bool:
+        """创建唯一账户；已存在时返回 False（并发注册只有一方成功）。"""
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute(
+                """
+                INSERT OR IGNORE INTO local_accounts(
+                  id, username, password_hash, created_at, updated_at
+                ) VALUES (1, ?, ?, ?, ?)
+                """,
+                (username, password_hash, float(now), float(now)),
+            )
+            conn.commit()
+            return bool(cursor.rowcount)
+
+    def get_local_account(self) -> dict[str, Any] | None:
+        """读取唯一账户；未注册返回 None。"""
+        with self._lock:
+            row = self._require().execute(
+                "SELECT * FROM local_accounts WHERE id = 1"
+            ).fetchone()
+        return self._row_to_dict(row) if row else None
+
+    def update_local_account_password(self, password_hash: str, now: float) -> bool:
+        """重置密码（管理员命令/将来找回用）。"""
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute(
+                "UPDATE local_accounts SET password_hash = ?, updated_at = ? WHERE id = 1",
+                (password_hash, float(now)),
+            )
+            conn.commit()
+            return bool(cursor.rowcount)
+
+    def delete_local_account(self) -> bool:
+        """删除账户及其全部会话（管理员重置用）。"""
+        with self._lock:
+            conn = self._require()
+            conn.execute("DELETE FROM auth_sessions")
+            cursor = conn.execute("DELETE FROM local_accounts WHERE id = 1")
+            conn.commit()
+            return bool(cursor.rowcount)
+
+    def create_auth_session(
+        self,
+        *,
+        token_hash: str,
+        username: str,
+        now: float,
+        expires_at: float,
+    ) -> None:
+        """写入一条会话（token 只存哈希）。"""
+        with self._lock:
+            conn = self._require()
+            conn.execute(
+                """
+                INSERT INTO auth_sessions(token_hash, username, created_at, expires_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (token_hash, username, float(now), float(expires_at)),
+            )
+            conn.commit()
+
+    def get_auth_session(self, token_hash: str) -> dict[str, Any] | None:
+        """按 token 哈希取会话。"""
+        with self._lock:
+            row = self._require().execute(
+                "SELECT * FROM auth_sessions WHERE token_hash = ?",
+                (token_hash,),
+            ).fetchone()
+        return self._row_to_dict(row) if row else None
+
+    def delete_auth_session(self, token_hash: str) -> bool:
+        """删除一条会话（登出/过期清理）。"""
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute(
+                "DELETE FROM auth_sessions WHERE token_hash = ?", (token_hash,)
+            )
+            conn.commit()
+            return bool(cursor.rowcount)
+
+    def delete_expired_auth_sessions(self, now: float) -> int:
+        """清理过期会话，返回删除行数。"""
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute(
+                "DELETE FROM auth_sessions WHERE expires_at <= ?", (float(now),)
+            )
+            conn.commit()
+            return int(cursor.rowcount or 0)
 
     # ------------------------------------------------------------------ internals
     def _row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:

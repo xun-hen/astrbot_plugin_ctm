@@ -34,6 +34,7 @@ from .config import PLUGIN_NAME, Config, load_config
 from .ctm import bindings, modes
 from .ctm import character as character_mod
 from .ctm import expression as expression_mod
+from .ctm.auth import AuthService
 from .ctm.overrides import JudgeOverride
 from .ctm.adaptive import AdaptiveConfig, AdaptiveDebounce
 from .ctm.aggregation import Aggregator
@@ -118,6 +119,8 @@ class CtmPlugin(Star):
         self.store = Store(self._resolve_db_path())
         # M4 一次性判定纠正：读写 plugin_meta，take() 原子消费。
         self.judge_override = JudgeOverride(self.store)
+        # 登录页：本地账户注册/登录（服务端 SQLite，跨设备可用）。
+        self.auth_service = AuthService(self.store)
         self.perception = Perception(self.cfg.topic)
         self.topic_sm = TopicStateMachine(self.store, self.cfg.topic)
         self.memory = MemoryStore(self.store, self.cfg.memory)

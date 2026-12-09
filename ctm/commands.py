@@ -27,6 +27,7 @@ USAGE = """CTM 管理命令：
 /ctm stale mark <id前缀>  把一条过期事实标为 stale（不再注入）
 /ctm character           查看本会话 persona 的角色状态（M1）
 /ctm intents [n]         查看最近的主动意图（M2）
+/ctm reset-auth confirm  删除本地账户与会话（忘记密码时用，危险）
 /ctm switch hard         显式硬切换（等价 /new，仅非紧急场景）
 /ctm export              导出本会话 JSON
 /ctm replay <turn_id>    回放某轮决策与注入内容
@@ -75,6 +76,8 @@ class CtmCommands:
             return await self.character(event, args)
         if command == "intents":
             return await self.intents(event, args)
+        if command == "reset-auth":
+            return await self.reset_auth(event, args)
         if command == "switch":
             return await self.switch_hard(event, args)
         if command == "export":
@@ -333,6 +336,30 @@ class CtmCommands:
             f"{row['id'][:8]} [{row['status']}] {row['kind']} "
             f"{str(row['content_hint'])[:40]}"
             for row in rows
+        )
+
+    async def reset_auth(self, event: Any, args: list[str]) -> str:
+        """`/ctm reset-auth confirm`：删除本地账户与会话（忘记密码时用）。"""
+        plugin = self._plugin
+        if not args or args[0] != "confirm":
+            return (
+                "危险操作：会删除本地账户和全部登录会话（不改记忆数据）。"
+                "确认请发送：/ctm reset-auth confirm"
+            )
+        try:
+            deleted = plugin.store.delete_local_account()
+        except Exception as exc:  # noqa: BLE001
+            return f"重置失败：{exc}"
+        log_event(
+            LogCode.DECISION,
+            session_id=str(getattr(event, "unified_msg_origin", "") or ""),
+            action="reset_auth",
+            deleted=bool(deleted),
+        )
+        return (
+            "已删除本地账户与全部会话，请回到登录页重新注册。"
+            if deleted
+            else "当前没有本地账户。"
         )
 
     async def switch_hard(self, event: Any, args: list[str]) -> str:

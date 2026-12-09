@@ -250,7 +250,7 @@ class MigrationTest(unittest.TestCase):
             store = Store(path)
             store.init()
             version = store._require().execute("PRAGMA user_version").fetchone()[0]  # noqa: SLF001
-            self.assertEqual(version, 4)
+            self.assertEqual(version, 5)
             names = {
                 row[0]
                 for row in store._require()  # noqa: SLF001
@@ -259,6 +259,8 @@ class MigrationTest(unittest.TestCase):
             }
             self.assertIn("character_state", names)
             self.assertIn("proactive_intents", names)
+            self.assertIn("local_accounts", names)
+            self.assertIn("auth_sessions", names)
             self.assertEqual(store.stats()["sessions"], 1)
             store.close()
         finally:
@@ -272,7 +274,7 @@ class MigrationTest(unittest.TestCase):
             store.init()
             store.init()
             version = store._require().execute("PRAGMA user_version").fetchone()[0]  # noqa: SLF001
-            self.assertEqual(version, 4)
+            self.assertEqual(version, 5)
             store.close()
         finally:
             tmp.cleanup()

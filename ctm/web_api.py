@@ -18,6 +18,7 @@ from ..config import PLUGIN_NAME
 from . import selfcheck
 from . import character as character_mod
 from . import strategies
+from .auth import AuthError
 from .overrides import VALID_ACTIONS
 
 try:  # 老版本没有页面 API 时整体降级
@@ -32,6 +33,33 @@ except Exception:  # noqa: BLE001
 
 MAX_LIMIT = 200
 DEFAULT_LIMIT = 50
+
+AUTH_COOKIE = "ctm_session"
+AUTH_COOKIE_MAX_AGE = 30 * 86400
+
+
+def _auth_cookie(token: str) -> str:
+    """会话 Cookie：HttpOnly + SameSite=Lax；HTTP 面板下不加 Secure。"""
+    return (
+        f"{AUTH_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; "
+        f"Max-Age={AUTH_COOKIE_MAX_AGE}"
+    )
+
+
+def _clear_auth_cookie() -> str:
+    return f"{AUTH_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+
+
+def _auth_status_code(code: str) -> int:
+    if code == "invalid_credentials":
+        return 401
+    if code == "already_registered":
+        return 409
+    if code == "too_many_attempts":
+        return 429
+    if code == "store_error":
+        return 500
+    return 400
 
 
 def parse_limit(raw: Any) -> int:
@@ -400,6 +428,69 @@ class PageApi:
         plugin.store.update_proactive_status(intent_id, "acked")
         return json_response({"status": "acked"})
 
+    # ------------------------------------------------------------------ 登录页账户
+    async def api_auth_status(self) -> Any:
+        """登录页首屏：是否已注册、当前会话是否有效。"""
+        token = request.cookies.get(AUTH_COOKIE)
+        try:
+            data = self.plugin.auth_service.status(token)
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"auth status failed: {exc}", status_code=500)
+        headers = None
+        if token and not data.get("authenticated"):
+            headers = {"Set-Cookie": _clear_auth_cookie()}
+        return json_response(data, headers=headers)
+
+    async def api_auth_register(self) -> Any:
+        """创建唯一账户（用户名 + 密码，无邮箱），成功后直接建立会话。"""
+        body = await _read_body()
+        try:
+            token, account = self.plugin.auth_service.register(
+                str(body.get("username") or ""),
+                str(body.get("password") or ""),
+            )
+        except AuthError as exc:
+            return error_response(
+                exc.message, status_code=_auth_status_code(exc.code), data={"code": exc.code}
+            )
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"register failed: {exc}", status_code=500)
+        return json_response(
+            {"registered": True, "authenticated": True, **account},
+            headers={"Set-Cookie": _auth_cookie(token)},
+        )
+
+    async def api_auth_login(self) -> Any:
+        """用户名/密码登录，成功后写入会话 Cookie。"""
+        body = await _read_body()
+        try:
+            token, account = self.plugin.auth_service.login(
+                str(body.get("username") or ""),
+                str(body.get("password") or ""),
+                client_key=str(request.client_host or ""),
+            )
+        except AuthError as exc:
+            return error_response(
+                exc.message, status_code=_auth_status_code(exc.code), data={"code": exc.code}
+            )
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"login failed: {exc}", status_code=500)
+        return json_response(
+            {"registered": True, "authenticated": True, **account},
+            headers={"Set-Cookie": _auth_cookie(token)},
+        )
+
+    async def api_auth_logout(self) -> Any:
+        """退出登录并清掉 Cookie。"""
+        token = request.cookies.get(AUTH_COOKIE)
+        try:
+            self.plugin.auth_service.logout(token)
+        except Exception:  # noqa: BLE001 - 登出失败也清 Cookie
+            pass
+        return json_response(
+            {"authenticated": False}, headers={"Set-Cookie": _clear_auth_cookie()}
+        )
+
     # ------------------------------------------------------------------ M4 策略可视化
     async def api_strategies(self) -> Any:
         """判定来源分布 / 相似度分桶 / 最近原因链（只读）。"""
@@ -495,6 +586,10 @@ ROUTES = (
     ("/{plugin}/character", "api_character", ("GET",), "Character state (M1)"),
     ("/{plugin}/intents", "api_intents", ("GET",), "Proactive intents (M2)"),
     ("/{plugin}/intents/ack", "api_intents_ack", ("POST",), "Ack proactive intent"),
+    ("/{plugin}/auth/status", "api_auth_status", ("GET",), "Local account status"),
+    ("/{plugin}/auth/register", "api_auth_register", ("POST",), "Register local account"),
+    ("/{plugin}/auth/login", "api_auth_login", ("POST",), "Login local account"),
+    ("/{plugin}/auth/logout", "api_auth_logout", ("POST",), "Logout local account"),
     ("/{plugin}/strategies", "api_strategies", ("GET",), "Judge strategy stats (M4)"),
     ("/{plugin}/relation", "api_relation", ("GET",), "Tension series (M4)"),
     ("/{plugin}/judge/override", "api_judge_override", ("POST",), "One-shot judge override (M4)"),

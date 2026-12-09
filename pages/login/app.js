@@ -1,20 +1,21 @@
-// 与你的记忆相伴 · 登录 / 首次引导
+// 与你的记忆相伴 · 登录 / 首次引导（服务端账户版）
 //
-// 纯前端演示：
-// - 第一次进入（本地没有账户）自动展示 3 步新手教程，引导创建「用户名 + 密码」账户；
-// - 账户只存 localStorage（用户名 + SHA-256 哈希），不绑定邮箱、不发任何网络请求；
-// - 真实鉴权仍由 AstrBot 面板负责，这里的账户只代表"这台设备上的记忆空间"。
+// 账户与会话保存在插件 SQLite（local_accounts / auth_sessions），
+// 浏览器只持有 HttpOnly 的会话 Cookie。换浏览器、换手机都能用同一套用户名密码登录。
+// 页面所在 AstrBot 面板本身仍需登录（外层鉴权）；这里保护的是"记忆空间"的第二道门。
 
 (() => {
   "use strict";
 
-  const ACCOUNT_KEY = "ctm.local_account";
-  const SKIP_KEY = "ctm.onboard_skipped";
+  const API_BASE = "/api/v1/plugins/extensions/astrbot_plugin_ctm";
   const $ = (id) => document.getElementById(id);
   const root = document.documentElement;
 
+  const bootMessage = $("boot-message");
+  const onboardingCard = $("onboard-card");
   const loginCard = $("login-card");
-  const onboardCard = $("onboard-card");
+  const authedCard = $("authed-card");
+
   const loginForm = $("login-form");
   const identity = $("identity");
   const password = $("password");
@@ -49,56 +50,118 @@
   const stepNodes = Array.from(document.querySelectorAll(".onboard-step"));
   const dotNodes = Array.from(document.querySelectorAll("[data-step-dot]"));
   const revealNew = $("reveal-new");
+  const authedName = $("authed-name");
+  const authedStatus = $("authed-status");
+  const enterSpace = $("enter-space");
+  const logout = $("logout");
+  const startWrap = $("start-wrap");
 
-  let account = loadAccount();
+  let state = { registered: false, authenticated: false, username: "" };
   let busy = false;
 
-  // ------------------------------------------------------------------ 存储
-  function loadAccount() {
+  // ------------------------------------------------------------------ API
+  async function api(path, { method = "GET", body = null } = {}) {
+    const response = await fetch(`${API_BASE}${path}`, {
+      method,
+      credentials: "same-origin",
+      headers: body ? { "Content-Type": "application/json" } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    let data = null;
     try {
-      const raw = localStorage.getItem(ACCOUNT_KEY);
-      if (!raw) return null;
-      const data = JSON.parse(raw);
-      if (!data || typeof data.username !== "string" || typeof data.hash !== "string") {
-        return null;
-      }
-      return data;
+      data = await response.json();
     } catch (error) {
-      return null;
+      data = null;
+    }
+    if (!response.ok) {
+      const message =
+        (data && (data.message || data.detail)) || `请求失败（HTTP ${response.status}）`;
+      const error = new Error(message);
+      error.code = data && data.data && data.data.code ? data.data.code : "";
+      error.status = response.status;
+      throw error;
+    }
+    return data || {};
+  }
+
+  // ------------------------------------------------------------------ 视图
+  function showView(view) {
+    root.dataset.view = view;
+  }
+
+  function showBootError(message) {
+    showView("boot");
+    if (bootMessage) {
+      bootMessage.textContent =
+        message ||
+        "无法连接插件后端。请从 AstrBot 面板的「插件 → 与你的记忆相伴 → 页面」打开本页。";
+      bootMessage.classList.add("bad");
+    }
+    const spin = document.querySelector(".boot-spinner");
+    if (spin) spin.hidden = true;
+  }
+
+  function showLogin({ prefill = "", message = "", kind = "" } = {}) {
+    showView("login");
+    startWrap.hidden = Boolean(state.registered);
+    if (prefill) identity.value = prefill;
+    setStatus(status, message, kind);
+    if (prefill) {
+      password.value = "";
+      password.focus();
     }
   }
 
-  function saveAccount(value) {
-    account = value;
-    try {
-      localStorage.setItem(ACCOUNT_KEY, JSON.stringify(value));
-      sessionStorage.removeItem(SKIP_KEY);
-    } catch (error) {
-      // 隐私模式可能禁用存储；内存账户仍可完成本次演示。
+  function showOnboarding(step = 1) {
+    showView("onboard");
+    goStep(step);
+  }
+
+  function showAuthed(username, { message = "" } = {}) {
+    state.authenticated = true;
+    state.username = username || state.username;
+    showView("authed");
+    authedName.textContent = state.username || "–";
+    setStatus(authedStatus, message, message ? "ok" : "");
+  }
+
+  function goStep(step) {
+    stepNodes.forEach((node) => {
+      node.hidden = Number(node.dataset.step) !== Number(step);
+    });
+    dotNodes.forEach((dot) => {
+      dot.classList.toggle("is-active", Number(dot.dataset.stepDot) <= Number(step));
+    });
+    if (Number(step) === 1) {
+      onboardNext.focus({ preventScroll: true });
+    } else if (Number(step) === 2) {
+      newUsername.focus({ preventScroll: true });
+    } else {
+      onboardLogin.focus({ preventScroll: true });
     }
   }
 
-  async function hashPassword(text) {
-    const value = String(text || "");
-    try {
-      if (window.crypto && window.crypto.subtle && window.TextEncoder) {
-        const buffer = await window.crypto.subtle.digest(
-          "SHA-256",
-          new TextEncoder().encode(value)
-        );
-        return Array.from(new Uint8Array(buffer))
-          .map((byte) => byte.toString(16).padStart(2, "0"))
-          .join("");
-      }
-    } catch (error) {
-      // 非安全上下文（例如某些 file:// 环境）退回轻量哈希，仅用于演示。
+  // 进入「同行空间」状态页：页面 URL 形如
+  //   .../#/plugin-view/astrbot_plugin_ctm/login
+  // 登录成功后换成 .../status。
+  function spaceTarget() {
+    const hash = window.location.hash || "";
+    if (!hash.includes("/plugin-view/")) return "";
+    return hash.replace(/\/login(?:\?.*)?$/, "/status");
+  }
+
+  function goSpace({ auto = false } = {}) {
+    const target = spaceTarget();
+    if (!target) {
+      if (auto) return; // 独立打开时不跳转，停留在已登录卡片
+      setStatus(
+        authedStatus,
+        "请从 AstrBot 面板的插件页打开本页，登录后会自动进入记忆空间。",
+        "bad"
+      );
+      return;
     }
-    let hash = 0x811c9dc5;
-    for (let index = 0; index < value.length; index += 1) {
-      hash ^= value.charCodeAt(index);
-      hash = Math.imul(hash, 0x01000193);
-    }
-    return `fnv1a-${(hash >>> 0).toString(16).padStart(8, "0")}`;
+    window.location.hash = target;
   }
 
   // ------------------------------------------------------------------ 通用 UI
@@ -133,45 +196,10 @@
     createForm.setAttribute("aria-busy", value ? "true" : "false");
   }
 
-  // ------------------------------------------------------------------ 模式切换
-  function showLogin({ prefill = "", message = "", kind = "" } = {}) {
-    root.dataset.visitor = "returning";
-    if (prefill) identity.value = prefill;
-    setStatus(status, message, kind);
-    if (prefill) {
-      password.value = "";
-      password.focus();
-    }
-  }
-
-  function showOnboarding(step = 1) {
-    root.dataset.visitor = "first";
-    goStep(step);
-  }
-
-  function goStep(step) {
-    stepNodes.forEach((node) => {
-      node.hidden = Number(node.dataset.step) !== Number(step);
-    });
-    dotNodes.forEach((dot) => {
-      dot.classList.toggle(
-        "is-active",
-        Number(dot.dataset.stepDot) <= Number(step)
-      );
-    });
-    if (Number(step) === 1) {
-      onboardNext.focus({ preventScroll: true });
-    } else if (Number(step) === 2) {
-      newUsername.focus({ preventScroll: true });
-    } else {
-      onboardLogin.focus({ preventScroll: true });
-    }
-  }
-
-  // 防止个别宿主页面的 CSS 覆盖 hidden。
-  const styleGuard = document.createElement("style");
-  styleGuard.textContent = "[hidden]{display:none !important}";
-  document.head.appendChild(styleGuard);
+  // 个别宿主页面的 CSS 会覆盖 hidden。
+  const guard = document.createElement("style");
+  guard.textContent = "[hidden]{display:none !important}";
+  document.head.appendChild(guard);
 
   // ------------------------------------------------------------------ 密码显隐
   function bindReveal(button, input) {
@@ -201,8 +229,7 @@
   }
 
   function validateLoginPassword() {
-    if (!password.value) return "请输入密码。";
-    return "";
+    return password.value ? "" : "请输入密码。";
   }
 
   function validateNewUsername() {
@@ -230,7 +257,6 @@
     return "";
   }
 
-  // 输入即清除对应错误，避免"红一片"。
   function clearOnInput(field, node, validate) {
     const input = field.querySelector("input");
     if (!input) return;
@@ -269,44 +295,36 @@
       return;
     }
 
+    busy = true;
     submit.disabled = true;
     submit.classList.add("loading");
     spinner.hidden = false;
     submitLabel.textContent = "正在验证…";
 
     try {
-      await new Promise((resolve) => window.setTimeout(resolve, 520));
-      const inputName = identity.value.trim();
-      if (account) {
-        const sameName =
-          inputName.toLowerCase() === account.username.toLowerCase();
-        const samePassword =
-          (await hashPassword(password.value)) === account.hash;
-        if (!sameName || !samePassword) {
-          throw new Error("invalid-credentials");
-        }
-        setStatus(status, `欢迎回来，${account.username}。正在进入记忆空间…`, "ok");
-      } else {
-        // 没有本地账户（例如跳过了教程）：保持演示可用，并提示去创建。
-        setStatus(
-          status,
-          "演示模式：这台设备还没有本地账户，可点下方「跟着教程创建账户」。",
-          "ok"
-        );
-      }
-      submit.classList.remove("loading");
-      spinner.hidden = true;
-      submitLabel.textContent = "已登录";
+      const result = await api("/auth/login", {
+        method: "POST",
+        body: {
+          username: identity.value.trim(),
+          password: password.value,
+        },
+      });
+      state.registered = true;
+      setStatus(status, `欢迎回来，${result.username}。正在进入记忆空间…`, "ok");
+      showAuthed(result.username, { message: "登录成功，正在进入记忆空间…" });
+      window.setTimeout(() => goSpace({ auto: true }), 350);
     } catch (error) {
+      setStatus(status, error.message || "登录失败，请稍后再试。", "bad");
+      setFieldError(identityField, identityError, error.message || "登录失败。");
+      shake(loginCard);
+      password.value = "";
+      password.focus();
+    } finally {
+      busy = false;
       submit.disabled = false;
       submit.classList.remove("loading");
       spinner.hidden = true;
       submitLabel.textContent = "进入记忆空间";
-      setStatus(status, "用户名或密码不正确。", "bad");
-      setFieldError(identityField, identityError, "用户名或密码不正确。");
-      shake(loginCard);
-      password.value = "";
-      password.focus();
     }
   });
 
@@ -315,15 +333,6 @@
     event.preventDefault();
     if (busy) return;
     setStatus(createStatus, "");
-
-    if (account) {
-      setStatus(
-        createStatus,
-        "这台设备已经创建过账户了，请直接登录。",
-        "bad"
-      );
-      return;
-    }
 
     const usernameMessage = validateNewUsername();
     const passwordMessage = validateNewPassword();
@@ -349,82 +358,114 @@
 
     setCreateBusy(true);
     try {
-      const hash = await hashPassword(newPassword.value);
-      saveAccount({
-        username: newUsername.value.trim(),
-        hash,
-        created_at: Date.now(),
+      const result = await api("/auth/register", {
+        method: "POST",
+        body: {
+          username: newUsername.value.trim(),
+          password: newPassword.value,
+        },
       });
+      state.registered = true;
+      state.authenticated = true;
+      state.username = result.username;
       createForm.reset();
-      setCreateBusy(false);
       goStep(3);
     } catch (error) {
+      if (error.code === "already_registered") {
+        state.registered = true;
+        state.username = newUsername.value.trim() || state.username;
+        setStatus(createStatus, error.message, "bad");
+        onOnboardLogin();
+        return;
+      }
+      setStatus(createStatus, error.message || "创建失败，请稍后再试。", "bad");
+      if (error.code === "invalid_username") {
+        setFieldError(usernameField, usernameError, error.message);
+        shake(usernameField.querySelector(".control"));
+      } else if (error.code === "invalid_password") {
+        setFieldError(newPasswordField, newPasswordError, error.message);
+        shake(newPasswordField.querySelector(".control"));
+      }
+    } finally {
       setCreateBusy(false);
-      setStatus(createStatus, "创建失败：浏览器不允许保存本地数据。", "bad");
     }
   });
 
-  // ------------------------------------------------------------------ 新手教程导航
-  onboardNext.addEventListener("click", () => goStep(2));
-  onboardBack.addEventListener("click", () => goStep(1));
-  onboardSkip.addEventListener("click", () => {
-    try {
-      sessionStorage.setItem(SKIP_KEY, "1");
-    } catch (error) {
-      // 忽略
-    }
-    showLogin();
-  });
-  onboardLogin.addEventListener("click", () => {
-    showLogin({
-      prefill: account ? account.username : "",
-      message: account
-        ? "账户已创建，输入密码即可登录。"
-        : "账户已创建（仅本次会话）。",
-      kind: "ok",
-    });
-    password.focus();
-  });
-
-  $("start-onboarding").addEventListener("click", (event) => {
-    event.preventDefault();
-    if (account) {
-      setStatus(status, "这台设备已有账户；如需重新创建，请先清空浏览器站点数据。");
+  // ------------------------------------------------------------------ 教程导航
+  function onOnboardLogin() {
+    if (state.authenticated) {
+      goSpace({ auto: true });
+      showAuthed(state.username, { message: "账户已创建，正在进入记忆空间…" });
       return;
     }
-    showOnboarding(1);
+    showLogin({
+      prefill: state.username,
+      message: state.username ? "请输入密码登录。" : "",
+    });
+  }
+
+  onboardNext.addEventListener("click", () => goStep(2));
+  onboardBack.addEventListener("click", () => goStep(1));
+  onboardSkip.addEventListener("click", () => showLogin());
+  onboardLogin.addEventListener("click", onOnboardLogin);
+
+  startWrap.addEventListener("click", (event) => {
+    if (event.target && event.target.id === "start-onboarding") {
+      event.preventDefault();
+      if (state.registered) {
+        setStatus(status, "这台设备已有账户，请直接登录。");
+        return;
+      }
+      showOnboarding(1);
+    }
   });
 
-  // ------------------------------------------------------------------ 演示链接
+  // ------------------------------------------------------------------ 已登录
+  enterSpace.addEventListener("click", () => goSpace());
+  logout.addEventListener("click", async () => {
+    try {
+      await api("/auth/logout", { method: "POST" });
+    } catch (error) {
+      // 即使请求失败也回到登录页；Cookie 可能已失效。
+    }
+    state = { registered: true, authenticated: false, username: state.username };
+    identity.value = state.username || "";
+    password.value = "";
+    showLogin({ prefill: state.username, message: "已退出登录。" });
+  });
+
+  // ------------------------------------------------------------------ 找回密码
   $("forgot").addEventListener("click", (event) => {
     event.preventDefault();
     setStatus(
       status,
-      account
-        ? "本地账户无法找回密码：清空本站点数据后可重新创建。"
-        : "还没有本地账户，先跟着教程创建一个吧。"
+      "本地账户无法自助找回密码。请让管理员执行 /ctm reset-auth 后重新注册。"
     );
   });
 
-  for (const button of document.querySelectorAll("[data-sso]")) {
-    button.addEventListener("click", () => {
-      const label = button.getAttribute("data-sso");
-      setStatus(
-        status,
-        label === "github"
-          ? "演示页未接入 GitHub OAuth。"
-          : "已检测到 AstrBot 面板；真实登录请使用面板账号。"
-      );
-    });
-  }
-
   // ------------------------------------------------------------------ 首屏
-  if (account) {
-    showLogin({ prefill: account.username, message: "欢迎回来。" });
-  } else if (root.dataset.visitor === "first") {
-    showOnboarding(1);
-  } else {
-    // 用户在本会话点过"稍后再说"：先给登录页，不重复弹教程。
-    showLogin();
-  }
+  (async function boot() {
+    try {
+      const data = await api("/auth/status");
+      state = {
+        registered: Boolean(data.registered),
+        authenticated: Boolean(data.authenticated),
+        username: String(data.username || ""),
+      };
+      if (state.authenticated) {
+        showAuthed(state.username);
+      } else if (state.registered) {
+        showLogin({
+          prefill: state.username,
+          message: state.username ? "欢迎回来。" : "",
+        });
+      } else {
+        showOnboarding(1);
+      }
+    } catch (error) {
+      showBootError(
+        "无法读取账户状态。请从 AstrBot 面板的「插件 → 与你的记忆相伴 → 页面」打开本页。"
+      );
+    }
+  })();
 })();

@@ -1,6 +1,26 @@
 # CHANGELOG
 
+## v0.9.0-preview.7（预览版，未发布市场）
+
+### 登录页：服务端账户，真正可用
+
+- 新增 `ctm/auth.py`：用户名 + 密码注册/登录；PBKDF2-HMAC-SHA256（20 万次）+ 随机盐，
+  常数时间校验；连续失败 8 次锁 15 分钟。
+- 新增迁移 `005_auth.sql`（`local_accounts` / `auth_sessions`），`SCHEMA_VERSION` 4→5；
+  单实例单所有者账户（`id=1`），账户与会话跨浏览器、跨手机可用。
+- 会话：随机 token 放 HttpOnly + SameSite=Lax Cookie（30 天），库里只存 SHA-256，
+  登出即删、过期自动清理。
+- 新增 API：`GET /auth/status`、`POST /auth/register`、`POST /auth/login`、`POST /auth/logout`；
+  登录页首屏按服务端状态选择「新手教程 / 登录 / 已登录」，不再使用 localStorage 演示账户。
+- 登录/注册成功自动跳转「同行空间」状态页；已登录卡片提供进入与退出。
+- 新增管理员命令 `/ctm reset-auth confirm`：忘记密码时删除账户与会话（不动记忆数据）。
+- 移除「演示模式」「GitHub / AstrBot 面板」占位按钮与本地明文/哈希账户逻辑。
+- 新增 `tests/test_auth.py`（哈希、注册、登录、过期、防爆破、单账户）；全量 327 项。
+
+---
+
 ## v0.9.0-preview.6（预览版，未发布市场）
+
 
 ### 登录页：首次进入引导创建本地账户
 
