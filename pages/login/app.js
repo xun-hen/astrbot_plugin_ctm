@@ -62,6 +62,17 @@
   const startWrap = $("start-wrap");
   const spaceStats = $("space-stats");
   const spaceMemories = $("space-memories");
+  const summaryRefresh = $("summary-refresh");
+  const consoleEl = $("console");
+  const consoleNav = $("console-nav");
+  const consoleTitle = $("console-title");
+  const consoleBody = $("console-body");
+  const consoleStatus = $("console-status");
+  const consoleUser = $("console-user");
+  const consoleRefresh = $("console-refresh");
+  const consoleBack = $("console-back");
+  const consoleLogout = $("console-logout");
+  let activeTab = "overview";
 
   let state = { registered: false, authenticated: false, username: "" };
   let busy = false;
@@ -535,9 +546,388 @@
     }
   });
 
+
+  // ------------------------------------------------------------------ 同行小屋后台
+  const TAB_TITLES = {
+    overview: "概览",
+    memories: "长期记忆",
+    topics: "话题",
+    turns: "决策",
+    strategies: "策略",
+    health: "健康",
+  };
+
+  function node(tag, className, text) {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    if (text !== undefined && text !== null) element.textContent = String(text);
+    return element;
+  }
+
+  function panel(title, child) {
+    const box = node("div", "panel-block");
+    if (title) box.appendChild(node("h3", null, title));
+    box.appendChild(child);
+    return box;
+  }
+
+  function emptyNote(text) {
+    return node("p", "console-empty", text);
+  }
+
+  function table(headers, rows) {
+    const wrap = node("div");
+    const tableEl = node("table");
+    const thead = document.createElement("thead");
+    const headRow = document.createElement("tr");
+    for (const header of headers) headRow.appendChild(node("th", null, header));
+    thead.appendChild(headRow);
+    const tbody = document.createElement("tbody");
+    for (const cells of rows) {
+      const tr = document.createElement("tr");
+      for (const cell of cells) {
+        const td = node("td", cell && cell.wrap ? "wrap" : null, cell && cell.text !== undefined ? cell.text : cell);
+        if (cell && cell.wrap) td.classList.add("wrap");
+        tr.appendChild(td);
+      }
+      tbody.appendChild(tr);
+    }
+    tableEl.append(thead, tbody);
+    wrap.appendChild(tableEl);
+    return wrap;
+  }
+
+  function fmtTime(value) {
+    const seconds = Number(value);
+    if (!Number.isFinite(seconds) || seconds <= 0) return "–";
+    return new Date(seconds * 1000).toLocaleString("zh-CN", { hour12: false });
+  }
+
+  function shortSession(value) {
+    const text = String(value || "");
+    const parts = text.split(":");
+    return parts.length >= 3 ? `${parts[0]}:${parts.slice(2).join(":")}` : text || "–";
+  }
+
+  function statTiles(items) {
+    const grid = node("div", "console-stats");
+    for (const [label, value] of items) {
+      const tile = node("div", "console-tile");
+      tile.append(node("span", null, label), node("strong", null, value));
+      grid.appendChild(tile);
+    }
+    return grid;
+  }
+
+  function showConsole() {
+    showView("console");
+    consoleUser.textContent = state.username || "–";
+    switchTab(activeTab);
+  }
+
+  function switchTab(tab) {
+    activeTab = TAB_TITLES[tab] ? tab : "overview";
+    for (const button of consoleNav.querySelectorAll("button")) {
+      button.classList.toggle("is-active", button.dataset.tab === activeTab);
+    }
+    consoleTitle.textContent = TAB_TITLES[activeTab];
+    loadTab(activeTab);
+  }
+
+  async function loadTab(tab) {
+    consoleBody.replaceChildren();
+    const pending = emptyNote("正在读取…");
+    consoleBody.appendChild(pending);
+    setStatus(consoleStatus, "");
+    try {
+      if (tab === "overview") await renderOverviewTab();
+      else if (tab === "memories") await renderMemoriesTab();
+      else if (tab === "topics") await renderTopicsTab();
+      else if (tab === "turns") await renderTurnsTab();
+      else if (tab === "strategies") await renderStrategiesTab();
+      else await renderHealthTab();
+      pending.remove();
+      setStatus(consoleStatus, "");
+    } catch (error) {
+      consoleBody.replaceChildren();
+      const failed = emptyNote(
+        `读取失败：${error && error.message ? error.message : "未知错误"}`
+      );
+      failed.classList.add("bad");
+      consoleBody.appendChild(failed);
+      setStatus(consoleStatus, "请稍后点「刷新」重试。", "bad");
+    }
+  }
+
+  async function renderOverviewTab() {
+    const overview = await api("/overview");
+    const diag = overview.diag || {};
+    const tables = overview.tables || {};
+    const longterm = overview.longterm || {};
+    consoleBody.appendChild(
+      statTiles([
+        ["长期记忆", String(longterm.items ?? "–")],
+        ["话题", String(tables.topics ?? "–")],
+        ["决策", String(diag.decisions ?? "–")],
+        ["会话", String(tables.sessions ?? "–")],
+      ])
+    );
+
+    const selfcheck = overview.selfcheck || {};
+    const list = node("div");
+    for (const item of selfcheck.items || []) {
+      const row = node("div", "selfcheck-row");
+      const level = String(item.level || "info");
+      row.append(
+        node("span", `badge ${level}`, level),
+        node("strong", null, item.title || ""),
+        node("span", null, item.detail || "")
+      );
+      list.appendChild(row);
+    }
+    consoleBody.appendChild(
+      panel(
+        `自检 · ${selfcheck.ok ? "通过" : "有阻断项"}`,
+        list.childElementCount ? list : emptyNote("暂无自检数据")
+      )
+    );
+
+    const info = node("div");
+    const entries = [
+      ["运行模式", overview.topic?.mode],
+      ["聚合窗口", `${overview.aggregation?.debounce_seconds ?? "–"}s`],
+      ["注入预算", `${overview.budget?.injection_tokens ?? "–"} tokens`],
+      ["长期记忆开关", overview.longterm?.enabled ? "开" : "关"],
+      ["数据库", overview.db?.ok ? `${(overview.db.size_bytes / 1024).toFixed(0)} KB / ${overview.db.tables} 表` : "异常"],
+    ];
+    for (const [key, value] of entries) {
+      const line = node("div", "relation-line");
+      line.append(node("span", null, key), node("strong", null, value ?? "–"));
+      info.appendChild(line);
+    }
+    consoleBody.appendChild(panel("运行信息", info));
+  }
+
+  async function renderMemoriesTab() {
+    const data = await api("/memories", { params: { limit: 50 } });
+    const items = data.items || [];
+    if (!items.length) {
+      consoleBody.appendChild(panel("长期记忆", emptyNote("还没有长期记忆。")));
+      return;
+    }
+    consoleBody.appendChild(
+      panel(
+        `长期记忆 · ${items.length} 条`,
+        table(
+          ["时间", "作用域", "类型", "状态", "内容"],
+          items.map((row) => [
+            fmtTime(row.at),
+            shortSession(row.scope),
+            row.kind || "–",
+            row.status || "–",
+            { text: row.slot_key ? `${row.slot_key}: ${row.content}` : row.content || "", wrap: true },
+          ])
+        )
+      )
+    );
+  }
+
+  async function renderTopicsTab() {
+    const data = await api("/topics", { params: { limit: 50 } });
+    const items = data.items || [];
+    consoleBody.appendChild(
+      panel(
+        `最近话题 · ${items.length} 条`,
+        items.length
+          ? table(
+              ["时间", "会话", "标题", "状态"],
+              items.map((row) => [
+                fmtTime(row.at),
+                shortSession(row.session),
+                { text: row.title || "–", wrap: true },
+                row.status || "–",
+              ])
+            )
+          : emptyNote("暂无话题。")
+      )
+    );
+  }
+
+  async function renderTurnsTab() {
+    const data = await api("/turns", { params: { limit: 50 } });
+    const items = data.items || [];
+    consoleBody.appendChild(
+      panel(
+        `最近决策 · ${items.length} 条`,
+        items.length
+          ? table(
+              ["时间", "会话", "动作", "人格", "Tokens", "丢弃"],
+              items.map((row) => [
+                fmtTime(row.at),
+                shortSession(row.session),
+                row.action || "–",
+                row.persona || "–",
+                String(row.tokens ?? "–"),
+                String(row.dropped ?? "–"),
+              ])
+            )
+          : emptyNote("暂无决策记录。")
+      )
+    );
+  }
+
+  async function renderStrategiesTab() {
+    const data = await api("/strategies");
+    const relation = await api("/relation", { params: { limit: 60 } });
+    const sourceText = Object.entries(data.sources || {})
+      .map(([key, value]) => `${key}:${value}`)
+      .join(" / ") || "无";
+    const bucketText = (data.similarity_buckets || [])
+      .map((bucket) => `${bucket.label} ${bucket.count}`)
+      .join(" / ") || "无";
+    consoleBody.appendChild(
+      statTiles([
+        ["决策样本", String(data.total ?? "–")],
+        ["判定来源", sourceText],
+        ["相似度分桶", bucketText],
+        ["覆盖审计", String((data.override_audit || []).length)],
+      ])
+    );
+
+    const series = relation.items || [];
+    const relationBox = node("div");
+    const latest = series.slice(-5).reverse();
+    if (!latest.length) {
+      relationBox.appendChild(emptyNote("暂无关系快照（新决策开始记录）。"));
+    }
+    for (const point of latest) {
+      const line = node("div", "relation-line");
+      line.appendChild(node("span", null, fmtTime(point.at)));
+      line.appendChild(node("span", null, `张力 ${Number(point.tension).toFixed(2)}`));
+      const bar = node("div", "relation-bar");
+      const fill = node("i");
+      fill.style.width = `${Math.round(Number(point.tension) * 100)}%`;
+      bar.appendChild(fill);
+      line.appendChild(bar);
+      relationBox.appendChild(line);
+    }
+    consoleBody.appendChild(panel("关系张力（最近 5 条）", relationBox));
+
+    const form = document.createElement("form");
+    form.className = "override-form";
+    const sessionInput = document.createElement("input");
+    sessionInput.placeholder = "会话 unified_msg_origin";
+    sessionInput.required = true;
+    const actionSelect = document.createElement("select");
+    for (const [value, label] of [
+      ["continue", "continue · 继续"],
+      ["soft_boundary", "soft_boundary · 软切"],
+      ["hard_switch", "hard_switch · 硬切"],
+    ]) {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = label;
+      actionSelect.appendChild(option);
+    }
+    const submitOverride = node("button", "ghost", "覆盖下一轮");
+    submitOverride.type = "submit";
+    form.append(sessionInput, actionSelect, submitOverride);
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const sessionId = sessionInput.value.trim();
+      if (!sessionId) {
+        setStatus(consoleStatus, "请填写会话 ID。", "bad");
+        return;
+      }
+      try {
+        await api("/judge/override", {
+          method: "POST",
+          body: { session_id: sessionId, action: actionSelect.value },
+        });
+        setStatus(consoleStatus, "已登记一次性覆盖：下一轮生效，10 分钟内有效。", "ok");
+        sessionInput.value = "";
+      } catch (error) {
+        setStatus(consoleStatus, `覆盖失败：${error.message || error}`, "bad");
+      }
+    });
+    const overrideBox = node("div");
+    overrideBox.appendChild(
+      emptyNote("一次性纠正：只影响下一轮判定，10 分钟 TTL，用掉即删。")
+    );
+    overrideBox.appendChild(form);
+    consoleBody.appendChild(panel("一次性判定纠正", overrideBox));
+
+    const recent = data.recent || [];
+    consoleBody.appendChild(
+      panel(
+        `最近原因链 · ${recent.length} 条`,
+        recent.length
+          ? table(
+              ["时间", "会话", "动作", "判定", "来源", "相似度"],
+              recent.map((row) => [
+                fmtTime(row.at),
+                shortSession(row.session),
+                row.action || "–",
+                row.verdict || "–",
+                row.source || "–",
+                String(row.similarity ?? "–"),
+              ])
+            )
+          : emptyNote("暂无判定记录。")
+      )
+    );
+  }
+
+  async function renderHealthTab() {
+    const health = await api("/health");
+    const db = health.db || {};
+    consoleBody.appendChild(
+      statTiles([
+        ["数据库", db.ok ? "正常" : "异常"],
+        ["归档队列", String(health.archive_queue ?? "–")],
+        ["聚合进行中", String(health.aggregation_active ?? 0)],
+        ["长期记忆", String(health.longterm?.items ?? "–")],
+      ])
+    );
+    const info = node("div");
+    const selfcheck = health.selfcheck || {};
+    for (const item of selfcheck.items || []) {
+      const row = node("div", "selfcheck-row");
+      row.append(
+        node("span", `badge ${item.level || "info"}`, item.level || "info"),
+        node("strong", null, item.title || ""),
+        node("span", null, item.detail || "")
+      );
+      info.appendChild(row);
+    }
+    consoleBody.appendChild(panel("自检明细", info));
+    const meta = node("div");
+    for (const [key, value] of [
+      ["数据库路径", db.path || "–"],
+      ["大小", db.size_bytes ? `${(db.size_bytes / 1024).toFixed(1)} KB` : "–"],
+      ["表数量", db.tables ?? "–"],
+    ]) {
+      const line = node("div", "relation-line");
+      line.append(node("span", null, key), node("strong", null, value));
+      meta.appendChild(line);
+    }
+    consoleBody.appendChild(panel("存储", meta));
+  }
+
   // ------------------------------------------------------------------ 已登录
-  enterSpace.addEventListener("click", () => loadSpace());
-  logout.addEventListener("click", async () => {
+  enterSpace.addEventListener("click", () => showConsole());
+  if (summaryRefresh) {
+    summaryRefresh.addEventListener("click", () => loadSpace());
+  }
+  consoleRefresh.addEventListener("click", () => loadTab(activeTab));
+  consoleBack.addEventListener("click", () => {
+    showAuthed(state.username);
+    loadSpace();
+  });
+  for (const button of consoleNav.querySelectorAll("button")) {
+    button.addEventListener("click", () => switchTab(button.dataset.tab));
+  }
+  async function doLogout() {
     try {
       await api("/auth/logout", {
         method: "POST",
@@ -551,7 +941,10 @@
     identity.value = state.username || "";
     password.value = "";
     showLogin({ prefill: state.username, message: "已退出登录。" });
-  });
+  }
+
+  logout.addEventListener("click", () => doLogout());
+  consoleLogout.addEventListener("click", () => doLogout());
 
   // ------------------------------------------------------------------ 找回密码
   $("forgot").addEventListener("click", (event) => {

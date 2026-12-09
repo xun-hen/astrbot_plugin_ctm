@@ -43,8 +43,9 @@ desc: |-
   v0.9.0-preview.6（预览版）：登录页改为首次进入自动新手教程，3 步引导创建本地账户（用户名+密码、无需邮箱、不申请内测）；账户仅存本地哈希。
   v0.9.0-preview.7（预览版）：登录页改为服务端账户——注册/登录写入 SQLite（迁移 005），PBKDF2 哈希 + HttpOnly 会话 Cookie，跨设备可登录；新增 /ctm reset-auth。
   v0.9.0-preview.8（预览版）：登录页改走 AstrBot 插件页面 bridge 并携带会话 token，修复面板内直接 fetch 扩展 API 无鉴权导致「无法读取账户状态」。
+  v0.9.0-preview.9（预览版）：登录后停留「同行小屋」摘要，点「进入」打开页内后台（概览/长期记忆/话题/决策/策略/健康），适配面板 iframe 沙箱，不依赖页面跳转。
   记忆按用户/群聊隔离，默认 SQLite 自包含，零第三方依赖。
-version: v0.9.0-preview.8
+version: v0.9.0-preview.9
 author: xun-hen
 repo: https://github.com/xun-hen/astrbot_plugin_ctm
 astrbot_version: ">=4.26"

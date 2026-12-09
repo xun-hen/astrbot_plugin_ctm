@@ -412,7 +412,7 @@
           </span>
           <span class="card-kicker">Memoria</span>
         </div>
-        <h2>记忆空间</h2>
+        <h2>同行小屋</h2>
         <p class="sub">
           欢迎回来，<strong class="authed-name" id="authed-name">–</strong>
           <span class="muted-inline">· 会话有效</span>
@@ -422,7 +422,7 @@
         <ul class="space-list" id="space-memories"></ul>
         <p class="space-note" id="authed-status" role="status" aria-live="polite"></p>
         <button class="submit" type="button" id="enter-space">
-          <span>刷新数据</span>
+          <span>进入</span>
           <svg class="arrow" viewBox="0 0 20 20" aria-hidden="true">
             <path
               d="M4 10h11m0 0-4.2-4.2M15 10l-4.2 4.2"
@@ -434,7 +434,10 @@
             />
           </svg>
         </button>
-        <button class="ghost full" type="button" id="logout">退出登录</button>
+        <div class="summary-actions">
+          <button class="ghost" type="button" id="summary-refresh">刷新摘要</button>
+          <button class="ghost" type="button" id="logout">退出登录</button>
+        </div>
       </div>
 
       <!-- 登录卡片 -->
@@ -584,6 +587,49 @@
       </p>
     </section>
   </main>
+
+
+  <!-- 同行小屋 · 后台（登录后点「进入」打开；全部走 bridge） -->
+  <section class="console" id="console" aria-label="同行小屋后台">
+    <aside class="console-side">
+      <div class="console-brand">
+        <span class="mark mark-xs" aria-hidden="true">
+          <svg viewBox="0 0 40 40" fill="none">
+            <path d="M20 5.5c-7.4 0-13.4 5.6-13.4 12.6 0 3.8 1.7 7.2 4.5 9.5l-1.6 6.4 6.3-2.5c1.3.3 2.7.5 4.2.5 7.4 0 13.4-5.6 13.4-12.6S27.4 5.5 20 5.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+            <path d="M13.6 18.4c1.9-1.5 4.1-1.5 6 0 1.9 1.5 4.1 1.5 6 0" stroke="url(#console-grad)" stroke-width="1.8" stroke-linecap="round" />
+            <defs><linearGradient id="console-grad" x1="13" y1="20" x2="27" y2="20"><stop stop-color="#b7a5ff" /><stop offset="1" stop-color="#7de8d6" /></linearGradient></defs>
+          </svg>
+        </span>
+        <div><strong>同行小屋</strong><span>Companion Cabin</span></div>
+      </div>
+      <nav class="console-nav" id="console-nav" role="tablist">
+        <button type="button" class="is-active" data-tab="overview">概览</button>
+        <button type="button" data-tab="memories">长期记忆</button>
+        <button type="button" data-tab="topics">话题</button>
+        <button type="button" data-tab="turns">决策</button>
+        <button type="button" data-tab="strategies">策略</button>
+        <button type="button" data-tab="health">健康</button>
+      </nav>
+      <div class="console-user">
+        <span id="console-user">–</span>
+        <div class="console-user-actions">
+          <button type="button" id="console-back">返回摘要</button>
+          <button type="button" id="console-logout">退出登录</button>
+        </div>
+      </div>
+    </aside>
+    <div class="console-main">
+      <header class="console-head">
+        <div>
+          <p class="eyebrow"><span class="pulse"></span>Companion Cabin</p>
+          <h2 id="console-title">概览</h2>
+        </div>
+        <button type="button" class="ghost" id="console-refresh">刷新</button>
+      </header>
+      <div class="console-body" id="console-body"></div>
+      <p class="space-note" id="console-status" role="status" aria-live="polite"></p>
+    </div>
+  </section>
 
   <script src="./app.js" defer></script>
 </body>
