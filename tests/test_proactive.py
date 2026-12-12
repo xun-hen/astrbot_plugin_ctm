@@ -365,6 +365,17 @@ class HelpersTest(unittest.TestCase):
             pa.in_quiet_hours(ts(2026, 12, 5, 12, 0), cfg.quiet_hours, cfg.timezone)
         )
         self.assertFalse(pa.in_quiet_hours(0, "bad", "Asia/Shanghai"))
+        # 作息浮动：08:00 后默认再缓冲 30 分钟。
+        self.assertTrue(
+            pa.in_quiet_hours(
+                ts(2026, 12, 5, 8, 15), cfg.quiet_hours, cfg.timezone, 30
+            )
+        )
+        self.assertFalse(
+            pa.in_quiet_hours(
+                ts(2026, 12, 5, 8, 31), cfg.quiet_hours, cfg.timezone, 30
+            )
+        )
 
     def test_day_start(self) -> None:
         start = pa.day_start(ts(2026, 12, 5, 12, 0), "Asia/Shanghai")

@@ -147,8 +147,9 @@ CREATE TABLE IF NOT EXISTS character_state (
 | `energy_sleep_recover_per_hour` | `0.18` | 睡眠时段每小时恢复 |
 | `mood_baseline` | `0.55` | 心情回归基线 |
 | `mood_regress_per_hour` | `0.05` | 每小时向基线回归速度 |
-| `sleep_start` | `"23:30"` | 睡眠时段开始 |
-| `sleep_end` | `"07:00"` | 睡眠时段结束 |
+| `sleep_start` | `"23:30"` | 大致睡眠时段开始 |
+| `sleep_end` | `"07:00"` | 大致睡眠时段结束 |
+| `sleep_fuzz_minutes` | `60` | 作息浮动缓冲（分钟） |
 | `late_night_energy_penalty` | `0.02` | 深夜每轮额外扣精力 |
 | `max_inject_chars` | `60` | 注入段最大字符数 |
 
@@ -242,6 +243,7 @@ class ProactiveIntent:
 | `enabled` | `false` | 总开关 |
 | `self_send` | `true` | 无宿主时的投递方式 |
 | `quiet_hours` | `"23:00-08:00"` | 静音时段 |
+| `quiet_fuzz_minutes` | `30` | 静音边界缓冲（分钟） |
 | `min_silence_hours` | `8` | 用户沉默多久才考虑主动 |
 | `min_interval_hours` | `24` | 两次主动的最小间隔 |
 | `daily_cap` | `1` | 每日上限 |

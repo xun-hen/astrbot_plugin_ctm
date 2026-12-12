@@ -319,7 +319,8 @@ class CtmCommands:
                 f"最近演进：{reasons}",
                 f"注入：{'开' if cfg.inject else '关'}"
                 f"（≤{cfg.max_inject_chars} 字）"
-                f"  睡眠 {cfg.sleep_start}-{cfg.sleep_end}",
+                f"  大致睡眠 {cfg.sleep_start}-{cfg.sleep_end}"
+                f"（±{cfg.sleep_fuzz_minutes} 分钟）",
             ]
         )
 

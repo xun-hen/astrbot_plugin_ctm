@@ -232,8 +232,10 @@ class CharacterConfig:
         energy_sleep_recover_per_hour: 睡眠时段每小时精力恢复。
         mood_baseline: 心情回归基线。
         mood_regress_per_hour: 每小时向基线回归速度。
-        sleep_start: 睡眠时段开始（HH:MM）。
-        sleep_end: 睡眠时段结束（HH:MM）。
+        sleep_start: 大致睡眠时段开始（HH:MM）。
+        sleep_end: 大致睡眠时段结束（HH:MM）。
+        sleep_fuzz_minutes: 作息浮动缓冲（分钟）；前后各缓冲一段，边界按半速恢复，
+            不要求精确入睡/起床。
         late_night_energy_penalty: 深夜每轮额外扣的精力。
         max_inject_chars: 注入段最大字符数。
         timezone: 计算时段用的时区（来自 basic.timezone，不是独立面板键）。
@@ -247,6 +249,7 @@ class CharacterConfig:
     mood_regress_per_hour: float = 0.05
     sleep_start: str = "23:30"
     sleep_end: str = "07:00"
+    sleep_fuzz_minutes: int = 60
     late_night_energy_penalty: float = 0.02
     max_inject_chars: int = 60
     timezone: str = "Asia/Shanghai"
@@ -260,6 +263,7 @@ class ProactiveConfig:
         enabled: 是否启用主动行为。
         self_send: 无宿主插件接管时由 CTM 自己发送。
         quiet_hours: 静音时段（HH:MM-HH:MM，可跨天）。
+        quiet_fuzz_minutes: 静音边界缓冲（分钟）；前后各放宽一段，适配不固定作息。
         min_silence_hours: 用户沉默多久才考虑主动。
         min_interval_hours: 两次主动的最小间隔。
         daily_cap: 每个会话每日主动上限。
@@ -277,6 +281,7 @@ class ProactiveConfig:
     enabled: bool = True
     self_send: bool = True
     quiet_hours: str = "23:00-08:00"
+    quiet_fuzz_minutes: int = 30
     min_silence_hours: int = 8
     min_interval_hours: int = 24
     daily_cap: int = 1
@@ -438,6 +443,9 @@ def _load_character(raw: dict[str, Any], timezone: str) -> CharacterConfig:
         ),
         sleep_start=_str(raw, "sleep_start", defaults.sleep_start),
         sleep_end=_str(raw, "sleep_end", defaults.sleep_end),
+        sleep_fuzz_minutes=_int(
+            raw, "sleep_fuzz_minutes", defaults.sleep_fuzz_minutes, 0, 240
+        ),
         late_night_energy_penalty=_float(
             raw,
             "late_night_energy_penalty",
@@ -468,6 +476,9 @@ def _load_proactive(raw: dict[str, Any], timezone: str) -> ProactiveConfig:
         enabled=_bool(raw, "enabled", defaults.enabled),
         self_send=_bool(raw, "self_send", defaults.self_send),
         quiet_hours=_str(raw, "quiet_hours", defaults.quiet_hours),
+        quiet_fuzz_minutes=_int(
+            raw, "quiet_fuzz_minutes", defaults.quiet_fuzz_minutes, 0, 240
+        ),
         min_silence_hours=_int(
             raw, "min_silence_hours", defaults.min_silence_hours, 0, 168
         ),

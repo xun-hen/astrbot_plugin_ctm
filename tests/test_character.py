@@ -39,7 +39,11 @@ class AdvanceTest(unittest.TestCase):
         out = ch.advance(
             state,
             end,
-            cfg(energy_sleep_recover_per_hour=0.05, energy_decay_per_hour=0.1),
+            cfg(
+                energy_sleep_recover_per_hour=0.05,
+                energy_decay_per_hour=0.1,
+                sleep_fuzz_minutes=0,
+            ),
         )
         # 清醒 1.5h：-0.15；睡眠 7.5h：+0.375
         self.assertAlmostEqual(out.energy, 0.4 - 0.15 + 0.375, places=6)
@@ -74,6 +78,15 @@ class AdvanceTest(unittest.TestCase):
         state = ch.CharacterState(persona_key="p", energy=0.5, updated_at=100.0)
         out = ch.advance(state, 50.0, cfg())
         self.assertEqual(out, state)
+
+    def test_fuzzy_sleep_edges_count_half(self) -> None:
+        hours = ch.fuzzy_sleep_hours(
+            ts(2026, 12, 5, 22, 30),
+            ts(2026, 12, 5, 23, 30),
+            cfg(sleep_fuzz_minutes=60),
+        )
+        # 22:30–23:30 全在缓冲区内（核心窗口 23:30 才开始），按 50% 计。
+        self.assertAlmostEqual(hours, 0.5, places=6)
 
     def test_sleep_overlap_across_midnight(self) -> None:
         hours = ch.sleep_overlap_hours(

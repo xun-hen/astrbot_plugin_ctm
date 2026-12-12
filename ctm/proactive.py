@@ -60,8 +60,10 @@ def _parse_hhmm(text: str) -> int | None:
     return None
 
 
-def in_quiet_hours(now: float, text: str, tz_name: str) -> bool:
-    """判断时刻是否落在静音时段（支持跨天，如 23:00-08:00）。"""
+def in_quiet_hours(
+    now: float, text: str, tz_name: str, fuzz_minutes: int = 0
+) -> bool:
+    """判断时刻是否落在静音时段（支持跨天）；fuzz 为前后缓冲分钟。"""
     parts = str(text or "").replace("－", "-").split("-")
     if len(parts) != 2:
         return False
@@ -69,6 +71,9 @@ def in_quiet_hours(now: float, text: str, tz_name: str) -> bool:
     end = _parse_hhmm(parts[1])
     if start is None or end is None or start == end:
         return False
+    fuzz = max(0, min(240, int(fuzz_minutes or 0)))
+    start = (start - fuzz) % 1440
+    end = (end + fuzz) % 1440
     local = datetime.fromtimestamp(float(now), _tz(tz_name))
     minute = local.hour * 60 + local.minute
     if start < end:
@@ -282,7 +287,9 @@ class ProactiveManager:
         platform = candidate.session_id.split(":", 1)[0] if candidate.session_id else ""
         if cfg.allowed_platforms and platform not in cfg.allowed_platforms:
             return False, "platform_filtered"
-        if in_quiet_hours(now, cfg.quiet_hours, cfg.timezone):
+        if in_quiet_hours(
+            now, cfg.quiet_hours, cfg.timezone, cfg.quiet_fuzz_minutes
+        ):
             return False, "quiet_hours"
         last_active = float(self._store.session_last_active(candidate.session_id) or 0.0)
         if last_active <= 0 or now - last_active > ACTIVE_WINDOW_HOURS * 3600:

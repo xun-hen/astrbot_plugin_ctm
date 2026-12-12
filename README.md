@@ -1,6 +1,6 @@
 # 与你的记忆相伴（Cognitive Turn Manager）
 
-> **状态：v0.9.0-preview.13（预览版，未上市场）**。市场/默认分支装到的是 `v0.8.6` 正式版；
+> **状态：v0.9.0-preview.14（预览版，未上市场）**。市场/默认分支装到的是 `v0.8.6` 正式版；
 > 本分支在市场版之上新增 **角色状态层（M1）**、**主动行为钩子（M2）**、**表达编排钩子（M3）**
 > （v0.9.0-preview.3 起默认开启，可在面板关闭），并保留多图聚合、记忆召回衰减/门控、
 > 长期记忆槽位与指令残句清理；v0.9.0-preview.4 起提供策略可视化与一次性判定纠正。
@@ -47,7 +47,7 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 
 要求 AstrBot `>= 4.26`，Python 3.10+。
 
-### 预览版（v0.9.0-preview.13）安装
+### 预览版（v0.9.0-preview.14）安装
 
 > 市场版 `v0.8.6` 已把 preview.1–.6 的内容转正。后续修复继续在 **`preview` 分支** 迭代
 > （未发布市场），需要尝鲜按下面的方式装；从市场或裸仓库地址装到的就是 `v0.8.6`。
@@ -71,7 +71,7 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
   装到的是**市场稳定版 `v0.8.6`**。
 - 不要用 `POST /api/v1/plugins/{id}/update` 升级预览版：不带 `download_url` 时它拉默认分支 `main`，
   等于把已装的预览版降回稳定版。
-- 预览版用 semver 预发布号：`v0.9.0-preview.13` **低于**将来的 `v0.9.0`、**高于**市场版 `v0.8.6`。
+- 预览版用 semver 预发布号：`v0.9.0-preview.14` **低于**将来的 `v0.9.0`、**高于**市场版 `v0.8.6`。
   所以装预览版不会被市场 `0.8.6` 覆盖升级，将来正式版也能正常提示升级。
 - 本预览版在市场版基础上新增角色状态层、主动行为钩子、表达编排钩子与策略可视化（前三组 v0.9.0-preview.3 起默认开启，可在面板关闭）；
   完整改动见 `CHANGELOG.md` 顶部。
@@ -110,11 +110,13 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
 | `character.enabled` | `true` | 角色状态层（M1）：按 persona 维护精力/心情，注入「角色此刻」 |
 | `character.energy_decay_per_hour` | `0.02` | 空闲时每小时精力衰减（调慢后约 2%/小时） |
 | `character.inject` | `true` | 是否注入「角色此刻」段（与长期记忆共用预算） |
-| `character.sleep_start` / `sleep_end` | `23:30` / `07:00` | 睡眠时段：按小时恢复精力、深夜额外扣精力 |
+| `character.sleep_start` / `sleep_end` | `23:30` / `07:00` | 大致睡眠时段：按小时恢复精力、深夜额外扣精力 |
+| `character.sleep_fuzz_minutes` | `60` | 作息浮动缓冲：前后各缓冲，边界按半速恢复，不要求精确入睡/起床 |
 | `character.max_inject_chars` | `60` | 「角色此刻」最大字符数 |
 | `proactive.enabled` | `true` | 主动行为（M2）：后台扫描并主动问候（受闸门约束） |
 | `expression.enabled` | `true` | 表达编排（M3）：输出分段/软化/表情意图，不内置渲染 |
 | `proactive.quiet_hours` | `23:00-08:00` | 静音时段（不主动） |
+| `proactive.quiet_fuzz_minutes` | `30` | 静音边界缓冲：前后各放宽，适配不固定作息 |
 | `proactive.min_silence_hours` | `8` | 用户沉默多久才考虑主动 |
 | `proactive.daily_cap` | `1` | 每会话每日主动上限 |
 | `proactive.sources` | `["promise","tension"]` | 候选来源：promise / tension / follow_up |

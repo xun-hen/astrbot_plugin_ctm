@@ -372,7 +372,8 @@ def _check_character(plugin: Any) -> dict[str, str] | None:
         "角色状态",
         f"已启用（{len(rows)} 个 persona，注入"
         f"{'开' if getattr(cfg, 'inject', False) else '关'}；"
-        f"睡眠 {getattr(cfg, 'sleep_start', '?')}-{getattr(cfg, 'sleep_end', '?')}）",
+        f"大致睡眠 {getattr(cfg, 'sleep_start', '?')}-{getattr(cfg, 'sleep_end', '?')}"
+        f"（±{getattr(cfg, 'sleep_fuzz_minutes', 0)} 分钟））",
     )
 
 

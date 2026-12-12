@@ -121,18 +121,18 @@ def is_sleep_time(ts: float, cfg: CharacterConfig, tz: Any = None) -> bool:
     return minute >= start or minute < end
 
 
-def sleep_overlap_hours(
-    start_ts: float, end_ts: float, cfg: CharacterConfig, tz: Any = None
+def _window_overlap_hours(
+    start_ts: float,
+    end_ts: float,
+    sleep_start: int,
+    sleep_end: int,
+    zone: Any,
 ) -> float:
-    """统计 `[start_ts, end_ts)` 与每日睡眠窗口的重叠小时数（确定性、跨天正确）。"""
-    if end_ts <= start_ts:
+    """统计 `[start_ts, end_ts)` 与某个每日窗口（当天分钟数）的重叠小时数。"""
+    if end_ts <= start_ts or sleep_start == sleep_end:
         return 0.0
-    zone = tz or local_tz(cfg.timezone)
     begin = datetime.fromtimestamp(float(start_ts), zone)
     finish = datetime.fromtimestamp(float(end_ts), zone)
-    sleep_start, sleep_end = sleep_window(cfg)
-    if sleep_start == sleep_end:
-        return 0.0
     total = 0.0
     day: date = begin.date()
     # 上限兜底：正常调用间隔只有小时级，这里防病态时间戳（如时钟回拨到 1970）。
@@ -160,6 +160,38 @@ def sleep_overlap_hours(
     return total
 
 
+def sleep_overlap_hours(
+    start_ts: float, end_ts: float, cfg: CharacterConfig, tz: Any = None
+) -> float:
+    """统计与核心睡眠窗口的重叠小时数（确定性、跨天正确）。"""
+    zone = tz or local_tz(cfg.timezone)
+    sleep_start, sleep_end = sleep_window(cfg)
+    return _window_overlap_hours(start_ts, end_ts, sleep_start, sleep_end, zone)
+
+
+def fuzzy_sleep_hours(
+    start_ts: float, end_ts: float, cfg: CharacterConfig, tz: Any = None
+) -> float:
+    """按「大致作息」折中计算睡眠小时数。
+
+    作息不固定时，入睡/起床会前后浮动。核心窗口按 100% 计睡眠；
+    核心窗口前后各 `sleep_fuzz_minutes` 分钟按 50% 计睡眠，
+    既不会因为晚睡半小时就完全不恢复，也不会把清醒时间当成熟睡。
+    """
+    zone = tz or local_tz(cfg.timezone)
+    sleep_start, sleep_end = sleep_window(cfg)
+    core = _window_overlap_hours(start_ts, end_ts, sleep_start, sleep_end, zone)
+    fuzz = max(0, min(240, int(getattr(cfg, "sleep_fuzz_minutes", 0) or 0)))
+    if fuzz <= 0 or sleep_start == sleep_end:
+        return core
+    expanded_start = (sleep_start - fuzz) % 1440
+    expanded_end = (sleep_end + fuzz) % 1440
+    expanded = _window_overlap_hours(
+        start_ts, end_ts, expanded_start, expanded_end, zone
+    )
+    return core + max(0.0, expanded - core) * 0.5
+
+
 # --------------------------------------------------------------------------- 演进
 def advance(
     state: CharacterState, now: float, cfg: CharacterConfig, *, tz: Any = None
@@ -173,7 +205,7 @@ def advance(
         return state
     zone = tz or local_tz(cfg.timezone)
     total_hours = (now - state.updated_at) / HOUR
-    sleep_hours = min(total_hours, sleep_overlap_hours(state.updated_at, now, cfg, zone))
+    sleep_hours = min(total_hours, fuzzy_sleep_hours(state.updated_at, now, cfg, zone))
     awake_hours = max(0.0, total_hours - sleep_hours)
     energy = state.energy
     energy -= cfg.energy_decay_per_hour * awake_hours
