@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## v0.9.0-preview.16（预览版，未发布市场）
+
+### 清理插件描述带来的日志噪音
+
+- `metadata.yaml` 的 `desc` 从 3,800 字的历史变更记录压缩为 10 行功能简介；
+  插件加载时不再把整段旧版本日志刷进面板日志。
+- 版本号与功能列表以 `version` / `CHANGELOG.md` 为准，描述里不再写「当前为 vX」。
+- 说明：日志里的 `Config key order fixed: injection/observability` 是 AstrBot 对
+  设置页分组重排做的一次性顺序归一化（INFO），会自动保存，不是错误。
+
+---
+
 ## v0.9.0-preview.15（预览版，未发布市场）
 
 ### 重做设置界面（AstrBot 插件配置页）
