@@ -49,8 +49,9 @@ desc: |-
   v0.9.0-preview.12（预览版）：按 UI/UX 评审落地 P0——表格搜索/筛选/标准分页、长文本省略+详情弹窗、覆盖/接管二次确认；P1——字号对比度、相对时间、圆点徽章、零值列自动隐藏、角色状态说明。
   v0.9.0-preview.13（预览版）：纯 SVG 图表（24h 精力/心情曲线、雷达、来源/相似度条形）、列显示设置、自检折叠/一键复制、关怀历史筛选；新增 character_history（schema v6）。
   v0.9.0-preview.14（预览版）：作息改为「大致时段 + 浮动缓冲」——睡眠边界半速恢复（sleep_fuzz_minutes=60），静音时段前后放宽（quiet_fuzz_minutes=30），不再要求固定入睡/起床时间。
+  v0.9.0-preview.15（预览版）：重做插件设置页——按 ①~⑪ 编号分组、常用项前置、58 个高级项折叠进「更多配置」、补全 hint 与依赖条件；键与默认值不变。
   记忆按用户/群聊隔离，默认 SQLite 自包含，零第三方依赖。
-version: v0.9.0-preview.14
+version: v0.9.0-preview.15
 author: xun-hen
 repo: https://github.com/xun-hen/astrbot_plugin_ctm
 astrbot_version: ">=4.26"

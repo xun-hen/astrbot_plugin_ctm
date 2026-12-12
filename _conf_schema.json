@@ -1,42 +1,119 @@
 {
   "basic": {
-    "description": "基础设置",
+    "description": "① 基础",
     "type": "object",
-    "hint": "总开关、数据库位置与时区。数据默认落在插件自己的数据目录，卸载插件后仍可单独备份。",
+    "hint": "总开关、时区与数据库。第一次使用只需确认「启用」和「时区」，其余可保持默认。",
     "obvious_hint": true,
     "items": {
       "enabled": {
         "description": "启用认知中枢",
         "type": "bool",
         "default": true,
-        "hint": "关闭后不判定、不注入、不归档，插件整体不工作（退化为未安装）。",
+        "hint": "关闭后停止所有 CTM 行为，已存数据不会删除。",
         "obvious_hint": true
-      },
-      "db_path": {
-        "description": "SQLite 数据库路径",
-        "type": "string",
-        "default": "ctm.sqlite3",
-        "hint": "相对路径相对于插件数据目录（data/plugin_data/astrbot_plugin_ctm/）。也可以填绝对路径。WAL 模式，请放在本地磁盘而非网络盘。"
       },
       "timezone": {
         "description": "时区",
         "type": "string",
         "default": "Asia/Shanghai",
-        "hint": "用于按天衰减与运维统计的口径。只影响计算，不影响数据库存储（一律存 Unix 时间戳）。"
+        "hint": "用于睡眠、静音与每日上限；填 IANA 名称，如 Asia/Shanghai。"
+      },
+      "db_path": {
+        "description": "SQLite 数据库路径",
+        "type": "string",
+        "default": "ctm.sqlite3",
+        "hint": "相对插件 data 目录；一般无需修改。",
+        "collapsed": true
+      }
+    }
+  },
+  "memory": {
+    "description": "② 记忆与预算",
+    "type": "object",
+    "hint": "每轮注入多少记忆、按什么优先级取。不确定时保持默认即可。",
+    "obvious_hint": false,
+    "items": {
+      "injection_budget_tokens": {
+        "description": "每轮注入 Token 预算",
+        "type": "int",
+        "default": 1000,
+        "hint": "每轮注入的记忆 Token 上限；超出按优先级丢弃并记录。"
+      },
+      "summary_limit": {
+        "description": "话题摘要条数上限",
+        "type": "int",
+        "default": 2
+      },
+      "assertion_limit": {
+        "description": "用户断言条数上限",
+        "type": "int",
+        "default": 3
+      },
+      "episode_limit": {
+        "description": "情节记忆条数上限",
+        "type": "int",
+        "default": 2
+      },
+      "recency_half_life_days": {
+        "description": "新近度半衰期（天）",
+        "type": "float",
+        "default": 14.0,
+        "hint": "recency = 0.5 ** (age_days / half_life)。越小越偏向最新记忆。",
+        "collapsed": true
+      },
+      "w_relevance": {
+        "description": "相关性权重",
+        "type": "float",
+        "default": 0.45,
+        "collapsed": true
+      },
+      "w_salience": {
+        "description": "情感显著性权重",
+        "type": "float",
+        "default": 0.35,
+        "collapsed": true
+      },
+      "w_recency": {
+        "description": "新近度权重",
+        "type": "float",
+        "default": 0.15,
+        "collapsed": true
+      },
+      "w_usage": {
+        "description": "使用反馈权重",
+        "type": "float",
+        "default": 0.05,
+        "hint": "四项权重之和建议为 1.0；不等 1 时会按和归一化。",
+        "collapsed": true
+      },
+      "assertion_confidence_threshold": {
+        "description": "断言置信度阈值",
+        "type": "float",
+        "default": 0.55,
+        "hint": "低于该值的断言只写日志不入库。调低可让参数/结论类细节更容易转成记忆（默认 0.55）。",
+        "collapsed": true
+      },
+      "episode_salience_threshold": {
+        "description": "情节显著性阈值",
+        "type": "float",
+        "default": 0.6,
+        "hint": "情绪强度或粘性命中达到该值才写情节记忆。",
+        "collapsed": true
       }
     }
   },
   "longterm": {
-    "description": "长期记忆（跨会话）",
+    "description": "③ 长期记忆（跨会话）",
     "type": "object",
-    "hint": "跨会话记住用户与群聊的稳定事实。写入在回复后异步抽取，读取在请求前注入；与上方的短期「记忆与预算」互不影响。",
-    "obvious_hint": true,
+    "hint": "回复后异步抽取，请求前按相关性召回。写入与召回互不影响，可分别关闭。",
+    "obvious_hint": false,
     "items": {
       "enabled": {
         "description": "启用长期记忆",
         "type": "bool",
         "default": true,
-        "hint": "总开关；关闭后不抽取、不注入、不响应记忆工具。"
+        "hint": "关闭后不再抽取/召回长期记忆；已有记忆保留。",
+        "obvious_hint": true
       },
       "extract": {
         "description": "抽取设置（写路径）",
@@ -88,7 +165,8 @@
             "type": "int",
             "default": 5
           }
-        }
+        },
+        "hint": "写路径：每隔几轮抽取一次，太短或置信度不足不入库。"
       },
       "recall": {
         "description": "召回设置（读路径）",
@@ -155,7 +233,8 @@
             "type": "float",
             "default": 0.2
           }
-        }
+        },
+        "hint": "读路径：按词面/重要度/新近度排序，超预算截断。"
       },
       "tools": {
         "description": "记忆工具",
@@ -167,7 +246,9 @@
             "default": true,
             "hint": "向模型挂载 memory_search / memory_save / memory_forget。"
           }
-        }
+        },
+        "hint": "给模型调用的记忆查询工具；不需要可关闭。",
+        "collapsed": true
       },
       "privacy": {
         "description": "隐私与容量",
@@ -190,21 +271,24 @@
             "default": 0,
             "hint": "0 表示永久保留。"
           }
-        }
+        },
+        "hint": "敏感信息过滤、单作用域容量与保留天数。",
+        "collapsed": true
       }
     }
   },
   "topic": {
-    "description": "话题状态机",
+    "description": "④ 话题与判定",
     "type": "object",
-    "hint": "软边界只压栈、不清空上下文；硬切换等价于 /new，默认关闭。",
-    "obvious_hint": true,
+    "hint": "软边界只压栈、不清空；硬切换等价于 /new（默认关闭）。高级判定参数通常不用动。",
+    "obvious_hint": false,
     "items": {
       "auto_switch_enabled": {
         "description": "启用自动话题判定",
         "type": "bool",
         "default": true,
-        "hint": "关闭后只记录、不切话题，适合先观察判定准确率。"
+        "hint": "自动判断是否换话题；关掉后只记录不切换。",
+        "obvious_hint": true
       },
       "auto_switch_strategy": {
         "description": "判定的执行方式",
@@ -215,32 +299,72 @@
           "soft",
           "hard"
         ],
-        "hint": "off=只判定不动作；soft=压栈软边界（推荐）；hard=执行会话硬切换（等价 /new，旧上下文不再参与本轮）。",
+        "hint": "soft=软边界（推荐）；hard=清空上下文，谨慎。",
         "obvious_hint": true
       },
       "topic_threshold": {
         "description": "话题相似度阈值",
         "type": "float",
         "default": 0.55,
-        "hint": "消息文本与当前话题的相似度低于该值才可能触发软边界。0~1，越大越敏感。"
+        "hint": "相似度低于它更可能被判为新话题。"
+      },
+      "mode": {
+        "description": "运行模式",
+        "type": "string",
+        "default": "hint",
+        "options": [
+          "off",
+          "mark",
+          "hint",
+          "auto"
+        ],
+        "hint": "hint=只提示；auto=按阈值自动切换。",
+        "obvious_hint": true
+      },
+      "auto_threshold": {
+        "description": "自动切换阈值",
+        "type": "float",
+        "default": 0.8,
+        "hint": "auto 模式下的切换阈值；越接近 1 越保守。"
+      },
+      "judge_enabled": {
+        "description": "启用话题判定",
+        "type": "bool",
+        "default": true,
+        "hint": "用模型判定新话题；关闭后仅启发式。"
+      },
+      "aggregation_enabled": {
+        "description": "消息聚合",
+        "type": "bool",
+        "default": true,
+        "hint": "把连发消息合并成一轮；关掉会更即时。"
+      },
+      "new_conversation_notice": {
+        "description": "自动切换时提示用户",
+        "type": "bool",
+        "default": false,
+        "hint": "自动切换时提示用户；一般关闭。"
       },
       "min_turns_before_switch": {
         "description": "切换前最少轮数",
         "type": "int",
         "default": 4,
-        "hint": "新话题至少持续这么多轮才允许再切换，避免「每句话都换话题」的抖动。"
+        "hint": "新话题至少持续这么多轮才允许再切换，避免「每句话都换话题」的抖动。",
+        "collapsed": true
       },
       "switch_cooldown_seconds": {
         "description": "切换冷却（秒）",
         "type": "int",
         "default": 120,
-        "hint": "两次软边界之间的最小间隔，防止连续误判。"
+        "hint": "两次软边界之间的最小间隔，防止连续误判。",
+        "collapsed": true
       },
       "preserve_recent_topics": {
         "description": "保留最近话题数",
         "type": "int",
         "default": 2,
-        "hint": "注入记忆包时，最近 N 个话题的摘要作为候选；回溯更早的话题靠断言与情节。"
+        "hint": "注入记忆包时，最近 N 个话题的摘要作为候选；回溯更早的话题靠断言与情节。",
+        "collapsed": true
       },
       "sticky_keywords": {
         "description": "粘性关键词",
@@ -255,13 +379,15 @@
           "吵架",
           "对不起"
         ],
-        "hint": "命中后禁止硬切，并降低软切灵敏度。精确匹配，区分大小写。"
+        "hint": "命中这些词时更倾向保留旧话题。",
+        "collapsed": true
       },
       "sticky_regex": {
         "description": "粘性正则",
         "type": "list",
         "default": [],
-        "hint": "与粘性关键词同样效果，按正则匹配。写错正则会跳过该条并记 WARN。"
+        "hint": "与粘性关键词同样效果，按正则匹配。写错正则会跳过该条并记 WARN。",
+        "collapsed": true
       },
       "new_intent_markers": {
         "description": "新意图标记词",
@@ -273,489 +399,364 @@
           "对了",
           "突然想到"
         ],
-        "hint": "出现这些词时，即使相似度没低到阈值也可能判为新话题（双信号中的第二个信号）。"
-      },
-      "aggregation_enabled": {
-        "description": "消息聚合",
-        "type": "bool",
-        "default": true,
-        "hint": "把同一会话、同一发送者的连发消息合并成一轮，只触发一次判定和一次 LLM 调用。"
-      },
-      "mode": {
-        "description": "运行模式",
-        "type": "string",
-        "default": "hint",
-        "options": [
-          "off",
-          "mark",
-          "hint",
-          "auto"
-        ],
-        "hint": "off=不判定；mark=只记录不注入；hint=判定并注入（推荐先观察）；auto=置信度达标时自动新建对话（等价 /new）。",
-        "obvious_hint": true
-      },
-      "auto_threshold": {
-        "description": "自动切换阈值",
-        "type": "float",
-        "default": 0.8,
-        "hint": "mode=auto 时，判定为新话题且置信度不低于该值才切换对话。"
-      },
-      "debug_mode": {
-        "description": "调试模式（空跑）",
-        "type": "bool",
-        "default": false,
-        "hint": "判定照常并记日志，但不注入、不切对话、不落话题状态。"
-      },
-      "new_conversation_notice": {
-        "description": "自动切换时提示用户",
-        "type": "bool",
-        "default": false,
-        "hint": "mode=auto 切换后回一句提示；默认静默。"
+        "hint": "出现这些词时，即使相似度没低到阈值也可能判为新话题（双信号中的第二个信号）。",
+        "collapsed": true
       },
       "aggregation_debounce_seconds": {
         "description": "聚合防抖（秒，基础值）",
         "type": "float",
         "default": 5.0,
-        "hint": "最后一条消息之后静默多久算这一轮结束。开启「自适应防抖」时，这是冷启动/兜底值：会按该用户最近的发消息节奏自动上下浮动。"
+        "hint": "最后一条消息之后静默多久算这一轮结束。开启「自适应防抖」时，这是冷启动/兜底值：会按该用户最近的发消息节奏自动上下浮动。",
+        "collapsed": true,
+        "condition": {
+          "aggregation_enabled": true
+        }
       },
       "aggregation_max_wait_seconds": {
         "description": "聚合总等待上限（秒）",
         "type": "float",
         "default": 30.0,
-        "hint": "从第一条消息算起，防止用户一直发导致永不结算。"
-      },
-      "judge_enabled": {
-        "description": "启用话题判定",
-        "type": "bool",
-        "default": true,
-        "hint": "启发式判定总是先跑；勾选后允许在拿不准时问一次模型。"
-      },
-      "judge_provider_id": {
-        "description": "判定模型",
-        "type": "string",
-        "default": "",
-        "hint": "留空沿用当前会话模型；建议填便宜的快模型，格式以 provider 列表为准。"
-      },
-      "judge_always_llm": {
-        "description": "每轮都问模型",
-        "type": "bool",
-        "default": false,
-        "hint": "成本高，一般不用；开启后启发式只用于兜底。"
-      },
-      "judge_sim_continue": {
-        "description": "判延续的相似度阈值",
-        "type": "float",
-        "default": 0.4,
-        "hint": "高于它直接判延续，不问模型。v0.6 起相似度改用 Overlap 系数（短边分母），数值整体抬高，故阈值从 0.5 下调到 0.4。"
-      },
-      "judge_sim_new_topic": {
-        "description": "判新话题的相似度阈值",
-        "type": "float",
-        "default": 0.2,
-        "hint": "低于它且无承接词才可能判新话题。v0.6 起随 Overlap 系数上调到 0.2。"
-      },
-      "judge_time_gap_minutes": {
-        "description": "长间隔阈值（分钟）",
-        "type": "int",
-        "default": 45,
-        "hint": "隔得久不凭时间硬切，而是请模型判断下一句是否延续。"
-      },
-      "judge_min_message_length": {
-        "description": "最短判定长度（字）",
-        "type": "int",
-        "default": 2,
-        "hint": "短于该长度的消息（如「嗯」「好」）直接按延续处理，不问模型。中文短句信息密度高，默认 2：3 字以上都参与判定（受每小时上限约束）。"
-      },
-      "judge_short_message_length": {
-        "description": "短句长度上限",
-        "type": "int",
-        "default": 25,
-        "hint": "不超过该长度且字面不重叠的消息，交给模型判语义。"
-      },
-      "judge_history_turns": {
-        "description": "判定参考历史条数",
-        "type": "int",
-        "default": 3
-      },
-      "judge_include_assistant_reply": {
-        "description": "让判定模型看上一句回复",
-        "type": "bool",
-        "default": true
-      },
-      "judge_max_checks_per_hour": {
-        "description": "每小时模型判定上限",
-        "type": "int",
-        "default": 30,
-        "hint": "按会话计；0 表示不限。"
-      },
-      "judge_timeout_seconds": {
-        "description": "模型判定超时（秒）",
-        "type": "float",
-        "default": 8.0,
-        "hint": "超时按延续处理，不影响正常回复。"
-      },
-      "judge_min_confidence": {
-        "description": "新话题最低置信度",
-        "type": "float",
-        "default": 0.6,
-        "hint": "低于它一律按延续，宁可不切。"
-      },
-      "detect_in_hook_enabled": {
-        "description": "请求钩子兜底判定",
-        "type": "bool",
-        "default": true,
-        "hint": "消息入口被更高优先级插件/内置会话控制拦截时，仍在 LLM 请求前判定并注入提示。"
+        "hint": "从第一条消息算起，防止用户一直发导致永不结算。",
+        "collapsed": true,
+        "condition": {
+          "aggregation_enabled": true
+        }
       },
       "aggregation_adaptive_enabled": {
         "description": "自适应防抖（按用户）",
         "type": "bool",
         "default": true,
-        "hint": "按该用户最近的发消息间隔自动调整防抖窗口：爱连发的人等久一点（少回几次），习惯一句一条的人等短一点（回复更快）。窗口只在该区间内浮动。"
+        "hint": "按该用户最近的发消息间隔自动调整防抖窗口：爱连发的人等久一点（少回几次），习惯一句一条的人等短一点（回复更快）。窗口只在该区间内浮动。",
+        "collapsed": true,
+        "condition": {
+          "aggregation_enabled": true
+        }
       },
       "aggregation_adaptive_min_seconds": {
         "description": "自适应窗口下限（秒）",
         "type": "float",
         "default": 0.8,
-        "hint": "自适应窗口不会低于它；也用于「习惯单发」的用户。"
+        "hint": "自适应窗口不会低于它；也用于「习惯单发」的用户。",
+        "collapsed": true,
+        "condition": {
+          "aggregation_enabled": true
+        }
       },
       "aggregation_adaptive_max_seconds": {
         "description": "自适应窗口上限（秒）",
         "type": "float",
         "default": 15.0,
-        "hint": "自适应窗口不会高于它；仍未超过「聚合总等待上限」。"
+        "hint": "自适应窗口不会高于它；仍未超过「聚合总等待上限」。",
+        "collapsed": true,
+        "condition": {
+          "aggregation_enabled": true
+        }
       },
       "aggregation_media_window_seconds": {
         "description": "含媒体消息的安静期窗口（秒）",
         "type": "float",
         "default": 20.0,
-        "hint": "相册连发的间隔常在 16–25s，比打字慢得多；含图片/文件的轮次用这个窗口，纯文本不受影响。"
+        "hint": "相册连发的间隔常在 16–25s，比打字慢得多；含图片/文件的轮次用这个窗口，纯文本不受影响。",
+        "collapsed": true,
+        "condition": {
+          "aggregation_enabled": true
+        }
       },
       "aggregation_media_max_wait_seconds": {
         "description": "含媒体消息的总等待上限（秒）",
         "type": "float",
         "default": 60.0,
-        "hint": "从第一张图算起的最长等待；超过就结算，避免无限挂住。"
-      }
-    }
-  },
-  "memory": {
-    "description": "记忆与预算",
-    "type": "object",
-    "hint": "注入预算按 Token 计，超预算按优先级丢弃，并记 dropped_items。",
-    "obvious_hint": true,
-    "items": {
-      "injection_budget_tokens": {
-        "description": "每轮注入 Token 预算",
-        "type": "int",
-        "default": 1000,
-        "hint": "固定块（话题状态 + 关系状态 + 人格提示）优先占用，剩余给摘要/断言/情节。"
+        "hint": "从第一张图算起的最长等待；超过就结算，避免无限挂住。",
+        "collapsed": true,
+        "condition": {
+          "aggregation_enabled": true
+        }
       },
-      "summary_limit": {
-        "description": "话题摘要条数上限",
-        "type": "int",
-        "default": 2
-      },
-      "assertion_limit": {
-        "description": "用户断言条数上限",
-        "type": "int",
-        "default": 3
-      },
-      "episode_limit": {
-        "description": "情节记忆条数上限",
-        "type": "int",
-        "default": 2
-      },
-      "recency_half_life_days": {
-        "description": "新近度半衰期（天）",
-        "type": "float",
-        "default": 14.0,
-        "hint": "recency = 0.5 ** (age_days / half_life)。越小越偏向最新记忆。"
-      },
-      "w_relevance": {
-        "description": "相关性权重",
-        "type": "float",
-        "default": 0.45
-      },
-      "w_salience": {
-        "description": "情感显著性权重",
-        "type": "float",
-        "default": 0.35
-      },
-      "w_recency": {
-        "description": "新近度权重",
-        "type": "float",
-        "default": 0.15
-      },
-      "w_usage": {
-        "description": "使用反馈权重",
-        "type": "float",
-        "default": 0.05,
-        "hint": "四项权重之和建议为 1.0；不等 1 时会按和归一化。"
-      },
-      "assertion_confidence_threshold": {
-        "description": "断言置信度阈值",
-        "type": "float",
-        "default": 0.55,
-        "hint": "低于该值的断言只写日志不入库。调低可让参数/结论类细节更容易转成记忆（默认 0.55）。"
-      },
-      "episode_salience_threshold": {
-        "description": "情节显著性阈值",
-        "type": "float",
-        "default": 0.6,
-        "hint": "情绪强度或粘性命中达到该值才写情节记忆。"
-      }
-    }
-  },
-  "relationship": {
-    "description": "关系状态",
-    "type": "object",
-    "hint": "亲密度 / 张力是慢变量：只做小幅更新与自然衰减，避免被单轮情绪带偏。",
-    "obvious_hint": true,
-    "items": {
-      "enabled": {
-        "description": "启用关系状态",
-        "type": "bool",
-        "default": true,
-        "hint": "关闭后不读写 relationship_state，注入模板中去掉【关系状态】块。"
-      },
-      "intimacy_decay_per_day": {
-        "description": "亲密度每天衰减",
-        "type": "float",
-        "default": 0.01,
-        "hint": "长期无互动时缓慢回落，避免「一次热聊永久 1.0」。"
-      },
-      "tension_decay_per_turn": {
-        "description": "张力每轮衰减系数",
-        "type": "float",
-        "default": 0.98,
-        "hint": "每轮 tension *= 该值，冲突后自然缓和。取值 (0,1]。"
-      },
-      "promise_detection_enabled": {
-        "description": "承诺检测",
-        "type": "bool",
-        "default": true,
-        "hint": "规则匹配「答应/我会/明天…」写入 pending_promises，作为未完成事项注入。"
-      }
-    }
-  },
-  "adapter": {
-    "description": "存储适配器",
-    "type": "object",
-    "hint": "默认 SQLite 自包含。外部适配器不可用时回退 SQLite，并记 WARN，不允许崩溃。",
-    "obvious_hint": true,
-    "items": {
-      "backend": {
-        "description": "记忆后端",
+      "judge_provider_id": {
+        "description": "判定模型",
         "type": "string",
-        "default": "sqlite",
-        "options": [
-          "sqlite",
-          "living_memory",
-          "memory_companion"
-        ],
-        "hint": "living_memory / memory_companion 需要对应插件已安装并加载。"
+        "default": "",
+        "hint": "留空沿用当前会话模型；建议填便宜的快模型，格式以 provider 列表为准。",
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
       },
-      "fallback_sqlite": {
-        "description": "失败回退 SQLite",
-        "type": "bool",
-        "default": true,
-        "hint": "关闭后适配器失败会导致本轮不注入记忆（但仍然不崩）。建议保持开启。"
-      },
-      "fallback_markdown": {
-        "description": "额外落 Markdown 备份",
-        "type": "bool",
-        "default": true,
-        "hint": "归档时同步写一份人类可读的 Markdown 摘要，便于迁移与人工检查。"
-      }
-    }
-  },
-  "injection": {
-    "description": "注入策略",
-    "type": "object",
-    "hint": "CTM 是唯一注入点。开启后请关闭其他记忆插件的自动注入，否则会重复。",
-    "obvious_hint": true,
-    "items": {
-      "include_meta": {
-        "description": "注入元信息",
+      "judge_always_llm": {
+        "description": "每轮都问模型",
         "type": "bool",
         "default": false,
-        "hint": "把 turn_id / 预算使用量写进 Prompt。默认关闭，只写日志。"
+        "hint": "成本高，一般不用；开启后启发式只用于兜底。",
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
       },
-      "soft_boundary_once": {
-        "description": "软边界提示只注入一次",
-        "type": "bool",
-        "default": true,
-        "hint": "软边界当轮注入【话题状态】提示，注入成功后清除 soft_boundary_pending。"
-      },
-      "max_prompt_growth_ratio": {
-        "description": "注入不超过原 Prompt 的比例",
+      "judge_sim_continue": {
+        "description": "判延续的相似度阈值",
         "type": "float",
-        "default": 0.25,
-        "hint": "注入内容相对原 system_prompt 长度的上限（按字符估算），防止小模型被记忆挤爆。0 表示不限制。"
-      }
-    }
-  },
-  "observability": {
-    "description": "可观测性",
-    "type": "object",
-    "hint": "决策、丢弃项、失败码都可通过日志与 /ctm status 观测。",
-    "items": {
-      "log_decisions": {
-        "description": "记录每轮决策",
-        "type": "bool",
-        "default": true
+        "default": 0.4,
+        "hint": "高于它直接判延续，不问模型。v0.6 起相似度改用 Overlap 系数（短边分母），数值整体抬高，故阈值从 0.5 下调到 0.4。",
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
       },
-      "log_dropped_items": {
-        "description": "记录被预算丢弃的条目",
-        "type": "bool",
-        "default": true
+      "judge_sim_new_topic": {
+        "description": "判新话题的相似度阈值",
+        "type": "float",
+        "default": 0.2,
+        "hint": "低于它且无承接词才可能判新话题。v0.6 起随 Overlap 系数上调到 0.2。",
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
       },
-      "log_level": {
-        "description": "插件日志级别",
-        "type": "string",
-        "default": "INFO",
-        "options": [
-          "DEBUG",
-          "INFO",
-          "WARNING",
-          "ERROR"
-        ]
+      "judge_time_gap_minutes": {
+        "description": "长间隔阈值（分钟）",
+        "type": "int",
+        "default": 45,
+        "hint": "隔得久不凭时间硬切，而是请模型判断下一句是否延续。",
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
       },
-      "log_redact": {
-        "description": "日志脱敏",
+      "judge_min_message_length": {
+        "description": "最短判定长度（字）",
+        "type": "int",
+        "default": 2,
+        "hint": "短于该长度的消息（如「嗯」「好」）直接按延续处理，不问模型。中文短句信息密度高，默认 2：3 字以上都参与判定（受每小时上限约束）。",
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
+      },
+      "judge_short_message_length": {
+        "description": "短句长度上限",
+        "type": "int",
+        "default": 25,
+        "hint": "不超过该长度且字面不重叠的消息，交给模型判语义。",
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
+      },
+      "judge_history_turns": {
+        "description": "判定参考历史条数",
+        "type": "int",
+        "default": 3,
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
+      },
+      "judge_include_assistant_reply": {
+        "description": "让判定模型看上一句回复",
         "type": "bool",
         "default": true,
-        "hint": "开启后日志中的记忆内容只记录长度与哈希前缀，不落原文。"
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
+      },
+      "judge_max_checks_per_hour": {
+        "description": "每小时模型判定上限",
+        "type": "int",
+        "default": 30,
+        "hint": "按会话计；0 表示不限。",
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
+      },
+      "judge_timeout_seconds": {
+        "description": "模型判定超时（秒）",
+        "type": "float",
+        "default": 8.0,
+        "hint": "超时按延续处理，不影响正常回复。",
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
+      },
+      "judge_min_confidence": {
+        "description": "新话题最低置信度",
+        "type": "float",
+        "default": 0.6,
+        "hint": "低于它一律按延续，宁可不切。",
+        "collapsed": true,
+        "condition": {
+          "judge_enabled": true
+        }
+      },
+      "detect_in_hook_enabled": {
+        "description": "请求钩子兜底判定",
+        "type": "bool",
+        "default": true,
+        "hint": "消息入口被更高优先级插件/内置会话控制拦截时，仍在 LLM 请求前判定并注入提示。",
+        "collapsed": true
+      },
+      "debug_mode": {
+        "description": "调试模式（空跑）",
+        "type": "bool",
+        "default": false,
+        "hint": "空跑：只记录判定，不实际切换。",
+        "collapsed": true,
+        "obvious_hint": true
       }
     }
   },
   "character": {
-    "description": "角色状态（M1）",
+    "description": "⑤ 角色状态（精力 / 心情）",
     "type": "object",
-    "hint": "按 persona 维护精力/心情两个慢变量，注入一小段「角色此刻」。v0.9.0-preview.3 起默认开启；关闭时行为与旧版完全一致。",
-    "obvious_hint": true,
+    "hint": "按 persona 维护两个慢变量，并注入一小段「角色此刻」。作息按大致时间，边界有浮动缓冲。",
+    "obvious_hint": false,
     "items": {
       "enabled": {
         "description": "启用角色状态",
         "type": "bool",
         "default": true,
-        "hint": "关闭时不读写 character_state、不注入、不写 decision_json 的 character 字段；v0.9.0-preview.3 起默认开启。"
+        "hint": "关闭后不演进、不注入，行为与旧版一致。",
+        "obvious_hint": true
       },
       "inject": {
         "description": "注入「角色此刻」",
         "type": "bool",
         "default": true,
-        "hint": "开启后每轮追加一小段状态；与长期记忆共用 Token 预算，预算不够时整段丢弃。"
-      },
-      "energy_decay_per_hour": {
-        "description": "清醒每小时精力衰减",
-        "type": "float",
-        "default": 0.02,
-        "hint": "只影响后续轮次的状态演进，未发生交互的时间也按小时计；默认 0.02（每小时约 2%），空闲时掉得很慢。"
-      },
-      "energy_sleep_recover_per_hour": {
-        "description": "睡眠每小时精力恢复",
-        "type": "float",
-        "default": 0.18,
-        "hint": "睡眠时段内按小时恢复，覆盖熬夜造成的精力下降。"
-      },
-      "mood_baseline": {
-        "description": "心情基线",
-        "type": "float",
-        "default": 0.55,
-        "hint": "心情会缓慢向该值回归，不会被单轮情绪永久带偏。"
-      },
-      "mood_regress_per_hour": {
-        "description": "心情回归速度",
-        "type": "float",
-        "default": 0.05,
-        "hint": "每小时向基线回归的比例系数；越大回归越快。"
+        "hint": "把「角色此刻」注入 Prompt；关闭则只记录状态。"
       },
       "sleep_start": {
         "description": "睡眠时段开始",
         "type": "string",
         "default": "23:30",
-        "hint": "HH:MM，支持跨天；该时段内额外扣精力、按睡眠恢复。"
+        "hint": "大致入睡时间，不要求精确。"
       },
       "sleep_end": {
         "description": "睡眠时段结束",
         "type": "string",
         "default": "07:00",
-        "hint": "HH:MM；与开始时间相同表示不启用睡眠时段。"
+        "hint": "大致起床时间，不要求精确。"
+      },
+      "sleep_fuzz_minutes": {
+        "description": "作息浮动缓冲（分钟）",
+        "type": "int",
+        "default": 60,
+        "hint": "前后浮动缓冲：核心时段全速恢复，缓冲区内按半速；0=硬边界。"
+      },
+      "energy_decay_per_hour": {
+        "description": "清醒每小时精力衰减",
+        "type": "float",
+        "default": 0.02,
+        "hint": "清醒时每小时掉多少精力；默认 0.02（约 50 小时掉满）。"
+      },
+      "energy_sleep_recover_per_hour": {
+        "description": "睡眠每小时精力恢复",
+        "type": "float",
+        "default": 0.18,
+        "hint": "睡眠时每小时恢复多少；默认 0.18。"
+      },
+      "mood_baseline": {
+        "description": "心情基线",
+        "type": "float",
+        "default": 0.55,
+        "hint": "心情会缓慢向该值回归，不会被单轮情绪永久带偏。",
+        "collapsed": true
+      },
+      "mood_regress_per_hour": {
+        "description": "心情回归速度",
+        "type": "float",
+        "default": 0.05,
+        "hint": "每小时向基线回归的比例系数；越大回归越快。",
+        "collapsed": true
       },
       "late_night_energy_penalty": {
         "description": "深夜每轮额外扣精力",
         "type": "float",
         "default": 0.02,
-        "hint": "睡眠时段内每收到一条消息扣的量，模拟熬夜的疲劳。"
+        "hint": "深夜每轮额外扣的精力。",
+        "collapsed": true
       },
       "max_inject_chars": {
         "description": "注入段最大字符数",
         "type": "int",
         "default": 60,
-        "hint": "「角色此刻」最多这么多字，超出直接截断。"
+        "hint": "「角色此刻」最多这么多字，超出直接截断。",
+        "collapsed": true
       }
     }
   },
   "proactive": {
-    "description": "主动行为（M2）",
+    "description": "⑥ 主动关怀",
     "type": "object",
-    "hint": "v0.9.0-preview.3 起默认开启。按关系张力/承诺/长期任务生成一句主动问候，只回原会话，硬闸门全部通过才会发送。",
-    "obvious_hint": true,
+    "hint": "硬闸门全部通过才会回原会话发一句；默认每天最多 1 条、静音时段不打扰。",
+    "obvious_hint": false,
     "items": {
       "enabled": {
         "description": "启用主动行为",
         "type": "bool",
         "default": true,
-        "hint": "关闭时不建表、不扫描、不发送；v0.9.0-preview.3 起默认开启，开启后由后台按扫描间隔检查。"
+        "hint": "关闭后不生成、不发送主动消息。",
+        "obvious_hint": true
       },
       "self_send": {
         "description": "无宿主时自己发送",
         "type": "bool",
         "default": true,
-        "hint": "宿主插件注册 on_ctm_proactive_intent 时优先交给宿主；否则由 CTM 调 send_message 发回原会话。"
+        "hint": "没有宿主插件接管时由 CTM 自己发送；关闭则只生成意图。",
+        "obvious_hint": true
       },
       "quiet_hours": {
         "description": "静音时段",
         "type": "string",
         "default": "23:00-08:00",
-        "hint": "HH:MM-HH:MM，支持跨天；该时段内不主动打扰。"
+        "hint": "不主动的时段，支持跨天，如 23:00-08:00。"
+      },
+      "quiet_fuzz_minutes": {
+        "description": "静音边界缓冲（分钟）",
+        "type": "int",
+        "default": 30,
+        "hint": "静音前后缓冲；作息不固定时建议保留 30 分钟。"
       },
       "min_silence_hours": {
         "description": "最小静默小时数",
         "type": "int",
         "default": 8,
-        "hint": "用户沉默至少这么久才考虑主动；太短的沉默不打扰。"
-      },
-      "min_interval_hours": {
-        "description": "两次主动最小间隔",
-        "type": "int",
-        "default": 24,
-        "hint": "同一会话两次主动之间的最小小时数（持久化，reload 不重置）。"
+        "hint": "沉默多久后才考虑主动；默认 8 小时。"
       },
       "daily_cap": {
         "description": "每日上限",
         "type": "int",
         "default": 1,
-        "hint": "每个会话每天最多主动几条；0 表示不主动。"
+        "hint": "每个会话每天最多几条；默认 1。"
+      },
+      "min_interval_hours": {
+        "description": "两次主动最小间隔",
+        "type": "int",
+        "default": 24,
+        "hint": "同一会话两次主动之间的最小小时数（持久化，reload 不重置）。",
+        "collapsed": true
       },
       "tension_threshold": {
         "description": "张力阈值",
         "type": "float",
         "default": 0.6,
-        "hint": "关系张力达到该值才生成 tension 类意图。"
+        "hint": "关系张力达到该值才生成 tension 类意图。",
+        "collapsed": true
       },
       "energy_floor": {
         "description": "精力下限",
         "type": "float",
         "default": 0.3,
-        "hint": "角色精力低于该值不主动（需要角色状态层开启，否则按满精力）。"
+        "hint": "精力低于它不主动。",
+        "collapsed": true
       },
       "confidence_threshold": {
         "description": "置信度阈值",
         "type": "float",
         "default": 0.6,
-        "hint": "候选置信度低于该值不投递。"
+        "hint": "候选置信度低于该值不投递。",
+        "collapsed": true
       },
       "sources": {
         "description": "候选来源",
@@ -769,45 +770,183 @@
           "tension",
           "follow_up"
         ],
-        "hint": "promise=未完成承诺；tension=高张力会话；follow_up=长期任务记忆。"
+        "hint": "promise=未完成承诺；tension=高张力会话；follow_up=长期任务记忆。",
+        "collapsed": true
       },
       "polish_provider_id": {
         "description": "润色模型",
         "type": "string",
         "default": "",
-        "hint": "留空则用模板原文；填模型 ID 时由该模型润色一次，失败回退模板。"
+        "hint": "可选润色模型；留空不润色。",
+        "collapsed": true
       },
       "callback_plugins": {
         "description": "允许接管的宿主插件",
         "type": "list",
         "default": [],
-        "hint": "留空表示任意注册了 on_ctm_proactive_intent 的插件都可以接管。"
+        "hint": "留空表示任意注册了 on_ctm_proactive_intent 的插件都可以接管。",
+        "collapsed": true
       },
       "scan_interval_minutes": {
         "description": "扫描间隔（分钟）",
         "type": "int",
         "default": 10,
-        "hint": "后台多久检查一次候选；不会在静音时段或闸门未通过时发送。"
+        "hint": "后台多久检查一次候选；不会在静音时段或闸门未通过时发送。",
+        "collapsed": true
       },
       "allowed_platforms": {
         "description": "允许主动投递的平台",
         "type": "list",
         "default": [],
-        "hint": "留空表示所有平台；只想让 webchat 主动时填 [\"webchat\"]，避免串到 QQ/微信。"
+        "hint": "留空=全部平台；可避免串通道。",
+        "collapsed": true
       }
     }
   },
   "expression": {
-    "description": "表达编排（M3）",
+    "description": "⑦ 表达编排",
     "type": "object",
-    "hint": "把人格模式 + 角色状态翻译成表达意图（是否分段/软化/表情意图），只输出意图、不渲染。v0.9.0-preview.3 起默认开启。",
-    "obvious_hint": true,
+    "hint": "把人格与角色状态翻译成「是否分段/软化/表情意图」；只输出意图，不负责渲染。",
+    "obvious_hint": false,
     "items": {
       "enabled": {
         "description": "启用表达编排",
         "type": "bool",
         "default": true,
-        "hint": "关闭时 TurnDecision.expression 为 None，decision_json 不出现该字段；开启后通过 event extra ctm_expression 与宿主回调 on_ctm_expression 暴露。"
+        "hint": "默认开启；关闭后不输出表达意图。"
+      }
+    }
+  },
+  "relationship": {
+    "description": "⑧ 关系状态",
+    "type": "object",
+    "hint": "亲密度/张力是慢变量，只做小幅更新与自然衰减，避免被单轮情绪带偏。",
+    "obvious_hint": false,
+    "items": {
+      "enabled": {
+        "description": "启用关系状态",
+        "type": "bool",
+        "default": true,
+        "hint": "关闭后不再记录关系快照。"
+      },
+      "intimacy_decay_per_day": {
+        "description": "亲密度每天衰减",
+        "type": "float",
+        "default": 0.01,
+        "hint": "长期无互动时缓慢回落，避免「一次热聊永久 1.0」。",
+        "collapsed": true
+      },
+      "tension_decay_per_turn": {
+        "description": "张力每轮衰减系数",
+        "type": "float",
+        "default": 0.98,
+        "hint": "每轮 tension *= 该值，冲突后自然缓和。取值 (0,1]。",
+        "collapsed": true
+      },
+      "promise_detection_enabled": {
+        "description": "承诺检测",
+        "type": "bool",
+        "default": true,
+        "hint": "规则匹配「答应/我会/明天…」写入 pending_promises，作为未完成事项注入。",
+        "collapsed": true
+      }
+    }
+  },
+  "injection": {
+    "description": "⑨ 注入策略",
+    "type": "object",
+    "hint": "CTM 是唯一注入点；开启后请关闭其他记忆插件的自动注入，避免重复。",
+    "obvious_hint": false,
+    "items": {
+      "soft_boundary_once": {
+        "description": "软边界提示只注入一次",
+        "type": "bool",
+        "default": true,
+        "hint": "软边界提示只注入一次，避免反复提醒。"
+      },
+      "include_meta": {
+        "description": "注入元信息",
+        "type": "bool",
+        "default": false,
+        "hint": "把 turn_id / 预算使用量写进 Prompt。默认关闭，只写日志。",
+        "collapsed": true
+      },
+      "max_prompt_growth_ratio": {
+        "description": "注入不超过原 Prompt 的比例",
+        "type": "float",
+        "default": 0.25,
+        "hint": "注入内容相对原 system_prompt 长度的上限（按字符估算），防止小模型被记忆挤爆。0 表示不限制。",
+        "collapsed": true
+      }
+    }
+  },
+  "adapter": {
+    "description": "⑩ 存储",
+    "type": "object",
+    "hint": "默认 SQLite 自包含；外部适配器不可用时回退 SQLite 并记 WARN。",
+    "obvious_hint": false,
+    "items": {
+      "backend": {
+        "description": "记忆后端",
+        "type": "string",
+        "default": "sqlite",
+        "options": [
+          "sqlite",
+          "living_memory",
+          "memory_companion"
+        ],
+        "hint": "默认 sqlite；没有外部适配器就不要改。"
+      },
+      "fallback_sqlite": {
+        "description": "失败回退 SQLite",
+        "type": "bool",
+        "default": true,
+        "hint": "外部适配失败时回退 SQLite，建议开启。"
+      },
+      "fallback_markdown": {
+        "description": "额外落 Markdown 备份",
+        "type": "bool",
+        "default": true,
+        "hint": "归档时同步写一份人类可读的 Markdown 摘要，便于迁移与人工检查。",
+        "collapsed": true
+      }
+    }
+  },
+  "observability": {
+    "description": "⑪ 可观测性",
+    "type": "object",
+    "hint": "决策、丢弃项、失败码可通过日志与 /ctm status 查看。",
+    "obvious_hint": false,
+    "items": {
+      "log_level": {
+        "description": "插件日志级别",
+        "type": "string",
+        "default": "INFO",
+        "options": [
+          "DEBUG",
+          "INFO",
+          "WARNING",
+          "ERROR"
+        ],
+        "hint": "INFO 即可；排查问题时可临时 DEBUG。"
+      },
+      "log_redact": {
+        "description": "日志脱敏",
+        "type": "bool",
+        "default": true,
+        "hint": "日志脱敏，建议开启。"
+      },
+      "log_decisions": {
+        "description": "记录每轮决策",
+        "type": "bool",
+        "default": true,
+        "collapsed": true
+      },
+      "log_dropped_items": {
+        "description": "记录被预算丢弃的条目",
+        "type": "bool",
+        "default": true,
+        "collapsed": true
       }
     }
   }
