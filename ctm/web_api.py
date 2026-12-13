@@ -15,7 +15,7 @@ from typing import Any
 from astrbot.api import logger
 
 from ..config import PLUGIN_NAME
-from . import selfcheck
+from . import capabilities, registry, selfcheck
 from . import character as character_mod
 from . import strategies
 from .auth import AuthError
@@ -189,6 +189,7 @@ class PageApi:
                 "tables": plugin.store.stats(),
                 "db": plugin.store.health(),
                 "selfcheck": selfcheck.run(plugin),
+                "extensions": registry.registered_counts(),
             }
         )
 
@@ -380,6 +381,16 @@ class PageApi:
                 }
             )
         return json_response({"items": items, "enabled": True})
+
+    async def api_capabilities(self) -> Any:
+        """M6：最近一条消息的平台能力快照 + 文档矩阵（只读）。"""
+        last = getattr(self.plugin, "last_capabilities", None)
+        return json_response(
+            {
+                "last": last.to_dict() if last is not None else None,
+                "matrix": capabilities.matrix(),
+            }
+        )
 
     async def api_character_history(self) -> Any:
         """角色状态历史（24h 曲线用）：每 persona 每分钟一条，保留 7 天。"""
@@ -640,6 +651,7 @@ ROUTES = (
     ("/{plugin}/topics", "api_topics", ("GET",), "Recent topics"),
     ("/{plugin}/memories", "api_memories", ("GET",), "Recent long-term memories"),
     ("/{plugin}/character", "api_character", ("GET",), "Character state (M1)"),
+    ("/{plugin}/capabilities", "api_capabilities", ("GET",), "Platform capabilities (M6)"),
     ("/{plugin}/character/history", "api_character_history", ("GET",), "Character history for charts"),
     ("/{plugin}/intents", "api_intents", ("GET",), "Proactive intents (M2)"),
     ("/{plugin}/intents/ack", "api_intents_ack", ("POST",), "Ack proactive intent"),

@@ -21,6 +21,7 @@ from typing import Any, Awaitable, Callable
 from zoneinfo import ZoneInfo
 
 from ..config import ProactiveConfig
+from . import registry
 
 RETENTION_DAYS = 30
 #: 会话 48h 内有活动才考虑主动；超过就没有"原会话"可回了。
@@ -194,9 +195,10 @@ class ProactiveManager:
         """从关系/承诺/任务里收集候选；同一会话同类只保留置信度最高的一条。"""
         best: dict[tuple[str, str], Candidate] = {}
         configured = set(self._cfg.sources or ())
+        relationships = self._store.list_relationships(limit=200)
 
         if KIND_TENSION in configured:
-            for row in self._store.list_relationships(limit=200):
+            for row in relationships:
                 tension = float(row.get("tension") or 0.0)
                 if tension < self._cfg.tension_threshold:
                     continue
@@ -215,7 +217,7 @@ class ProactiveManager:
                 _keep_best(best, candidate)
 
         if KIND_PROMISE in configured:
-            for row in self._store.list_relationships(limit=200):
+            for row in relationships:
                 session_id = str(row.get("session_id") or "")
                 if not session_id:
                     continue
@@ -238,6 +240,7 @@ class ProactiveManager:
                     )
                     _keep_best(best, candidate)
 
+        tasks: list[dict[str, Any]] = []
         if KIND_FOLLOW_UP in configured and self._lt_store is not None:
             try:
                 tasks = self._lt_store.list_by_kind(
@@ -263,6 +266,29 @@ class ProactiveManager:
                     reason="lt_task",
                 )
                 _keep_best(best, candidate)
+
+        # M5：宿主注册的候选来源（只读快照，异常已被 registry 吞掉并记 WARN）。
+        extension_context = {
+            "now": float(now),
+            "relationships": relationships,
+            "tasks": tasks,
+            "sources": tuple(configured),
+        }
+        for item in registry.collect_candidates(extension_context):
+            persona_key = str(item.get("persona_key") or "")
+            if not persona_key:
+                persona_key = await self._persona(item["session_id"])
+            _keep_best(
+                best,
+                Candidate(
+                    session_id=item["session_id"],
+                    persona_key=persona_key,
+                    kind=item["kind"],
+                    content_hint=item["content_hint"],
+                    confidence=float(item["confidence"]),
+                    reason=item["reason"],
+                ),
+            )
         return list(best.values())
 
     async def _persona(self, session_id: str) -> str:

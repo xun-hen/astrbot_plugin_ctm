@@ -1,6 +1,6 @@
 # 与你的记忆相伴（Cognitive Turn Manager）
 
-> **状态：v0.9.0-preview.16（预览版，未上市场）**。市场/默认分支装到的是 `v0.8.6` 正式版；
+> **状态：v0.9.0-preview.17（预览版，未上市场）**。市场/默认分支装到的是 `v0.8.6` 正式版；
 > 本分支在市场版之上新增 **角色状态层（M1）**、**主动行为钩子（M2）**、**表达编排钩子（M3）**
 > （v0.9.0-preview.3 起默认开启，可在面板关闭），并保留多图聚合、记忆召回衰减/门控、
 > 长期记忆槽位与指令残句清理；v0.9.0-preview.4 起提供策略可视化与一次性判定纠正。
@@ -35,6 +35,8 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 | 表达编排（M3，预览版） | 人格模式 + 角色状态 → 表达意图（分段 / 软化 / 表情意图），经 `ctm_expression` 与回调暴露，不内置渲染；默认开启 |
 | 登录页（预览版） | `pages/login/`：Linear 风格暗色登录页 + 新手教程 + 「同行小屋」后台（概览/长期记忆/话题/决策/角色状态/主动关怀/策略/健康）；服务端账户，无需邮箱，跨设备登录 |
 | 策略可视化（M4，预览版） | `GET /strategies`、`GET /relation`、`GET /character` 只读；页面「策略」分区；`POST /judge/override` 一次性纠正（10 分钟 TTL） |
+| 拓展注册（M5，预览版） | 宿主可注册主动候选来源与表达微调器；纯函数契约、异常隔离、未注册零行为；见 [docs/EXTENDING.md](docs/EXTENDING.md) |
+| 平台兼容（M6，预览版） | 运行期探测文本/图片/文件/引用与媒体窗口；不做平台分支；矩阵与巡检见 [docs/PLATFORMS.md](docs/PLATFORMS.md) |
 | 可管理 | `/ctm` 命令 + `memory_search / memory_save / memory_forget` 工具 |
 | 自检 | `/ctm doctor` + 状态页红条：白名单 / handler 绑定 / 入口心跳 / DB / 版本一屏看清 |
 | 可回退 | `basic.enabled=false` 完全停用；长期记忆可单独关闭 |
@@ -47,7 +49,7 @@ CTM 把「话题路由 + 长期记忆 + 人格/关系状态」收敛成一个决
 
 要求 AstrBot `>= 4.26`，Python 3.10+。
 
-### 预览版（v0.9.0-preview.16）安装
+### 预览版（v0.9.0-preview.17）安装
 
 > 市场版 `v0.8.6` 已把 preview.1–.6 的内容转正。后续修复继续在 **`preview` 分支** 迭代
 > （未发布市场），需要尝鲜按下面的方式装；从市场或裸仓库地址装到的就是 `v0.8.6`。
@@ -71,7 +73,7 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
   装到的是**市场稳定版 `v0.8.6`**。
 - 不要用 `POST /api/v1/plugins/{id}/update` 升级预览版：不带 `download_url` 时它拉默认分支 `main`，
   等于把已装的预览版降回稳定版。
-- 预览版用 semver 预发布号：`v0.9.0-preview.16` **低于**将来的 `v0.9.0`、**高于**市场版 `v0.8.6`。
+- 预览版用 semver 预发布号：`v0.9.0-preview.17` **低于**将来的 `v0.9.0`、**高于**市场版 `v0.8.6`。
   所以装预览版不会被市场 `0.8.6` 覆盖升级，将来正式版也能正常提示升级。
 - 本预览版在市场版基础上新增角色状态层、主动行为钩子、表达编排钩子与策略可视化（前三组 v0.9.0-preview.3 起默认开启，可在面板关闭）；
   完整改动见 `CHANGELOG.md` 顶部。
@@ -206,6 +208,37 @@ python tests/eval_topic_detection.py --db ~/.astrbot/data/data_v4.db
 
 **完整测试流程（分层 L0–L5、功能验收用例、真机部署、故障注入、回滚、记录模板）见
 [docs/TESTING.md](docs/TESTING.md)。**
+
+## 拓展（M5）
+
+宿主插件可注册两类只读扩展：
+
+```python
+from astrbot_plugin_ctm.ctm import registry
+
+@registry.register_candidate_source
+def my_source(context):        # context: now / relationships / tasks / sources
+    return [{"session_id": "...", "kind": "my_kind", "content_hint": "...", "confidence": 0.9}]
+
+@registry.register_expression_modifier
+def my_style(expression, context):   # context: persona_mode / character
+    return {"soften": True, "reason": "host:style"}
+```
+
+- 回调同步执行、不得 I/O/await；单个拓展异常只记 WARN，不影响主链路。
+- 拓展候选仍走完整主动闸门；未注册时行为与默认一致。
+- 接口、参数、线程模型详见 [docs/EXTENDING.md](docs/EXTENDING.md)。
+
+## 平台兼容性（M6）
+
+| 平台 | 文本 | 图片 | 引用 | 文件 | 主动发送 |
+| --- | --- | --- | --- | --- | --- |
+| `aiocqhttp`（QQ / NapCat） | 实测 | 实测 | 实测 | 实测 | 支持（只回原会话） |
+| `qq_official` | 适配器支持 | 适配器支持 | 适配器支持 | 视适配器 | 视主动消息权限 |
+| `telegram` | 适配器支持 | 适配器支持 | 适配器支持 | 适配器支持 | 支持（只回原会话） |
+
+运行期用 `GET /capabilities` 查看最近一条消息的探测结果；只有 `media_count > 0` 才启用媒体聚合窗口。
+完整矩阵、行为差异与巡检步骤见 [docs/PLATFORMS.md](docs/PLATFORMS.md)。
 
 ## 兼容性
 

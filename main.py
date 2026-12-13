@@ -31,7 +31,7 @@ from astrbot.api.star import Context, Star
 from astrbot.core.agent.message import TextPart
 
 from .config import PLUGIN_NAME, Config, load_config
-from .ctm import bindings, modes
+from .ctm import bindings, capabilities, modes, registry
 from .ctm import character as character_mod
 from .ctm import expression as expression_mod
 from .ctm.auth import AuthService
@@ -122,6 +122,8 @@ class CtmPlugin(Star):
         # 登录页：本地账户注册/登录（服务端 SQLite，跨设备可用）。
         self.auth_service = AuthService(self.store)
         self.perception = Perception(self.cfg.topic)
+        # M6：最近一条消息反映出的平台能力（页面/接口诊断用，不参与平台分支）。
+        self.last_capabilities: capabilities.PlatformCapabilities | None = None
         self.topic_sm = TopicStateMachine(self.store, self.cfg.topic)
         self.memory = MemoryStore(self.store, self.cfg.memory)
         self.relationship = RelationshipManager(self.store, self.cfg.relationship)
@@ -514,6 +516,10 @@ class CtmPlugin(Star):
             )
             return
         signal = self.perception.extract(event)
+        try:
+            self.last_capabilities = capabilities.detect(event)
+        except Exception:  # noqa: BLE001 - 能力探测失败不影响主链路
+            self.last_capabilities = None
         if signal.is_command:
             self._skip("command", session_id=signal.session_id)
             await self.aggregation.accept(
@@ -1445,6 +1451,14 @@ class CtmPlugin(Star):
             )
         expression = expression_mod.derive_expression(
             decision.persona_mode, state
+        )
+        # M5：宿主注册的表达微调器（异常已在 registry 内隔离）。
+        expression = registry.apply_expression_modifiers(
+            expression,
+            {
+                "persona_mode": getattr(decision.persona_mode, "value", decision.persona_mode),
+                "character": state,
+            },
         )
         decision = replace(decision, expression=expression)
         try:

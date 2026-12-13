@@ -411,3 +411,23 @@ echo "-- health --"; curl -s -H "Authorization: Bearer $K" "$P/health"
 ---
 
 *维护约定：每次新增功能或新版本，在第 4 节补用例、第 9 节补回归行、第 3.3 节补测试文件说明。*
+
+
+## M5 / M6 巡检（预览版）
+
+### M5 拓展注册
+
+1. 宿主插件初始化时注册一个候选来源与一个表达微调器；
+2. 触发主动扫描，确认拓展候选进入 `/intents`，且仍受静音/每日上限/置信度门约束；
+3. 注册一个故意抛异常的来源，确认日志只有 WARN、内置候选仍正常；
+4. 调用 `registry.unregister_all()` 后，确认行为回到默认；
+5. 未注册任何拓展时，对比开启前后的注入/表达输出（应逐字节一致）。
+
+### M6 平台能力
+
+1. 目标平台分别发送：纯文本、图片、引用回复、文件；
+2. 每次发送后请求 `GET /capabilities`，核对 `last.platform`、`image_count`、`file_count`、
+   `quote`、`media_count`、`uses_media_window`；
+3. 纯文本应为 `uses_media_window=false`，带图/文件为 `true`；
+4. 主动发送：在测试会话触发一次，确认只回原会话；无权限平台应记 WARN 且不重复发送；
+5. 额外平台（qq_official / telegram）按 docs/PLATFORMS.md 的矩阵逐格勾选，未实测项保持“适配器支持”。

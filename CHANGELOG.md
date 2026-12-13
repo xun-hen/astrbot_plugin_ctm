@@ -1,5 +1,25 @@
 # CHANGELOG
 
+## v0.9.0-preview.17（预览版，未发布市场）
+
+### M5 · 拓展注册机制
+
+- 新增 `ctm/registry.py`：`register_candidate_source` / `register_expression_modifier` /
+  `unregister_all` / `freeze` / `registered_counts`。
+- 候选来源接到主动扫描：与内置候选走同一套闸门；单来源异常只记 WARN，最多 50 条。
+- 表达微调接到 `TurnDecision.expression` 生成后：只接受 segment/soften/emoji_intent/reason。
+- 未注册时行为与 M2/M3 默认一致；接口契约见 `docs/EXTENDING.md`。
+
+### M6 · 平台兼容性声明
+
+- 新增 `ctm/capabilities.py`：从消息链探测文本/图片/文件/引用/媒体条数，不做平台分支；
+  只有 `media_count > 0` 才使用媒体聚合窗口，无媒体不空转。
+- 新增 `GET /capabilities`：最近一条消息的能力快照 + 平台矩阵；`/health` 增加注册表计数。
+- README 增加平台兼容性与拓展章节；新增 `docs/PLATFORMS.md` 巡检步骤。
+- 单测新增 `tests/test_registry.py`、`tests/test_capabilities.py`。
+
+---
+
 ## v0.9.0-preview.16（预览版，未发布市场）
 
 ### 清理插件描述带来的日志噪音

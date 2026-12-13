@@ -1,6 +1,6 @@
 # ROADMAP · 陪伴能力增强（v0.9.x）
 
-> 状态：**M0–M4 已实现**（`v0.9.0-preview.4`，schema v4）；M5–M6 仍在规划中。
+> 状态：**M0–M6 已实现**（`v0.9.0-preview.17`，schema v6）。
 > 依据：`astrbot_plugin_ctm 功能增强报告`（2026-12-03）+ 真机使用数据 + 现有架构评审。
 > 当前基线：`v0.9.0-preview.4`（market `v0.8.6`，schema v4，单测见 `docs/TESTING.md`）。
 
@@ -72,8 +72,8 @@ CTM 是**对话认知层中间件**：在 `on_llm_request` 单点决定「话题
 | M2 | 主动行为钩子（P1） | `v0.9.0-preview.2` ✅ | M1 |
 | M3 | 表达编排钩子（P2） | `v0.9.0-preview.3` ✅ | M1 |
 | M4 | 策略可视化（P2，只读 + 一次性纠正） | `v0.9.0-preview.4` ✅ | M1–M3 |
-| M5 | 拓展注册机制（P3） | `v0.9.2-preview.1` | M2/M3 稳定 |
-| M6 | 平台兼容性声明（P3） | `v0.9.3` | M4 |
+| M5 | 拓展注册机制（P3） | `v0.9.0-preview.17` ✅ | M2/M3 稳定 |
+| M6 | 平台兼容性声明（P3） | `v0.9.0-preview.17` ✅ | M4 |
 
 ---
 
@@ -305,6 +305,8 @@ class ProactiveIntent:
 
 ## 9. M5 · 拓展注册机制（P3）
 
+> 状态：**已实现**（`v0.9.0-preview.17`，`ctm/registry.py`，契约见 `docs/EXTENDING.md`）。
+
 - `ctm/registry.py`：`register_candidate_source(fn)`、`register_expression_modifier(fn)`、`unregister_all()`；
 - 纯函数契约，异常吞噬并记 WARN，单个拓展失败不影响主链路；
 - 未注册时行为与 M2/M3 默认关闭一致；
@@ -313,6 +315,8 @@ class ProactiveIntent:
 ---
 
 ## 10. M6 · 平台兼容性声明（P3）
+
+> 状态：**已实现**（`v0.9.0-preview.17`，`ctm/capabilities.py` + `GET /capabilities`，矩阵见 `docs/PLATFORMS.md`）。
 
 - 在 `aiocqhttp`（已实测）、`qq_official`、`telegram` 上验证四类消息：纯文本 / 图片 / 引用 / 文件；
 - 记录 `media_count`、聚合行为、主动发送能力差异；
