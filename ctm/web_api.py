@@ -637,6 +637,7 @@ class PageApi:
                     "items": plugin.lt.stats()["items"] if plugin.lt else 0,
                 },
                 "selfcheck": selfcheck.run(plugin),
+                "extensions": registry.registered_counts(),
             }
         )
 
