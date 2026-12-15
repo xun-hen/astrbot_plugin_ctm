@@ -97,6 +97,8 @@ class TopicConfig:
     judge_sim_new_topic: float = 0.2
     judge_time_gap_minutes: int = 45
     judge_min_message_length: int = 2
+    #: 可对话内容最小长度（去空白/标点后）；短于它的短句不生成话题标题。
+    min_conversational_chars: int = 2
     judge_short_message_length: int = 25
     judge_history_turns: int = 3
     judge_include_assistant_reply: bool = True
@@ -311,6 +313,21 @@ class ExpressionConfig:
 
 
 @dataclass(frozen=True)
+class EvlConfig:
+    """表达变异层（EVL）配置；v0.9.0-preview.18 起只做分句。
+
+    Attributes:
+        enabled: 总开关。预览版默认开启。
+        min_sentence_length: 触发分句的最短句长（字）。
+        max_fragments: 单句最多切成几段。
+    """
+
+    enabled: bool = True
+    min_sentence_length: int = 24
+    max_fragments: int = 3
+
+
+@dataclass(frozen=True)
 class Config:
     """插件配置总根（对应 `_conf_schema.json` 的根对象）。
 
@@ -345,6 +362,7 @@ class Config:
     character: CharacterConfig = field(default_factory=CharacterConfig)
     proactive: ProactiveConfig = field(default_factory=ProactiveConfig)
     expression: ExpressionConfig = field(default_factory=ExpressionConfig)
+    evl: EvlConfig = field(default_factory=EvlConfig)
 
 
 def _group(raw: dict[str, Any], name: str) -> dict[str, Any]:
@@ -528,6 +546,18 @@ def _load_expression(raw: dict[str, Any]) -> ExpressionConfig:
     )
 
 
+def _load_evl(raw: dict[str, Any]) -> EvlConfig:
+    """解析 `evl` 分组；缺键/非法值回退默认。"""
+    defaults = EvlConfig()
+    return EvlConfig(
+        enabled=_bool(raw, "enabled", defaults.enabled),
+        min_sentence_length=_int(
+            raw, "min_sentence_length", defaults.min_sentence_length, 8, 200
+        ),
+        max_fragments=_int(raw, "max_fragments", defaults.max_fragments, 1, 8),
+    )
+
+
 def load_config(raw: dict[str, Any] | None) -> Config:
     """把 AstrBot 传入的原始配置解析成 `Config`。
 
@@ -555,6 +585,7 @@ def load_config(raw: dict[str, Any] | None) -> Config:
     adapter_raw = _group(raw, "adapter")
     injection_raw = _group(raw, "injection")
     observability_raw = _group(raw, "observability")
+    evl_raw = _group(raw, "evl")
 
     defaults = Config()
     strategy = _str(topic_raw, "auto_switch_strategy", STRATEGY_SOFT)
@@ -727,6 +758,13 @@ def load_config(raw: dict[str, Any] | None) -> Config:
                 1,
                 100,
             ),
+            min_conversational_chars=_int(
+                topic_raw,
+                "min_conversational_chars",
+                defaults.topic.min_conversational_chars,
+                1,
+                20,
+            ),
             judge_short_message_length=_int(
                 topic_raw,
                 "judge_short_message_length",
@@ -883,6 +921,7 @@ def load_config(raw: dict[str, Any] | None) -> Config:
         character=_load_character(_group(raw, "character"), tz_name),
         proactive=_load_proactive(_group(raw, "proactive"), tz_name),
         expression=_load_expression(_group(raw, "expression")),
+        evl=_load_evl(evl_raw),
     )
     # 仅当两项都还是旧默认值时自动升级到 30/15；面板里改过任一项就不动。
     new_defaults = TopicConfig()

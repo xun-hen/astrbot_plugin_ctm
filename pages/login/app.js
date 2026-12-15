@@ -1309,7 +1309,7 @@
         `最近话题 · ${items.length} 条`,
         items.length
           ? table(
-              ["时间", "会话", "标题", "状态"],
+              ["时间", "会话", "标题", "摘要", "状态"],
               items.map((row) => [
                 fmtShort(row.at),
                 { text: sessionLabel(row.session), title: row.session },
@@ -1319,9 +1319,17 @@
                   title: row.title || "",
                   detailTitle: "话题标题",
                 },
+                row.summary
+                  ? {
+                      text: row.summary,
+                      wrap: true,
+                      title: row.summary,
+                      detailTitle: "话题摘要",
+                    }
+                  : "（轻话题·无摘要）",
                 badgeCell(row.status || "–"),
               ]),
-              { statusColumn: 3, tableId: "topics", searchPlaceholder: "搜索标题 / 会话…" }
+              { statusColumn: 4, tableId: "topics", searchPlaceholder: "搜索标题 / 摘要 / 会话…" }
             )
           : emptyNote("暂无话题。")
       )

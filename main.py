@@ -34,6 +34,7 @@ from .config import PLUGIN_NAME, Config, load_config
 from .ctm import bindings, capabilities, modes, registry
 from .ctm import character as character_mod
 from .ctm import expression as expression_mod
+from .ctm.evl import ExpressionContext, ExpressionPipeline
 from .ctm.auth import AuthService
 from .ctm.overrides import JudgeOverride
 from .ctm.adaptive import AdaptiveConfig, AdaptiveDebounce
@@ -49,6 +50,7 @@ from .ctm.longterm.store import LongTermStore
 from .ctm.memory_store import MemoryStore
 from .ctm.observability import Diag, LogCode, configure, log_event
 from .ctm.perception import (
+    NON_CONVERSATIONAL_SKIP,
     Perception,
     component_types,
     with_media_placeholder,
@@ -127,6 +129,9 @@ class CtmPlugin(Star):
         self.topic_sm = TopicStateMachine(self.store, self.cfg.topic)
         self.memory = MemoryStore(self.store, self.cfg.memory)
         self.relationship = RelationshipManager(self.store, self.cfg.relationship)
+        self.evl = ExpressionPipeline(self.cfg.evl)
+        #: 当前会话临时关闭 EVL（`/ctm expression off`）。
+        self._evl_disabled: set[str] = set()
         self.builder = InjectionBuilder(self.cfg)
         self.cognition = Cognition(self.cfg, self.builder, self.topic_sm)
         self.commands = CtmCommands(self)
@@ -479,11 +484,14 @@ class CtmPlugin(Star):
 
     def _backfill_dirty_titles(self) -> int:
         """一次性回填历史脏标题（归档早于标题回填修复的话题）。幂等、便宜。"""
-        from .ctm.archiver import backfill_dirty_titles
+        from .ctm.archiver import backfill_dirty_titles, sanitize_topic_titles
 
         updated = backfill_dirty_titles(self.store)
         if updated:
             logger.info(f"[{PLUGIN_NAME}] 已回填 {updated} 条历史脏标题")
+        sanitized = sanitize_topic_titles(self.store)
+        if sanitized:
+            logger.info(f"[{PLUGIN_NAME}] 已净化 {sanitized} 条非对话话题标题")
         return updated
 
     # ------------------------------------------------------------------ 消息入口
@@ -529,6 +537,13 @@ class CtmPlugin(Star):
                 is_command=True,
             )
             return
+        if signal.non_conversational in NON_CONVERSATIONAL_SKIP:
+            self._skip(
+                "non_conversational",
+                session_id=signal.session_id,
+                non_conversational=signal.non_conversational,
+            )
+            return
         if not signal.text and not signal.media_count:
             self._skip(
                 "empty_text",
@@ -562,6 +577,13 @@ class CtmPlugin(Star):
                 return
             # owner 恢复后事件正文已合并，重新感知一次。
             signal = self.perception.extract(event)
+            if signal.non_conversational in NON_CONVERSATIONAL_SKIP:
+                self._skip(
+                    "non_conversational",
+                    session_id=signal.session_id,
+                    reason=signal.non_conversational,
+                )
+                return
             if not signal.text and not signal.media_count:
                 self._skip(
                     "empty_after_aggregate",
@@ -809,6 +831,9 @@ class CtmPlugin(Star):
             self._fallback_reason = "session_off"
             return None
         signal = self.perception.extract(event)
+        if signal.non_conversational in NON_CONVERSATIONAL_SKIP:
+            self._fallback_reason = f"non_conversational:{signal.non_conversational}"
+            return None
         if not signal.text and not signal.media_count:
             self._fallback_reason = "empty_text"
             return None
@@ -963,10 +988,48 @@ class CtmPlugin(Star):
         session_id = event.unified_msg_origin
         if self.cfg.topic.debug_mode:
             return
+        decision = event.get_extra(DECISION_EXTRA)
+        # EVL（当前只有分句）：在归档/长期抽取之前改写，记忆与用户所见一致。
+        if (
+            getattr(self.cfg, "evl", None) is not None
+            and self.cfg.evl.enabled
+            and session_id not in self._evl_disabled
+            and str(getattr(response, "role", "assistant")) == "assistant"
+            and not getattr(response, "is_chunk", False)
+        ):
+            try:
+                raw_text = getattr(response, "completion_text", "") or ""
+                if raw_text:
+                    persona_mode = "daily"
+                    intimacy = 0.0
+                    tension = 0.0
+                    if isinstance(decision, TurnDecision):
+                        persona_mode = decision.persona_mode.value
+                        rel = decision.relationship
+                        if rel is not None:
+                            intimacy = float(getattr(rel, "intimacy", 0.0) or 0.0)
+                            tension = float(getattr(rel, "tension", 0.0) or 0.0)
+                    ctx = ExpressionContext(
+                        session_id=session_id,
+                        intimacy=intimacy,
+                        tension=tension,
+                        personality_mode=persona_mode,
+                        raw_text=raw_text,
+                    )
+                    new_text = self.evl.process_text(raw_text, ctx)
+                    if new_text and new_text != raw_text:
+                        response.completion_text = new_text
+                        logger.debug(
+                            "[%s] EVL fragment %d -> %d chars",
+                            PLUGIN_NAME,
+                            len(raw_text),
+                            len(new_text),
+                        )
+            except Exception as exc:  # noqa: BLE001 - EVL 失败不影响回复
+                logger.warning(f"[{PLUGIN_NAME}] EVL 处理失败，保留原文：{exc}")
         response_text = getattr(response, "completion_text", "") or ""
         user_text = event.message_str or ""
         bounded_put(self._last_assistant, session_id, response_text[:500])
-        decision = event.get_extra(DECISION_EXTRA)
         if isinstance(decision, TurnDecision):
             # 摘要要用"切分点之前"的整段对话，所以先取轨迹、后记本轮。
             job = ArchiveJob(

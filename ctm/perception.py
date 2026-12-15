@@ -58,9 +58,71 @@ COMMAND_SUBCOMMANDS: frozenset[str] = frozenset(
         "status", "doctor", "why", "topics", "memory", "longterm", "export",
         "replay", "switch", "stale", "purge", "topic", "health", "selfcheck",
         "check", "自检", "new", "off", "on", "forget", "list", "delete",
-        "mark", "rename", "help", "?", "状态", "清理",
+        "mark", "rename", "help", "?", "状态", "清理", "expression",
     }
 )
+
+
+_SYSTEM_BLOCK_RE = re.compile(r"^\s*(?:<system_|<system>|\[system_reminder\]|\[system\])", re.I)
+_URL_ONLY_RE = re.compile(r"^(?:https?://\S+)(?:\s+(?:https?://\S+))*$", re.I)
+_SHELL_CMD_RE = re.compile(
+    r"^(?:\$\s*|#\s*)?(?:cat|ls|cd|echo|curl|wget|rm|cp|mv|grep|sed|awk|"
+    r"python3?|pip3?|npm|node|git|docker|systemctl|sudo|chmod|mkdir|touch|"
+    r"tail|head|find|ssh|scp|tar|unzip|apt|brew)\b",
+    re.I,
+)
+_INTERNAL_ENUMS = frozenset(
+    {
+        "continue",
+        "hard_switch",
+        "soft_boundary",
+        "new_topic",
+        "judge_sim_continue",
+        "judge_sim_new_topic",
+    }
+)
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+#: 入口直接跳过 CTM 的原因码（仍由 AstrBot 正常回复，只是不建话题/不注入）。
+NON_CONVERSATIONAL_SKIP = frozenset(
+    {"system_injection", "code_block", "url_only", "shell_command", "internal_enum"}
+)
+
+
+def non_conversational_reason(text: str, min_chars: int = 2) -> str:
+    """判断一段文本是否「不适合作为对话/话题输入」。
+
+    Returns:
+        空串表示可对话；否则返回原因码：
+        ``system_injection`` / ``code_block`` / ``url_only`` /
+        ``shell_command`` / ``internal_enum`` / ``too_short``。
+
+    Notes:
+        纯媒体消息的占位文本（如 ``[图片×3]``）是可对话的，不在此拦截；
+        系统注入块（AstrBot 的 ``<system_reminder>``）必须整条跳过。
+    """
+    raw = str(text or "").strip()
+    if not raw:
+        return ""
+    low = raw.lower()
+    if _SYSTEM_BLOCK_RE.match(raw) or "<system_reminder" in low[:120]:
+        return "system_injection"
+    if raw.startswith("```") or "```" in raw:
+        return "code_block"
+    if _URL_ONLY_RE.match(raw):
+        return "url_only"
+    if _SHELL_CMD_RE.match(raw) and not _CJK_RE.search(raw):
+        return "shell_command"
+    token = low.strip("\u0060\'\" .\u3002\uff01!?\uff1f;\uff1b")
+    if token in _INTERNAL_ENUMS or token.startswith("judge_sim_"):
+        return "internal_enum"
+    if len(re.sub(r"[\s\W_]+", "", raw)) < max(1, int(min_chars or 1)):
+        return "too_short"
+    return ""
+
+
+def is_conversational(text: str, min_chars: int = 2) -> bool:
+    """是否可对话；与 `non_conversational_reason` 互补。"""
+    return not non_conversational_reason(text, min_chars)
 
 
 @dataclass(frozen=True)
@@ -79,6 +141,8 @@ class PerceptionSignal:
     emotion_score: float = 0.0
     length: int = 0
     has_question: bool = False
+    #: 非对话原因码（空串=可对话）；用于入口净化与标题兜底。
+    non_conversational: str = ""
     #: 本条消息里的媒体组件数（image/file/record/video）。
     #: 纯图消息的 `text` 是空串，只看文本会被误判成"空消息"（v0.8.5）。
     media_count: int = 0
@@ -294,6 +358,9 @@ class Perception:
             emotion_score=score,
             length=len(re.sub(r"\s+", "", text)),
             has_question=self._is_question(text),
+            non_conversational=non_conversational_reason(
+                text, getattr(self._cfg, "min_conversational_chars", 2)
+            ),
         )
 
     def _detect_emotion(self, text: str) -> tuple[EmotionHint, float]:

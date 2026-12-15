@@ -27,6 +27,7 @@ USAGE = """CTM 管理命令：
 /ctm stale mark <id前缀>  把一条过期事实标为 stale（不再注入）
 /ctm character           查看本会话 persona 的角色状态（M1）
 /ctm intents [n]         查看最近的主动意图（M2）
+/ctm expression off|on|status  本会话临时关闭/开启分句（EVL）
 /ctm reset-auth confirm  删除本地账户与会话（忘记密码时用，危险）
 /ctm switch hard         显式硬切换（等价 /new，仅非紧急场景）
 /ctm export              导出本会话 JSON
@@ -76,6 +77,8 @@ class CtmCommands:
             return await self.character(event, args)
         if command == "intents":
             return await self.intents(event, args)
+        if command == "expression":
+            return await self.expression(event, args)
         if command == "reset-auth":
             return await self.reset_auth(event, args)
         if command == "switch":
@@ -292,6 +295,29 @@ class CtmCommands:
                     return "已标为 stale（不再注入）。" if marked else "该记忆不在你的作用域。"
             return "未找到该记忆。"
         return "用法：/ctm stale list|mark <id前缀>"
+
+    async def expression(self, event: Any, args: list[str]) -> str:
+        """`/ctm expression off|on|status`：本会话临时关闭/开启 EVL 分句。"""
+        plugin = self._plugin
+        session_id = str(getattr(event, "unified_msg_origin", ""))
+        action = (args[0] if args else "status").lower()
+        disabled = getattr(plugin, "_evl_disabled", None)
+        if disabled is None:
+            disabled = set()
+            plugin._evl_disabled = disabled
+        if action == "off":
+            bounded_add(disabled, session_id)
+            return "本会话已关闭表达变异（分句），回复将保持原始文本。"
+        if action == "on":
+            disabled.discard(session_id)
+            return "本会话已开启表达变异（分句）。"
+        if action == "status":
+            enabled = bool(getattr(plugin.cfg, "evl", None) and plugin.cfg.evl.enabled)
+            return (
+                f"表达变异（分句）：全局{'开' if enabled else '关'}，"
+                f"本会话{'已关闭' if session_id in disabled else '开启'}"
+            )
+        return "用法：/ctm expression off|on|status"
 
     async def character(self, event: Any, args: list[str]) -> str:
         """`/ctm character`：查看本会话 persona 的角色状态与最近演进原因（M1）。"""

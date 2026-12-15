@@ -1,5 +1,26 @@
 # CHANGELOG
 
+## v0.9.0-preview.18（预览版，未发布市场）
+
+### 输入净化（P1-1 / P1-2）
+
+- 新增 `perception.non_conversational_reason()`：识别 `<system_reminder>` 注入块、
+  代码围栏、URL-only、shell 命令、内部枚举与过短短句。
+- 入口与兜底判定跳过注入块/代码/URL/命令/枚举；短句仍参与对话，但不会成为话题标题。
+- `title_for` 对非对话内容回退为「未命名对话」；启动时把历史脏标题改名（幂等，不归档不删数据）。
+- 新增 `topic.min_conversational_chars`（默认 2）。
+- 话题表新增「摘要」列；`summary=''` 显示「（轻话题·无摘要）」。
+
+### EVL 分句（P0/P1 先行）
+
+- 新增 `ctm/evl/`：`ExpressionPipeline` + `Fragmenter`（只做标点级分句）。
+- 规则：超过 `min_sentence_length`（默认 24）的句子在顶层逗号/分号/破折号处拆成短句，
+  最多 `max_fragments`（默认 3）段；代码块/行内代码/URL/引用内容不拆；不新增实词。
+- 接入 `on_llm_response`，在归档/长期抽取之前改写；失败时保留原文。
+- 新增配置组 `evl`（预览默认开启），`/ctm expression off|on|status` 可会话级开关。
+
+---
+
 ## v0.9.0-preview.17（预览版，未发布市场）
 
 ### M5 · 拓展注册机制

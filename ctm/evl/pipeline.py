@@ -1,0 +1,43 @@
+"""EVL 主控：目前只挂 Fragmenter；后续变异器按同一接口追加。"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from ...config import EvlConfig
+from .context import ExpressionContext
+from .fragmenter import Fragmenter
+
+
+class ExpressionPipeline:
+    """对 LLM 原始文本做后处理，不引入新语义。"""
+
+    def __init__(self, cfg: EvlConfig) -> None:
+        self.cfg = cfg
+        self.fragmenter = Fragmenter(
+            cfg.min_sentence_length, cfg.max_fragments
+        )
+
+    def process_text(
+        self, text: str, ctx: ExpressionContext | None = None
+    ) -> str:
+        """返回处理后的文本；关闭或异常时返回原文。"""
+        if not text or not self.cfg.enabled:
+            return text
+        try:
+            return self.fragmenter.apply(text, ctx)
+        except Exception:  # noqa: BLE001 - EVL 失败绝不能影响回复
+            return text
+
+    def process(self, response: Any, ctx: ExpressionContext | None = None) -> Any:
+        """直接处理 AstrBot 的 LLMResponse；修改 completion_text。"""
+        try:
+            raw = getattr(response, "completion_text", "") or ""
+            if not raw:
+                return response
+            new_text = self.process_text(raw, ctx)
+            if new_text and new_text != raw:
+                response.completion_text = new_text
+        except Exception:  # noqa: BLE001
+            return response
+        return response

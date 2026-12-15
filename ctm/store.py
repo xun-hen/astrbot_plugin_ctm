@@ -1049,6 +1049,16 @@ class Store:
             ).fetchall()
         return [self._row_to_dict(row) for row in rows]
 
+    def list_all_topics(self, limit: int = 1000) -> list[dict[str, Any]]:
+        """列出全部话题（标题净化迁移用）。"""
+        with self._lock:
+            rows = self._require().execute(
+                "SELECT id, session_id, title, summary, status, last_active_at "
+                "FROM topics ORDER BY id DESC LIMIT ?",
+                (int(limit),),
+            ).fetchall()
+        return [self._row_to_dict(row) for row in rows]
+
     def list_topics_needing_title_backfill(
         self, limit: int = 500
     ) -> list[dict[str, Any]]:

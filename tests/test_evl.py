@@ -1,0 +1,128 @@
+"""EVL 分句器与配置单测。"""
+
+from __future__ import annotations
+
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent))
+
+from astrbot_plugin_ctm.config import EvlConfig, load_config  # noqa: E402
+from astrbot_plugin_ctm.ctm.evl import ExpressionPipeline  # noqa: E402
+from astrbot_plugin_ctm.ctm.evl.fragmenter import Fragmenter, fragment_text  # noqa: E402
+
+
+def semantic_chars(text: str) -> str:
+    """去掉标点/空白后的字符序列，用于断言不新增/不改写实词。"""
+    return re.sub(r"[\s，。,.!?！？、；;：:\"'“”‘’（）()【】\[\]…~—\-]+", "", text)
+
+
+class FragmenterTest(unittest.TestCase):
+    def test_short_sentence_unchanged(self) -> None:
+        text = "今天先到这里吧。"
+        self.assertEqual(Fragmenter(24, 3).apply(text), text)
+
+    def test_long_sentence_split_at_commas(self) -> None:
+        text = "我今天其实挺累的，但是还是想把这件事做完，然后再去休息。"
+        out = fragment_text(text, min_sentence_length=24, max_fragments=3)
+        self.assertIn("。", out)
+        self.assertEqual(out.count("。"), 3)
+        self.assertEqual(semantic_chars(out), semantic_chars(text))
+        self.assertTrue(out.startswith("我今天其实挺累的。"))
+
+    def test_max_fragments_limits_splits(self) -> None:
+        text = "第一段内容比较长，第二段内容也比较长，第三段内容同样很长，第四段还在这里。"
+        out = fragment_text(text, min_sentence_length=10, max_fragments=2)
+        self.assertEqual(out.count("。"), 2)
+        self.assertIn("第三段内容同样很长", out)
+
+    def test_punctuation_only_change(self) -> None:
+        text = "今天天气不错，适合出去走走，不过下午可能会下雨，记得带伞。"
+        out = fragment_text(text, min_sentence_length=10, max_fragments=3)
+        self.assertNotEqual(out, text)
+        self.assertEqual(semantic_chars(out), semantic_chars(text))
+
+    def test_code_url_and_markdown_untouched(self) -> None:
+        code = "```python\nprint('a，b，c')\n```"
+        self.assertEqual(Fragmenter(8, 3).apply(code), code)
+        url = "请看 https://example.com/a,b,c 这个地址，里面有说明，还有示例。"
+        out = Fragmenter(8, 2).apply(url)
+        self.assertIn("https://example.com/a,b,c", out)
+        bullet = "- 第一点内容比较长，第二点内容也比较长，第三点内容同样很长"
+        self.assertEqual(Fragmenter(8, 3).apply(bullet), bullet)
+
+    def test_quoted_comma_not_split(self) -> None:
+        text = "他说“我知道，但是不行”，然后就走了，我们继续聊了很久很久很久很久。"
+        out = Fragmenter(8, 3).apply(text)
+        self.assertIn("“我知道，但是不行”", out)
+
+    def test_max_fragments_one_is_noop(self) -> None:
+        text = "这是一句很长的话，有逗号，也有分号；还有更多内容，不应该被拆分。"
+        self.assertEqual(Fragmenter(8, 1).apply(text), text)
+
+    def test_dash_split(self) -> None:
+        text = "这件事我想了很久——还是应该先问清楚，再决定下一步怎么做，别急着下结论。"
+        out = Fragmenter(10, 3).apply(text)
+        self.assertEqual(semantic_chars(out), semantic_chars(text))
+        self.assertIn("。", out)
+
+
+class PipelineTest(unittest.TestCase):
+    def test_disabled_returns_raw(self) -> None:
+        cfg = EvlConfig(enabled=False)
+        pipeline = ExpressionPipeline(cfg)
+        text = "我今天其实挺累的，但是还是想把这件事做完，然后再去休息。"
+        self.assertEqual(pipeline.process_text(text), text)
+
+    def test_enabled_fragments(self) -> None:
+        pipeline = ExpressionPipeline(EvlConfig(enabled=True))
+        text = "我今天其实挺累的，但是还是想把这件事做完，然后再去休息。"
+        self.assertNotEqual(pipeline.process_text(text), text)
+
+    def test_process_response(self) -> None:
+        class Resp:
+            def __init__(self) -> None:
+                self._text = "我今天其实挺累的，但是还是想把这件事做完，然后再去休息。"
+
+            @property
+            def completion_text(self):
+                return self._text
+
+            @completion_text.setter
+            def completion_text(self, value) -> None:
+                self._text = value
+
+        resp = Resp()
+        ExpressionPipeline(EvlConfig(enabled=True)).process(resp)
+        self.assertIn("。", resp.completion_text)
+
+
+class ConfigTest(unittest.TestCase):
+    def test_defaults_on(self) -> None:
+        cfg = EvlConfig()
+        self.assertTrue(cfg.enabled)
+        self.assertEqual(cfg.min_sentence_length, 24)
+        self.assertEqual(cfg.max_fragments, 3)
+
+    def test_load_config_can_disable(self) -> None:
+        self.assertTrue(load_config({}).evl.enabled)
+        cfg = load_config(
+            {
+                "evl": {
+                    "enabled": False,
+                    "min_sentence_length": 30,
+                    "max_fragments": 2,
+                }
+            }
+        )
+        self.assertFalse(cfg.evl.enabled)
+        self.assertEqual(cfg.evl.min_sentence_length, 30)
+        self.assertEqual(cfg.evl.max_fragments, 2)
+
+    def test_load_config_clamps(self) -> None:
+        cfg = load_config({"evl": {"min_sentence_length": 1, "max_fragments": 99}})
+        self.assertEqual(cfg.evl.min_sentence_length, 8)
+        self.assertEqual(cfg.evl.max_fragments, 8)

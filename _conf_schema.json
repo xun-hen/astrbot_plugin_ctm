@@ -604,6 +604,13 @@
         "hint": "空跑：只记录判定，不实际切换。",
         "collapsed": true,
         "obvious_hint": true
+      },
+      "min_conversational_chars": {
+        "description": "可对话内容最短长度（字）",
+        "type": "int",
+        "default": 2,
+        "hint": "去空白/标点后短于它的短句不生成话题标题；建议 2。",
+        "collapsed": true
       }
     }
   },
@@ -817,8 +824,35 @@
       }
     }
   },
+  "evl": {
+    "description": "⑧ 表达变异层（分句）",
+    "type": "object",
+    "hint": "对 LLM 输出做轻量分句（长句在逗号/分号处拆成短句），不改语义；预览版默认开启，可随时关闭。",
+    "obvious_hint": false,
+    "items": {
+      "enabled": {
+        "description": "启用表达变异层",
+        "type": "bool",
+        "default": true,
+        "hint": "关闭后原样返回 LLM 输出。",
+        "obvious_hint": true
+      },
+      "min_sentence_length": {
+        "description": "触发分句的最短句长（字）",
+        "type": "int",
+        "default": 24,
+        "hint": "短于它的句子不拆；建议 24。"
+      },
+      "max_fragments": {
+        "description": "单句最多拆成几段",
+        "type": "int",
+        "default": 3,
+        "hint": "超过上限的部分留在最后一段；建议 3。"
+      }
+    }
+  },
   "relationship": {
-    "description": "⑧ 关系状态",
+    "description": "⑨ 关系状态",
     "type": "object",
     "hint": "亲密度/张力是慢变量，只做小幅更新与自然衰减，避免被单轮情绪带偏。",
     "obvious_hint": false,
@@ -853,7 +887,7 @@
     }
   },
   "injection": {
-    "description": "⑨ 注入策略",
+    "description": "⑩ 注入策略",
     "type": "object",
     "hint": "CTM 是唯一注入点；开启后请关闭其他记忆插件的自动注入，避免重复。",
     "obvious_hint": false,
@@ -881,7 +915,7 @@
     }
   },
   "adapter": {
-    "description": "⑩ 存储",
+    "description": "⑪ 存储",
     "type": "object",
     "hint": "默认 SQLite 自包含；外部适配器不可用时回退 SQLite 并记 WARN。",
     "obvious_hint": false,
@@ -913,7 +947,7 @@
     }
   },
   "observability": {
-    "description": "⑪ 可观测性",
+    "description": "⑫ 可观测性",
     "type": "object",
     "hint": "决策、丢弃项、失败码可通过日志与 /ctm status 查看。",
     "obvious_hint": false,
