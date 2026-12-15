@@ -35,6 +35,8 @@ from .ctm import bindings, capabilities, modes, registry
 from .ctm import character as character_mod
 from .ctm import expression as expression_mod
 from .ctm.evl import ExpressionContext, ExpressionPipeline
+from .ctm.intent import render as render_intent
+from .ctm.intent import analyze as analyze_intent
 from .ctm.auth import AuthService
 from .ctm.overrides import JudgeOverride
 from .ctm.adaptive import AdaptiveConfig, AdaptiveDebounce
@@ -494,6 +496,23 @@ class CtmPlugin(Star):
             logger.info(f"[{PLUGIN_NAME}] 已净化 {sanitized} 条非对话话题标题")
         return updated
 
+    def _intent_for(self, text: str) -> dict[str, Any] | None:
+        """规则层意图分析；未命中/关闭/异常返回 None（不注入、不硬猜）。"""
+        cfg = getattr(self.cfg, "intent", None)
+        if cfg is None or not cfg.enabled or not cfg.rules_enabled:
+            return None
+        try:
+            result = analyze_intent(text)
+        except Exception as exc:  # noqa: BLE001 - 意图失败不影响主链路
+            logger.warning(f"[{PLUGIN_NAME}] 意图规则失败：{exc}")
+            return None
+        if result is None:
+            return None
+        try:
+            return result.to_dict()
+        except Exception:  # noqa: BLE001
+            return None
+
     # ------------------------------------------------------------------ 消息入口
     async def on_message(self, event: AstrMessageEvent) -> None:
         """处理一条消息：感知 → 召回 → 决策 → 挂到事件上。
@@ -594,6 +613,7 @@ class CtmPlugin(Star):
                 return
         # 纯图/纯文件消息没有文本：补占位文本，让话题判定、标题、摘要都拿得到输入。
         signal = with_media_placeholder(event, signal)
+        intent_payload = self._intent_for(signal.text)
         session_id = signal.session_id
         recent = self._recent.get(session_id)
         if recent is None:
@@ -652,6 +672,7 @@ class CtmPlugin(Star):
                 relationship,
                 verdict=verdict,
                 forced_action=overridden_action,
+                intent=intent_payload,
             )
         except Exception as exc:  # noqa: BLE001
             log_event(LogCode.STORE_ERROR, session_id=session_id, error=str(exc))
@@ -671,6 +692,7 @@ class CtmPlugin(Star):
                 [],
                 relationship,
                 forced_action=TopicAction.CONTINUE,
+                intent=intent_payload,
             )
         # 软切与硬切都要归档旧话题：之前硬切把 old_topic_id 置空，导致
         # `auto` 模式是细节丢失最严重的一条路（见诊断报告 3.2）。
@@ -841,6 +863,7 @@ class CtmPlugin(Star):
         if signal.is_command:
             self._fallback_reason = "command"
             return None
+        intent_payload = self._intent_for(signal.text)
         session_id = signal.session_id
         state = self.topic_sm.load(session_id)
         if not state.stack:
@@ -858,7 +881,7 @@ class CtmPlugin(Star):
                 last_assistant=self._last_assistant.get(session_id, ""),
             )
             decision = self.cognition.decide(
-                signal, state, [], relationship, verdict=verdict
+                signal, state, [], relationship, verdict=verdict, intent=intent_payload
             )
         except Exception as exc:  # noqa: BLE001
             self._fallback_reason = f"decide_error:{exc}"
@@ -940,6 +963,17 @@ class CtmPlugin(Star):
                 req.system_prompt or "",
                 self.cfg.injection.max_prompt_growth_ratio,
             )
+            # 意图段放在裁剪之后追加：它很短（≤150 字）且必须送达主 LLM，
+            # 不能被基于原 Prompt 比例的尾部裁剪吃掉。
+            if (
+                getattr(self.cfg, "intent", None) is not None
+                and self.cfg.intent.enabled
+                and self.cfg.intent.inject
+                and decision.intent
+            ):
+                intent_text = render_intent(decision.intent)
+                if intent_text:
+                    payload = f"{payload}\n\n{intent_text}" if payload else intent_text
         except Exception as exc:  # noqa: BLE001
             self.diag.injection_errors += 1
             log_event(LogCode.INJECTION_ERROR, session_id=session_id, error=str(exc))

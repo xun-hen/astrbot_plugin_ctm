@@ -313,6 +313,23 @@ class ExpressionConfig:
 
 
 @dataclass(frozen=True)
+class IntentConfig:
+    """意图推理配置；当前只启用规则层（模型层后续再接）。
+
+    Attributes:
+        enabled: 总开关；关闭后不推理、不注入。
+        rules_enabled: 规则层开关。
+        inject: 是否注入 `[本轮意图分析]`。
+        confidence_threshold: 低于它视为不明确（只给澄清建议，不切人格）。
+    """
+
+    enabled: bool = True
+    rules_enabled: bool = True
+    inject: bool = True
+    confidence_threshold: float = 0.5
+
+
+@dataclass(frozen=True)
 class EvlConfig:
     """表达变异层（EVL）配置；v0.9.0-preview.18 起只做分句。
 
@@ -363,6 +380,7 @@ class Config:
     proactive: ProactiveConfig = field(default_factory=ProactiveConfig)
     expression: ExpressionConfig = field(default_factory=ExpressionConfig)
     evl: EvlConfig = field(default_factory=EvlConfig)
+    intent: IntentConfig = field(default_factory=IntentConfig)
 
 
 def _group(raw: dict[str, Any], name: str) -> dict[str, Any]:
@@ -546,6 +564,23 @@ def _load_expression(raw: dict[str, Any]) -> ExpressionConfig:
     )
 
 
+def _load_intent(raw: dict[str, Any]) -> IntentConfig:
+    """解析 `intent` 分组；缺键/非法值回退默认。"""
+    defaults = IntentConfig()
+    return IntentConfig(
+        enabled=_bool(raw, "enabled", defaults.enabled),
+        rules_enabled=_bool(raw, "rules_enabled", defaults.rules_enabled),
+        inject=_bool(raw, "inject", defaults.inject),
+        confidence_threshold=_float(
+            raw,
+            "confidence_threshold",
+            defaults.confidence_threshold,
+            0.0,
+            1.0,
+        ),
+    )
+
+
 def _load_evl(raw: dict[str, Any]) -> EvlConfig:
     """解析 `evl` 分组；缺键/非法值回退默认。"""
     defaults = EvlConfig()
@@ -586,6 +621,7 @@ def load_config(raw: dict[str, Any] | None) -> Config:
     injection_raw = _group(raw, "injection")
     observability_raw = _group(raw, "observability")
     evl_raw = _group(raw, "evl")
+    intent_raw = _group(raw, "intent")
 
     defaults = Config()
     strategy = _str(topic_raw, "auto_switch_strategy", STRATEGY_SOFT)
@@ -922,6 +958,7 @@ def load_config(raw: dict[str, Any] | None) -> Config:
         proactive=_load_proactive(_group(raw, "proactive"), tz_name),
         expression=_load_expression(_group(raw, "expression")),
         evl=_load_evl(evl_raw),
+        intent=_load_intent(intent_raw),
     )
     # 仅当两项都还是旧默认值时自动升级到 30/15；面板里改过任一项就不动。
     new_defaults = TopicConfig()

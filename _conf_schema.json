@@ -614,8 +614,41 @@
       }
     }
   },
+  "intent": {
+    "description": "⑤ 意图推理",
+    "type": "object",
+    "hint": "规则识别请求/拒绝/不满/致谢/反讽，以软约束注入；预览版默认开启，可一键关闭。",
+    "obvious_hint": false,
+    "items": {
+      "enabled": {
+        "description": "启用意图推理",
+        "type": "bool",
+        "default": true,
+        "hint": "关闭后不推理、不注入。",
+        "obvious_hint": true
+      },
+      "rules_enabled": {
+        "description": "启用规则层",
+        "type": "bool",
+        "default": true,
+        "hint": "规则层 <5ms、零成本；关闭后本轮不产出意图。"
+      },
+      "inject": {
+        "description": "注入意图分析",
+        "type": "bool",
+        "default": true,
+        "hint": "把 3–5 行 ≤150 字的软约束追加到注入末尾。"
+      },
+      "confidence_threshold": {
+        "description": "置信度阈值",
+        "type": "float",
+        "default": 0.5,
+        "hint": "低于它只输出「意图不明确，可先简短确认」。"
+      }
+    }
+  },
   "character": {
-    "description": "⑤ 角色状态（精力 / 心情）",
+    "description": "⑥ 角色状态（精力 / 心情）",
     "type": "object",
     "hint": "按 persona 维护两个慢变量，并注入一小段「角色此刻」。作息按大致时间，边界有浮动缓冲。",
     "obvious_hint": false,
@@ -694,7 +727,7 @@
     }
   },
   "proactive": {
-    "description": "⑥ 主动关怀",
+    "description": "⑦ 主动关怀",
     "type": "object",
     "hint": "硬闸门全部通过才会回原会话发一句；默认每天最多 1 条、静音时段不打扰。",
     "obvious_hint": false,
@@ -811,7 +844,7 @@
     }
   },
   "expression": {
-    "description": "⑦ 表达编排",
+    "description": "⑧ 表达编排",
     "type": "object",
     "hint": "把人格与角色状态翻译成「是否分段/软化/表情意图」；只输出意图，不负责渲染。",
     "obvious_hint": false,
@@ -825,7 +858,7 @@
     }
   },
   "evl": {
-    "description": "⑧ 表达变异层（分句）",
+    "description": "⑨ 表达变异层（分句）",
     "type": "object",
     "hint": "对 LLM 输出做轻量分句（长句在逗号/分号处拆成短句），不改语义；预览版默认开启，可随时关闭。",
     "obvious_hint": false,
@@ -852,7 +885,7 @@
     }
   },
   "relationship": {
-    "description": "⑨ 关系状态",
+    "description": "⑩ 关系状态",
     "type": "object",
     "hint": "亲密度/张力是慢变量，只做小幅更新与自然衰减，避免被单轮情绪带偏。",
     "obvious_hint": false,
@@ -887,7 +920,7 @@
     }
   },
   "injection": {
-    "description": "⑩ 注入策略",
+    "description": "⑪ 注入策略",
     "type": "object",
     "hint": "CTM 是唯一注入点；开启后请关闭其他记忆插件的自动注入，避免重复。",
     "obvious_hint": false,
@@ -915,7 +948,7 @@
     }
   },
   "adapter": {
-    "description": "⑪ 存储",
+    "description": "⑫ 存储",
     "type": "object",
     "hint": "默认 SQLite 自包含；外部适配器不可用时回退 SQLite 并记 WARN。",
     "obvious_hint": false,
@@ -947,7 +980,7 @@
     }
   },
   "observability": {
-    "description": "⑫ 可观测性",
+    "description": "⑬ 可观测性",
     "type": "object",
     "hint": "决策、丢弃项、失败码可通过日志与 /ctm status 查看。",
     "obvious_hint": false,

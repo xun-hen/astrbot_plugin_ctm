@@ -259,6 +259,29 @@ class EntryObservabilityTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(count, 0)
 
+    async def test_intent_injected_for_request(self) -> None:
+        self.arm(self.plugin)
+        event = _FakeEvent(text="能不能帮我看看这个报错")
+        await self.plugin.on_message(event)
+        req = _FakeRequest()
+        await self.plugin.on_llm_request(event, req)
+        joined = "".join(
+            str(getattr(part, "text", "")) for part in req.extra_user_content_parts
+        )
+        self.assertIn("[本轮意图分析]", joined)
+        self.assertIn("请求行动", joined)
+
+    async def test_intent_not_injected_for_plain_text(self) -> None:
+        self.arm(self.plugin)
+        event = _FakeEvent(text="今天天气不错，出去走走")
+        await self.plugin.on_message(event)
+        req = _FakeRequest()
+        await self.plugin.on_llm_request(event, req)
+        joined = "".join(
+            str(getattr(part, "text", "")) for part in req.extra_user_content_parts
+        )
+        self.assertNotIn("[本轮意图分析]", joined)
+
     async def test_evl_fragments_response(self) -> None:
         self.arm(self.plugin)
         event = _FakeEvent()

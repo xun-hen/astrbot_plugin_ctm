@@ -1,5 +1,20 @@
 # CHANGELOG
 
+## v0.9.0-preview.19（预览版，未发布市场）
+
+### 意图规则层 + 软约束注入（P0/P1）
+
+- 新增 `ctm/intent/`：`schema.py`（IntentResult / EmotionState / 枚举）、
+  `rules.py`（请求行动/拒绝/不满/致谢/道歉/保守反讽）、`inject.py`（3–5 行 ≤150 字）。
+- 反例优先：`能不能别说了` 判为 `complain` 而非 `request_action`。
+- `TurnDecision` 新增 `intent` 字段（关闭时不出现）；注入追加在话题/关系/记忆/角色之后、
+  裁剪之后，保证 ≤150 字的意图段不被尾部比例裁剪吃掉。
+- 新增配置组 ⑤「意图推理」：enabled / rules_enabled / inject / confidence_threshold，
+  预览版默认开启；未命中规则时不注入、不硬猜。
+- 测试新增 `tests/test_intent.py` 与插件注入集成用例；推理仍为纯规则（模型层 P2）。
+
+---
+
 ## v0.9.0-preview.18（预览版，未发布市场）
 
 ### 输入净化（P1-1 / P1-2）

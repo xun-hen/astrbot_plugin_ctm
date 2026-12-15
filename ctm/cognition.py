@@ -40,6 +40,8 @@ class TurnDecision:
     judge_reason: str = ""
     #: 表达意图（M3）；`expression.enabled=false` 时为 None，`to_dict()` 不输出该字段。
     expression: dict[str, Any] | None = None
+    #: 意图推理结果（规则/模型）；关闭时为 None，`to_dict()` 不输出该字段。
+    intent: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """导出为可 JSON 序列化的字典（expression 关闭时不出现）。"""
@@ -70,6 +72,8 @@ class TurnDecision:
         }
         if self.expression is not None:
             payload["expression"] = self.expression
+        if self.intent is not None:
+            payload["intent"] = self.intent
         return payload
 
 
@@ -98,6 +102,7 @@ class Cognition:
         force_hard: bool = False,
         verdict: Any | None = None,
         forced_action: TopicAction | None = None,
+        intent: Any | None = None,
     ) -> TurnDecision:
         """产出一轮决策。"""
         action = (
@@ -134,6 +139,11 @@ class Cognition:
         judge_reason = str(getattr(verdict, "reason", "") or "") if verdict else ""
         if judge_verdict:
             reason += f"; judge={judge_verdict}/{judge_source} sim={judge_similarity:.2f}"
+        intent_payload = (
+            intent.to_dict()
+            if intent is not None and hasattr(intent, "to_dict")
+            else intent
+        )
         return TurnDecision(
             turn_id=self._new_turn_id(),
             session_id=str(getattr(signal, "session_id", "")),
@@ -155,6 +165,7 @@ class Cognition:
             judge_source=judge_source,
             judge_similarity=judge_similarity,
             judge_reason=judge_reason,
+            intent=intent_payload if isinstance(intent_payload, dict) else None,
         )
 
     def _topic_action(
