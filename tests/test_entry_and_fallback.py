@@ -334,8 +334,9 @@ class EntryObservabilityTest(unittest.IsolatedAsyncioTestCase):
             "我今天其实挺累的，但是还是想把这件事做完，然后再去休息。"
         )
         await self.plugin.on_llm_response(event, response)
-        self.assertIn("。", response.completion_text)
-        self.assertNotEqual(response.completion_text.count("，"), 2)
+        self.assertNotIn("。", response.completion_text)
+        self.assertNotIn("，", response.completion_text)
+        self.assertIn("\n", response.completion_text)
 
     async def test_empty_text_skip_reason(self) -> None:
         self.arm(self.plugin)

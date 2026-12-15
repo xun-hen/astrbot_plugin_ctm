@@ -42,9 +42,12 @@ class Filler:
         if "```" in text or "http://" in text or "https://" in text:
             return text
         stripped = text.rstrip()
-        if not stripped or stripped[-1] not in "。！":
+        if not stripped:
             return text
-        body = stripped[:-1]
+        # 问句不硬加语气词；其它句尾先去掉句读，直接贴在文本末尾。
+        if stripped[-1] in "？?":
+            return text
+        body = stripped.rstrip("。！!，,；;")
         if not body or body[-1] in "呀啦嘛诶噢呢哈嗯":
             return text
         last_line = stripped.splitlines()[-1]
@@ -59,4 +62,4 @@ class Filler:
         if rng.random() >= self.rate:
             return text
         particle = particles[rng.randrange(len(particles))]
-        return body + particle + stripped[-1] + text[len(stripped) :]
+        return body + particle + text[len(stripped) :]

@@ -918,6 +918,12 @@
         "type": "int",
         "default": 600,
         "hint": "段与段之间的停顿；600ms 左右比较自然。"
+      },
+      "typing_max_chars": {
+        "description": "单条最长（字）",
+        "type": "int",
+        "default": 40,
+        "hint": "超过它会优先在空格处切；建议 30–50。"
       }
     }
   },

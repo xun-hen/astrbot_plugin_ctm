@@ -342,6 +342,7 @@ class EvlConfig:
         typing_enabled: 是否把回复按句分成多条消息发送（预览默认开启）。
         typing_max_segments: 单条回复最多拆成几条。
         typing_min_chars: 合并短句的最小段长（字）。
+        typing_max_chars: 单条消息的最大长度（字）；超过会优先在空格处切。
         typing_delay_ms: 段与段之间的发送间隔（毫秒）。
     """
 
@@ -353,6 +354,7 @@ class EvlConfig:
     typing_enabled: bool = True
     typing_max_segments: int = 3
     typing_min_chars: int = 16
+    typing_max_chars: int = 40
     typing_delay_ms: int = 600
 
 
@@ -610,6 +612,9 @@ def _load_evl(raw: dict[str, Any]) -> EvlConfig:
         ),
         typing_min_chars=_int(
             raw, "typing_min_chars", defaults.typing_min_chars, 4, 200
+        ),
+        typing_max_chars=_int(
+            raw, "typing_max_chars", defaults.typing_max_chars, 8, 500
         ),
         typing_delay_ms=_int(
             raw, "typing_delay_ms", defaults.typing_delay_ms, 0, 5000

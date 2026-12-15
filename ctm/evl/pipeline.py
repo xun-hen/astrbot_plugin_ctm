@@ -26,6 +26,7 @@ class ExpressionPipeline:
         self.typing = TypingController(
             max_segments=getattr(cfg, "typing_max_segments", 3),
             min_chars=getattr(cfg, "typing_min_chars", 16),
+            max_chars=getattr(cfg, "typing_max_chars", 40),
             delay_ms=getattr(cfg, "typing_delay_ms", 600),
         )
 

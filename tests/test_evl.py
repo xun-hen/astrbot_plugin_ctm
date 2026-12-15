@@ -1,4 +1,4 @@
-"""EVL 分句器与配置单测。"""
+"""EVL 聊天化分句 / 语气词 / 分段发送单测。"""
 
 from __future__ import annotations
 
@@ -12,9 +12,9 @@ sys.path.insert(0, str(ROOT.parent))
 
 from astrbot_plugin_ctm.config import EvlConfig, load_config  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl import ExpressionPipeline  # noqa: E402
-from astrbot_plugin_ctm.ctm.evl.fragmenter import Fragmenter, fragment_text  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl.context import ExpressionContext  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl.filler import Filler  # noqa: E402
+from astrbot_plugin_ctm.ctm.evl.fragmenter import Fragmenter, fragment_text  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl.typing import TypingController  # noqa: E402
 
 
@@ -24,23 +24,31 @@ def semantic_chars(text: str) -> str:
 
 
 class FragmenterTest(unittest.TestCase):
-    def test_short_sentence_unchanged(self) -> None:
+    def test_short_sentence_loses_period(self) -> None:
         text = "今天先到这里吧。"
-        self.assertEqual(Fragmenter(24, 3).apply(text), text)
+        out = Fragmenter(24, 3).apply(text)
+        self.assertEqual(out, "今天先到这里吧")
+        self.assertNotIn("。", out)
 
-    def test_long_sentence_split_at_commas(self) -> None:
+    def test_long_sentence_split_without_periods(self) -> None:
         text = "我今天其实挺累的，但是还是想把这件事做完，然后再去休息。"
         out = fragment_text(text, min_sentence_length=24, max_fragments=3)
-        self.assertIn("。", out)
-        self.assertEqual(out.count("。"), 3)
+        self.assertNotIn("。", out)
+        self.assertNotIn("，", out)
+        self.assertIn("\n", out)
         self.assertEqual(semantic_chars(out), semantic_chars(text))
-        self.assertTrue(out.startswith("我今天其实挺累的。"))
+        self.assertTrue(out.startswith("我今天其实挺累的"))
 
-    def test_max_fragments_limits_splits(self) -> None:
+    def test_question_and_exclamation_removed(self) -> None:
+        text = "你还好吗？我有点担心！"
+        out = Fragmenter(24, 3).apply(text)
+        self.assertEqual(out, "你还好吗\n我有点担心")
+
+    def test_max_fragments_limits_lines(self) -> None:
         text = "第一段内容比较长，第二段内容也比较长，第三段内容同样很长，第四段还在这里。"
         out = fragment_text(text, min_sentence_length=10, max_fragments=2)
-        self.assertEqual(out.count("。"), 2)
-        self.assertIn("第三段内容同样很长", out)
+        self.assertEqual(len(out.splitlines()), 2)
+        self.assertNotIn("，", out)
 
     def test_punctuation_only_change(self) -> None:
         text = "今天天气不错，适合出去走走，不过下午可能会下雨，记得带伞。"
@@ -57,28 +65,34 @@ class FragmenterTest(unittest.TestCase):
         bullet = "- 第一点内容比较长，第二点内容也比较长，第三点内容同样很长"
         self.assertEqual(Fragmenter(8, 3).apply(bullet), bullet)
 
-    def test_quoted_comma_not_split(self) -> None:
+    def test_quotes_content_preserved(self) -> None:
         text = "他说“我知道，但是不行”，然后就走了，我们继续聊了很久很久很久很久。"
         out = Fragmenter(8, 3).apply(text)
-        self.assertIn("“我知道，但是不行”", out)
-
-    def test_max_fragments_one_is_noop(self) -> None:
-        text = "这是一句很长的话，有逗号，也有分号；还有更多内容，不应该被拆分。"
-        self.assertEqual(Fragmenter(8, 1).apply(text), text)
-
-    def test_dash_split(self) -> None:
-        text = "这件事我想了很久——还是应该先问清楚，再决定下一步怎么做，别急着下结论。"
-        out = Fragmenter(10, 3).apply(text)
         self.assertEqual(semantic_chars(out), semantic_chars(text))
-        self.assertIn("。", out)
+
+    def test_max_fragments_one_still_cleans(self) -> None:
+        text = "这是一句很长的话，有逗号，也有分号；还有更多内容，不应该被拆分。"
+        out = Fragmenter(8, 1).apply(text)
+        self.assertNotIn("，", out)
+        self.assertNotIn("。", out)
+        self.assertEqual(len(out.splitlines()), 1)
 
 
 class FillerTest(unittest.TestCase):
-    def test_rate_one_adds_particle(self) -> None:
-        out = Filler(True, 1.0).apply("今天先到这里。", ExpressionContext(personality_mode="daily"))
-        self.assertIn(out[-1], "。！")
-        self.assertIn(out[-2], "呀呢啦")
-        self.assertEqual(out[:-2], "今天先到这里")
+    def test_rate_one_adds_particle_without_period(self) -> None:
+        out = Filler(True, 1.0).apply(
+            "今天先到这里", ExpressionContext(personality_mode="daily")
+        )
+        self.assertTrue(out.startswith("今天先到这里"))
+        self.assertIn(out[-1], "呀呢啦")
+        self.assertNotIn("。", out)
+
+    def test_period_is_dropped_before_particle(self) -> None:
+        out = Filler(True, 1.0).apply(
+            "今天先到这里。", ExpressionContext(personality_mode="daily")
+        )
+        self.assertTrue(out.startswith("今天先到这里"))
+        self.assertNotIn("。", out)
 
     def test_serious_and_comfort_disabled(self) -> None:
         for mode in ("serious", "comfort"):
@@ -95,28 +109,42 @@ class FillerTest(unittest.TestCase):
         self.assertEqual(Filler(True, 1.0).apply(code), code)
 
     def test_deterministic(self) -> None:
-        text = "今天先到这里。"
+        text = "今天先到这里"
         a = Filler(True, 1.0).apply(text, ExpressionContext(personality_mode="playful"))
         b = Filler(True, 1.0).apply(text, ExpressionContext(personality_mode="playful"))
         self.assertEqual(a, b)
 
 
 class TypingTest(unittest.TestCase):
-    def test_splits_long_sentences(self) -> None:
-        text = "第一句话很长很长很长很长。第二句话也很长很长很长很长。第三句话同样很长很长很长很长。"
-        segments = TypingController(max_segments=3, min_chars=16, delay_ms=0).split(text)
+    def test_splits_sentences_without_punctuation(self) -> None:
+        text = "第一句很长很长很长很长\n第二句也很长很长很长很长\n第三句同样很长很长很长很长"
+        segments = TypingController(
+            max_segments=3, min_chars=16, max_chars=40, delay_ms=0
+        ).split(text)
         self.assertGreaterEqual(len(segments), 2)
         self.assertLessEqual(len(segments), 3)
-        self.assertEqual("".join(segments), text)
+        for segment in segments:
+            self.assertFalse(segment.endswith(("。", "，", "？", "！")))
+        self.assertEqual(semantic_chars("".join(segments)), semantic_chars(text))
 
-    def test_short_text_kept_single(self) -> None:
-        self.assertEqual(TypingController().split("好的。"), ["好的。"])
+    def test_short_text_kept_single_without_period(self) -> None:
+        self.assertEqual(TypingController().split("好的。"), ["好的"])
 
     def test_max_segments_limits(self) -> None:
-        text = "".join(f"第{i}句话非常非常长非常非常长。" for i in range(1, 7))
-        segments = TypingController(max_segments=2, min_chars=8, delay_ms=0).split(text)
+        text = "\n".join(f"第{i}句话非常非常长非常非常长" for i in range(1, 7))
+        segments = TypingController(
+            max_segments=2, min_chars=8, max_chars=80, delay_ms=0
+        ).split(text)
         self.assertEqual(len(segments), 2)
-        self.assertEqual("".join(segments), text)
+        self.assertEqual(semantic_chars("".join(segments)), semantic_chars(text))
+
+    def test_max_chars_hard_split(self) -> None:
+        text = "一" * 100
+        segments = TypingController(
+            max_segments=5, min_chars=8, max_chars=30, delay_ms=0
+        ).split(text)
+        self.assertGreaterEqual(len(segments), 4)
+        self.assertTrue(all(len(segment) <= 30 for segment in segments))
 
     def test_code_fence_not_split(self) -> None:
         text = "```\n第一句。第二句。\n```"
@@ -130,10 +158,14 @@ class PipelineTest(unittest.TestCase):
         text = "我今天其实挺累的，但是还是想把这件事做完，然后再去休息。"
         self.assertEqual(pipeline.process_text(text), text)
 
-    def test_enabled_fragments(self) -> None:
-        pipeline = ExpressionPipeline(EvlConfig(enabled=True))
+    def test_enabled_chat_style(self) -> None:
+        pipeline = ExpressionPipeline(EvlConfig(enabled=True, filler_enabled=False))
         text = "我今天其实挺累的，但是还是想把这件事做完，然后再去休息。"
-        self.assertNotEqual(pipeline.process_text(text), text)
+        out = pipeline.process_text(text)
+        self.assertNotEqual(out, text)
+        self.assertNotIn("。", out)
+        self.assertNotIn("，", out)
+        self.assertEqual(semantic_chars(out), semantic_chars(text))
 
     def test_process_response(self) -> None:
         class Resp:
@@ -149,8 +181,10 @@ class PipelineTest(unittest.TestCase):
                 self._text = value
 
         resp = Resp()
-        ExpressionPipeline(EvlConfig(enabled=True)).process(resp)
-        self.assertIn("。", resp.completion_text)
+        raw = resp.completion_text
+        ExpressionPipeline(EvlConfig(enabled=True, filler_enabled=False)).process(resp)
+        self.assertNotIn("。", resp.completion_text)
+        self.assertNotEqual(resp.completion_text, raw)
 
 
 class ConfigTest(unittest.TestCase):
@@ -161,6 +195,8 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(cfg.max_fragments, 3)
         self.assertTrue(cfg.filler_enabled)
         self.assertAlmostEqual(cfg.filler_rate, 0.15)
+        self.assertTrue(cfg.typing_enabled)
+        self.assertEqual(cfg.typing_max_chars, 40)
 
     def test_load_config_can_disable(self) -> None:
         self.assertTrue(load_config({}).evl.enabled)
