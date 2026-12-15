@@ -259,6 +259,50 @@ class EntryObservabilityTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(count, 0)
 
+    async def test_decorating_splits_and_sends(self) -> None:
+        from astrbot.api.event import MessageChain
+        from astrbot.api.message_components import Plain
+
+        class Result:
+            def __init__(self, text: str) -> None:
+                self.chain = [Plain(text)]
+
+            def is_llm_result(self) -> bool:
+                return True
+
+        class DecoratingEvent(_FakeEvent):
+            def __init__(self, text: str) -> None:
+                super().__init__(text=text)
+                self.result = Result(text)
+                self.sent: list[str] = []
+
+            def get_result(self):
+                return self.result
+
+            def clear_result(self) -> None:
+                self.result = None
+
+            def stop_event(self) -> None:
+                self.stopped = True
+
+            async def send(self, chain) -> None:
+                self.sent.append("".join(str(getattr(c, "text", "")) for c in chain.chain))
+
+        import astrbot_plugin_ctm.main as plugin_main
+
+        cfg = self._config(db_path=self.db_path)
+        cfg["evl"] = {"typing_delay_ms": 0}
+        plugin = plugin_main.CtmPlugin(_FakeContext(), cfg)
+        self._plugins.append(plugin)
+        self.arm(plugin)
+        event = DecoratingEvent(
+            "第一句话很长很长很长很长。第二句话也很长很长很长很长。第三句话同样很长很长很长很长。"
+        )
+        await plugin.on_decorating_result(event)
+        self.assertGreaterEqual(len(event.sent), 2)
+        self.assertTrue(event.stopped)
+        self.assertIsNone(event.result)
+
     async def test_intent_injected_for_request(self) -> None:
         self.arm(self.plugin)
         event = _FakeEvent(text="能不能帮我看看这个报错")

@@ -15,6 +15,7 @@ from astrbot_plugin_ctm.ctm.evl import ExpressionPipeline  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl.fragmenter import Fragmenter, fragment_text  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl.context import ExpressionContext  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl.filler import Filler  # noqa: E402
+from astrbot_plugin_ctm.ctm.evl.typing import TypingController  # noqa: E402
 
 
 def semantic_chars(text: str) -> str:
@@ -98,6 +99,28 @@ class FillerTest(unittest.TestCase):
         a = Filler(True, 1.0).apply(text, ExpressionContext(personality_mode="playful"))
         b = Filler(True, 1.0).apply(text, ExpressionContext(personality_mode="playful"))
         self.assertEqual(a, b)
+
+
+class TypingTest(unittest.TestCase):
+    def test_splits_long_sentences(self) -> None:
+        text = "第一句话很长很长很长很长。第二句话也很长很长很长很长。第三句话同样很长很长很长很长。"
+        segments = TypingController(max_segments=3, min_chars=16, delay_ms=0).split(text)
+        self.assertGreaterEqual(len(segments), 2)
+        self.assertLessEqual(len(segments), 3)
+        self.assertEqual("".join(segments), text)
+
+    def test_short_text_kept_single(self) -> None:
+        self.assertEqual(TypingController().split("好的。"), ["好的。"])
+
+    def test_max_segments_limits(self) -> None:
+        text = "".join(f"第{i}句话非常非常长非常非常长。" for i in range(1, 7))
+        segments = TypingController(max_segments=2, min_chars=8, delay_ms=0).split(text)
+        self.assertEqual(len(segments), 2)
+        self.assertEqual("".join(segments), text)
+
+    def test_code_fence_not_split(self) -> None:
+        text = "```\n第一句。第二句。\n```"
+        self.assertEqual(TypingController().split(text), [text])
 
 
 class PipelineTest(unittest.TestCase):

@@ -893,6 +893,31 @@
         "type": "float",
         "default": 0.15,
         "hint": "0–1；建议 0.15，太高会显得刻意。"
+      },
+      "typing_enabled": {
+        "description": "分段发送",
+        "type": "bool",
+        "default": true,
+        "hint": "把长回复按句拆成 2–3 条消息，逐条发，避免一次一大段；预览默认开启。",
+        "obvious_hint": true
+      },
+      "typing_max_segments": {
+        "description": "最多拆成几条",
+        "type": "int",
+        "default": 3,
+        "hint": "建议 2–3；太多会刷屏。"
+      },
+      "typing_min_chars": {
+        "description": "短句合并阈值（字）",
+        "type": "int",
+        "default": 16,
+        "hint": "同一段内短句会合并到接近这个长度再发。"
+      },
+      "typing_delay_ms": {
+        "description": "分段间隔（毫秒）",
+        "type": "int",
+        "default": 600,
+        "hint": "段与段之间的停顿；600ms 左右比较自然。"
       }
     }
   },

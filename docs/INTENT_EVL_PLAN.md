@@ -196,7 +196,7 @@ docs/INTENT_EVL_PLAN.md 本文件
 - [x] EVL 分句器（Fragmenter）与 `on_llm_response` 接线（preview.18，先于契约/规则层落地）
 - [x] P0 契约与骨架（IntentResult/EmotionState、TurnDecision.intent、intent/evl 配置组已落）
 - [x] P1 意图规则层 + 软约束注入（preview.19；模型层与人格/关系联动仍在 P2/P3）
-- [x] EVL 分句（preview.18）+ 语气词 Filler（preview.20）
+- [x] EVL 分句（preview.18）+ 语气词 Filler（preview.20）+ 分段发送 Typing（preview.21）
 - [ ] P2 模型层 + 融合 + 变异器
 - [ ] P3 人格路由 + 关系联动
 - [ ] P4 合并调用 A/B + Typing

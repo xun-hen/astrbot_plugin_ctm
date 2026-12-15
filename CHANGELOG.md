@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## v0.9.0-preview.21（预览版，未发布市场）
+
+### 分段发送（不再一次发一大段）
+
+- 新增 `ctm/evl/typing.py`：按句号/问号/叹号切成最多 3 段，短句合并到约 16 字；
+- 新增 `on_decorating_result` 钩子：纯文本 LLM 结果逐条发送，段间默认停 600ms；
+  平台未实现 `event.send` 或结果含图片/引用时自动回退默认发送；发送失败不重复整段。
+- 配置组 ⑨ 新增 `typing_enabled`（预览默认开）、`typing_max_segments`、`typing_min_chars`、
+  `typing_delay_ms`；`/ctm expression off` 同时关闭分段发送。
+- 与 EVL 分句/语气词配合：长回复从「一大段」变成「2–3 条短消息」。
+
+---
+
 ## v0.9.0-preview.20（预览版，未发布市场）
 
 ### 少说一点、像人一点

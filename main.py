@@ -243,6 +243,16 @@ class CtmPlugin(Star):
         except Exception as exc:  # noqa: BLE001
             logger.exception(f"[{PLUGIN_NAME}] 归档投递异常（已兜住）：{exc}")
 
+    @filter.on_decorating_result()
+    async def ctm_on_decorating_result(self, event: AstrMessageEvent) -> None:
+        """发送前：把长回复拆成短段逐条发送（可关闭）。"""
+        try:
+            await self.on_decorating_result(event)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.exception(f"[{PLUGIN_NAME}] 分段发送异常（已兜住）：{exc}")
+
     @filter.command("ctm")
     async def ctm_command(self, event: AstrMessageEvent):
         """`/ctm` 管理命令入口。"""
@@ -1012,6 +1022,76 @@ class CtmPlugin(Star):
                 kept=len(decision.recall_items),
                 dropped=len(decision.dropped_items),
             )
+
+    async def on_decorating_result(self, event: AstrMessageEvent) -> None:
+        """发送前钩子：按句拆成 2–3 段逐条发送，避免一次发一大段。
+
+        只处理纯文本的 LLM 结果；平台未实现 ``event.send`` 时直接跳过，
+        保留 AstrBot 默认发送路径。发送失败时尽量不重复整段。
+        """
+        if not self.cfg.enabled:
+            return
+        evl_cfg = getattr(self.cfg, "evl", None)
+        if (
+            evl_cfg is None
+            or not evl_cfg.enabled
+            or not getattr(evl_cfg, "typing_enabled", False)
+        ):
+            return
+        session_id = str(getattr(event, "unified_msg_origin", "") or "")
+        if session_id in self._evl_disabled:
+            return
+        try:
+            result = event.get_result()
+        except Exception:  # noqa: BLE001
+            return
+        if result is None or not getattr(result, "chain", None):
+            return
+        is_llm = getattr(result, "is_llm_result", None)
+        if callable(is_llm) and not is_llm():
+            return
+        # 平台没有覆写 send 时，自己发会静默丢弃；交回默认链路。
+        send_impl = getattr(type(event), "send", None)
+        base_send = getattr(AstrMessageEvent, "send", None)
+        if send_impl is None or send_impl is base_send:
+            return
+        try:
+            from astrbot.api.event import MessageChain
+            from astrbot.api.message_components import Plain
+        except Exception:  # noqa: BLE001
+            return
+        try:
+            chain = list(result.chain)
+            if not chain or not all(isinstance(comp, Plain) for comp in chain):
+                return
+            text = "".join(str(getattr(comp, "text", "")) for comp in chain)
+            segments = self.evl.typing.split(text)
+            if len(segments) <= 1:
+                return
+            delay = max(0, int(getattr(evl_cfg, "typing_delay_ms", 600))) / 1000.0
+            sent = 0
+            for index, segment in enumerate(segments):
+                if index and delay:
+                    await asyncio.sleep(delay)
+                try:
+                    await event.send(MessageChain([Plain(segment)]))
+                    sent += 1
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        f"[{PLUGIN_NAME}] 分段发送失败（第 {index + 1} 段）：{exc}"
+                    )
+                    if sent == 0:
+                        return
+                    event.clear_result()
+                    event.stop_event()
+                    return
+            event.clear_result()
+            event.stop_event()
+            logger.debug(
+                f"[{PLUGIN_NAME}] 分段发送 {len(segments)} 段（session={session_id}）"
+            )
+        except Exception as exc:  # noqa: BLE001 - 异常交回默认链路
+            logger.warning(f"[{PLUGIN_NAME}] 分段发送回退默认链路：{exc}")
 
     async def on_llm_response(
         self, event: AstrMessageEvent, response: LLMResponse

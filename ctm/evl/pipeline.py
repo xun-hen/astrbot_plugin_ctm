@@ -8,6 +8,7 @@ from ...config import EvlConfig
 from .context import ExpressionContext
 from .filler import Filler
 from .fragmenter import Fragmenter
+from .typing import TypingController
 
 
 class ExpressionPipeline:
@@ -21,6 +22,11 @@ class ExpressionPipeline:
         self.filler = Filler(
             getattr(cfg, "filler_enabled", True),
             getattr(cfg, "filler_rate", 0.15),
+        )
+        self.typing = TypingController(
+            max_segments=getattr(cfg, "typing_max_segments", 3),
+            min_chars=getattr(cfg, "typing_min_chars", 16),
+            delay_ms=getattr(cfg, "typing_delay_ms", 600),
         )
 
     def process_text(

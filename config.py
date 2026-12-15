@@ -339,6 +339,10 @@ class EvlConfig:
         max_fragments: 单句最多切成几段。
         filler_enabled: 是否启用句尾语气词（comfort/serious 模式始终不用）。
         filler_rate: 语气词触发概率（0–1）。
+        typing_enabled: 是否把回复按句分成多条消息发送（预览默认开启）。
+        typing_max_segments: 单条回复最多拆成几条。
+        typing_min_chars: 合并短句的最小段长（字）。
+        typing_delay_ms: 段与段之间的发送间隔（毫秒）。
     """
 
     enabled: bool = True
@@ -346,6 +350,10 @@ class EvlConfig:
     max_fragments: int = 3
     filler_enabled: bool = True
     filler_rate: float = 0.15
+    typing_enabled: bool = True
+    typing_max_segments: int = 3
+    typing_min_chars: int = 16
+    typing_delay_ms: int = 600
 
 
 @dataclass(frozen=True)
@@ -596,6 +604,16 @@ def _load_evl(raw: dict[str, Any]) -> EvlConfig:
         max_fragments=_int(raw, "max_fragments", defaults.max_fragments, 1, 8),
         filler_enabled=_bool(raw, "filler_enabled", defaults.filler_enabled),
         filler_rate=_float(raw, "filler_rate", defaults.filler_rate, 0.0, 1.0),
+        typing_enabled=_bool(raw, "typing_enabled", defaults.typing_enabled),
+        typing_max_segments=_int(
+            raw, "typing_max_segments", defaults.typing_max_segments, 1, 8
+        ),
+        typing_min_chars=_int(
+            raw, "typing_min_chars", defaults.typing_min_chars, 4, 200
+        ),
+        typing_delay_ms=_int(
+            raw, "typing_delay_ms", defaults.typing_delay_ms, 0, 5000
+        ),
     )
 
 

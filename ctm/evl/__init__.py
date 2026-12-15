@@ -8,5 +8,6 @@ from .context import ExpressionContext
 from .filler import Filler
 from .fragmenter import Fragmenter
 from .pipeline import ExpressionPipeline
+from .typing import TypingController
 
-__all__ = ["ExpressionContext", "ExpressionPipeline", "Filler", "Fragmenter"]
+__all__ = ["ExpressionContext", "ExpressionPipeline", "Filler", "Fragmenter", "TypingController"]
