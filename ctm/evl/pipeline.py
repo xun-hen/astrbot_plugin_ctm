@@ -6,6 +6,7 @@ from typing import Any
 
 from ...config import EvlConfig
 from .context import ExpressionContext
+from .filler import Filler
 from .fragmenter import Fragmenter
 
 
@@ -17,6 +18,10 @@ class ExpressionPipeline:
         self.fragmenter = Fragmenter(
             cfg.min_sentence_length, cfg.max_fragments
         )
+        self.filler = Filler(
+            getattr(cfg, "filler_enabled", True),
+            getattr(cfg, "filler_rate", 0.15),
+        )
 
     def process_text(
         self, text: str, ctx: ExpressionContext | None = None
@@ -25,7 +30,9 @@ class ExpressionPipeline:
         if not text or not self.cfg.enabled:
             return text
         try:
-            return self.fragmenter.apply(text, ctx)
+            out = self.fragmenter.apply(text, ctx)
+            out = self.filler.apply(out, ctx)
+            return out
         except Exception:  # noqa: BLE001 - EVL 失败绝不能影响回复
             return text
 

@@ -337,11 +337,15 @@ class EvlConfig:
         enabled: 总开关。预览版默认开启。
         min_sentence_length: 触发分句的最短句长（字）。
         max_fragments: 单句最多切成几段。
+        filler_enabled: 是否启用句尾语气词（comfort/serious 模式始终不用）。
+        filler_rate: 语气词触发概率（0–1）。
     """
 
     enabled: bool = True
     min_sentence_length: int = 24
     max_fragments: int = 3
+    filler_enabled: bool = True
+    filler_rate: float = 0.15
 
 
 @dataclass(frozen=True)
@@ -590,6 +594,8 @@ def _load_evl(raw: dict[str, Any]) -> EvlConfig:
             raw, "min_sentence_length", defaults.min_sentence_length, 8, 200
         ),
         max_fragments=_int(raw, "max_fragments", defaults.max_fragments, 1, 8),
+        filler_enabled=_bool(raw, "filler_enabled", defaults.filler_enabled),
+        filler_rate=_float(raw, "filler_rate", defaults.filler_rate, 0.0, 1.0),
     )
 
 

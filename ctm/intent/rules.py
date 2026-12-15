@@ -50,7 +50,7 @@ def _build(kind: str, text: str) -> IntentResult:
         return IntentResult(
             dialogue_acts=(DialogueAct.COMPLAIN,),
             emotion=EmotionState(-0.6, 0.6, EmotionTarget.ASSISTANT),
-            response_hint="用户可能对助手不满：先回应情绪再简短解释，避免继续堆技术细节。",
+            response_hint="用户可能对助手不满：先回应情绪，别急着解释或堆细节。",
             implicature="可能觉得上次没有被认真对待",
             relational_intent=(RelationalIntent.MILD_PRESSURE,),
             confidence=0.85,
@@ -60,7 +60,7 @@ def _build(kind: str, text: str) -> IntentResult:
         return IntentResult(
             dialogue_acts=(DialogueAct.REJECT,),
             emotion=EmotionState(-0.1, 0.3, EmotionTarget.ASSISTANT),
-            response_hint="用户可能在拒绝或结束当前话题，先确认再停止推进。",
+            response_hint="用户在拒绝：确认一下，然后停止推进。",
             relational_intent=(RelationalIntent.BOUNDARY_SETTING,),
             confidence=0.9,
             source="rules",
@@ -69,7 +69,7 @@ def _build(kind: str, text: str) -> IntentResult:
         return IntentResult(
             dialogue_acts=(DialogueAct.THANK,),
             emotion=EmotionState(0.6, 0.3, EmotionTarget.ASSISTANT),
-            response_hint="用户在道谢，简短回应即可，不要过度展开。",
+            response_hint="用户在道谢：一句话回应即可。",
             confidence=0.95,
             source="rules",
         )
@@ -77,7 +77,7 @@ def _build(kind: str, text: str) -> IntentResult:
         return IntentResult(
             dialogue_acts=(DialogueAct.APOLOGIZE,),
             emotion=EmotionState(0.1, 0.3, EmotionTarget.USER_SELF),
-            response_hint="用户在道歉，先接住情绪，明确表示没关系。",
+            response_hint="用户在道歉：简短接住，不用展开。",
             confidence=0.95,
             source="rules",
         )
@@ -85,7 +85,7 @@ def _build(kind: str, text: str) -> IntentResult:
         return IntentResult(
             dialogue_acts=(DialogueAct.IRONY,),
             emotion=EmotionState(-0.2, 0.4, EmotionTarget.ASSISTANT),
-            response_hint="可能带玩笑式反讽，语气轻松但不冒犯；不确定时先确认。",
+            response_hint="可能是反讽：轻松接住，不确定就确认。",
             implicature="可能是在说反话",
             confidence=0.7,
             source="rules",
@@ -93,7 +93,7 @@ def _build(kind: str, text: str) -> IntentResult:
     return IntentResult(
         dialogue_acts=(DialogueAct.REQUEST_ACTION,),
         emotion=EmotionState(0.1, 0.3, EmotionTarget.ASSISTANT),
-        response_hint="用户可能在请你帮忙，给出可执行步骤与替代选项，避免直接拒绝。",
+        response_hint="用户请你帮忙：直接给做法，一两句说清。",
         implicature="可能是委婉请求",
         confidence=0.9,
         source="rules",

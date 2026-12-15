@@ -13,6 +13,8 @@ sys.path.insert(0, str(ROOT.parent))
 from astrbot_plugin_ctm.config import EvlConfig, load_config  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl import ExpressionPipeline  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl.fragmenter import Fragmenter, fragment_text  # noqa: E402
+from astrbot_plugin_ctm.ctm.evl.context import ExpressionContext  # noqa: E402
+from astrbot_plugin_ctm.ctm.evl.filler import Filler  # noqa: E402
 
 
 def semantic_chars(text: str) -> str:
@@ -70,6 +72,34 @@ class FragmenterTest(unittest.TestCase):
         self.assertIn("。", out)
 
 
+class FillerTest(unittest.TestCase):
+    def test_rate_one_adds_particle(self) -> None:
+        out = Filler(True, 1.0).apply("今天先到这里。", ExpressionContext(personality_mode="daily"))
+        self.assertIn(out[-1], "。！")
+        self.assertIn(out[-2], "呀呢啦")
+        self.assertEqual(out[:-2], "今天先到这里")
+
+    def test_serious_and_comfort_disabled(self) -> None:
+        for mode in ("serious", "comfort"):
+            text = "今天先到这里。"
+            out = Filler(True, 1.0).apply(text, ExpressionContext(personality_mode=mode))
+            self.assertEqual(out, text)
+
+    def test_question_and_code_untouched(self) -> None:
+        self.assertEqual(
+            Filler(True, 1.0).apply("你还好吗？", ExpressionContext(personality_mode="daily")),
+            "你还好吗？",
+        )
+        code = "```\nprint('x')\n```"
+        self.assertEqual(Filler(True, 1.0).apply(code), code)
+
+    def test_deterministic(self) -> None:
+        text = "今天先到这里。"
+        a = Filler(True, 1.0).apply(text, ExpressionContext(personality_mode="playful"))
+        b = Filler(True, 1.0).apply(text, ExpressionContext(personality_mode="playful"))
+        self.assertEqual(a, b)
+
+
 class PipelineTest(unittest.TestCase):
     def test_disabled_returns_raw(self) -> None:
         cfg = EvlConfig(enabled=False)
@@ -106,6 +136,8 @@ class ConfigTest(unittest.TestCase):
         self.assertTrue(cfg.enabled)
         self.assertEqual(cfg.min_sentence_length, 24)
         self.assertEqual(cfg.max_fragments, 3)
+        self.assertTrue(cfg.filler_enabled)
+        self.assertAlmostEqual(cfg.filler_rate, 0.15)
 
     def test_load_config_can_disable(self) -> None:
         self.assertTrue(load_config({}).evl.enabled)

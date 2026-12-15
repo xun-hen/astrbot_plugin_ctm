@@ -24,11 +24,7 @@ def render(intent: IntentResult | dict[str, Any] | None) -> str:
         lines.append(f"对话行为：{' + '.join(acts)}")
     if result.implicature:
         lines.append(f"言外之意：{result.implicature}")
-    emotion = result.emotion
-    target = TARGET_CN.get(emotion.target.value, emotion.target.value)
-    valence = "正面" if emotion.valence > 0.2 else "负面" if emotion.valence < -0.2 else "中性"
-    arousal = "高" if emotion.arousal > 0.6 else "低"
-    lines.append(f"情感指向：{target}，{valence}，{arousal}唤醒")
     if result.response_hint:
         lines.append(f"回应建议：{result.response_hint}")
+    lines.append("语气：像朋友聊天，口语、简短；不列点、不总结，除非用户要求。")
     return "\n".join(lines)[:MAX_CHARS]

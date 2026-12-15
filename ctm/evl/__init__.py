@@ -5,7 +5,8 @@
 """
 
 from .context import ExpressionContext
+from .filler import Filler
 from .fragmenter import Fragmenter
 from .pipeline import ExpressionPipeline
 
-__all__ = ["ExpressionContext", "ExpressionPipeline", "Fragmenter"]
+__all__ = ["ExpressionContext", "ExpressionPipeline", "Filler", "Fragmenter"]

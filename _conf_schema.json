@@ -881,6 +881,18 @@
         "type": "int",
         "default": 3,
         "hint": "超过上限的部分留在最后一段；建议 3。"
+      },
+      "filler_enabled": {
+        "description": "句尾语气词",
+        "type": "bool",
+        "default": true,
+        "hint": "daily/playful 模式低概率加「呀/啦/呢」；comfort/serious 始终不用。"
+      },
+      "filler_rate": {
+        "description": "语气词概率",
+        "type": "float",
+        "default": 0.15,
+        "hint": "0–1；建议 0.15，太高会显得刻意。"
       }
     }
   },

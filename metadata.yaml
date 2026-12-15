@@ -12,7 +12,7 @@ desc: |-
   - 消息聚合、双层话题判定、关系状态、表达编排；默认 SQLite 自包含，零第三方依赖。
 
   设置页按 ①~⑪ 分组，高级项折叠；详细说明见仓库 README 与 docs/。
-version: v0.9.0-preview.19
+version: v0.9.0-preview.20
 author: xun-hen
 repo: https://github.com/xun-hen/astrbot_plugin_ctm
 astrbot_version: ">=4.26"
