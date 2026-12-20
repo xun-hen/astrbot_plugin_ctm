@@ -198,6 +198,6 @@ docs/INTENT_EVL_PLAN.md 本文件
 - [x] P1 意图规则层 + 软约束注入（preview.19；模型层与人格/关系联动仍在 P2/P3）
 - [x] EVL 聊天化分句（preview.22）+ 语气词 Filler（preview.20）+ 分段发送 Typing（preview.21）
 - [x] P2 模型层 + 融合 + 变异器（preview.23；Fuzzer/Imperfection 已接入，人工标注集待补）
-- [ ] P3 人格路由 + 关系联动
-- [ ] P4 合并调用 A/B + Typing
+- [x] P3 人格路由 + 关系联动（preview.24；影子模式可开）
+- [x] P4 合并调用（model_mode=merged）+ Typing 分段发送（preview.21–24；A/B 需真实样本对照）
 - [ ] P5 评估与灰度

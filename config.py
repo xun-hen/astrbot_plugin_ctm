@@ -324,6 +324,10 @@ class IntentConfig:
         model_mode: off / parallel；parallel=规则未命中/低置信时并行调模型。
         provider_id: 意图模型 ID；空=沿用会话模型。
         timeout_seconds: 模型调用超时（秒）；超时回退规则。
+        persona_router: 是否用意图驱动人格路由。
+        persona_shadow: 影子模式（只计算建议，不实际切换）。
+        min_residence_turns: 人格切换最小驻留轮数。
+        relation_nudge: 是否用意图关系信号微调亲密度/张力。
     """
 
     enabled: bool = True
@@ -333,6 +337,10 @@ class IntentConfig:
     model_mode: str = "parallel"
     provider_id: str = ""
     timeout_seconds: float = 3.0
+    persona_router: bool = True
+    persona_shadow: bool = False
+    min_residence_turns: int = 2
+    relation_nudge: bool = True
 
 
 @dataclass(frozen=True)
@@ -610,12 +618,29 @@ def _load_intent(raw: dict[str, Any]) -> IntentConfig:
         ),
         model_mode=(
             _str(raw, "model_mode", defaults.model_mode)
-            if _str(raw, "model_mode", defaults.model_mode) in ("off", "parallel")
+            if _str(raw, "model_mode", defaults.model_mode)
+            in ("off", "parallel", "merged")
             else defaults.model_mode
         ),
         provider_id=_str(raw, "provider_id", defaults.provider_id),
         timeout_seconds=_float(
             raw, "timeout_seconds", defaults.timeout_seconds, 1.0, 30.0
+        ),
+        persona_router=_bool(
+            raw, "persona_router", defaults.persona_router
+        ),
+        persona_shadow=_bool(
+            raw, "persona_shadow", defaults.persona_shadow
+        ),
+        min_residence_turns=_int(
+            raw,
+            "min_residence_turns",
+            defaults.min_residence_turns,
+            1,
+            10,
+        ),
+        relation_nudge=_bool(
+            raw, "relation_nudge", defaults.relation_nudge
         ),
     )
 

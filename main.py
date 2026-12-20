@@ -39,6 +39,8 @@ from .ctm.intent import render as render_intent
 from .ctm.intent import IntentJudge
 from .ctm.intent import analyze as analyze_intent
 from .ctm.intent import fuse as fuse_intent
+from .ctm.intent import parse_intent
+from .ctm.intent.persona_router import PersonaRouter
 from .ctm.auth import AuthService
 from .ctm.overrides import JudgeOverride
 from .ctm.adaptive import AdaptiveConfig, AdaptiveDebounce
@@ -211,6 +213,9 @@ class CtmPlugin(Star):
                 provider_id=self.cfg.intent.provider_id,
                 timeout_seconds=self.cfg.intent.timeout_seconds,
             )
+        self.persona_router = PersonaRouter(
+            getattr(self.cfg.intent, "min_residence_turns", 2)
+        )
         # M2 主动行为：实例在 initialize() 里才装配（需要长期记忆 store）。
         self._proactive: ProactiveManager | None = None
         self._proactive_task: asyncio.Task | None = None
@@ -515,6 +520,64 @@ class CtmPlugin(Star):
             logger.info(f"[{PLUGIN_NAME}] 已净化 {sanitized} 条非对话话题标题")
         return updated
 
+    def _intent_rule(self, text: str) -> Any:
+        """规则层意图；关闭/异常返回 None。"""
+        cfg = getattr(self.cfg, "intent", None)
+        if cfg is None or not cfg.enabled or not cfg.rules_enabled:
+            return None
+        try:
+            return analyze_intent(text)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[{PLUGIN_NAME}] 意图规则失败：{exc}")
+            return None
+
+    async def _intent_model(
+        self,
+        text: str,
+        *,
+        session_id: str,
+        recent: list[str] | None,
+        last_assistant: str,
+    ) -> Any:
+        """模型层意图；关闭/异常返回 None。"""
+        cfg = getattr(self.cfg, "intent", None)
+        if (
+            cfg is None
+            or not cfg.enabled
+            or cfg.model_mode == "off"
+            or self.intent_judge is None
+            or not session_id
+        ):
+            return None
+        try:
+            return await self.intent_judge.judge(
+                session_id=session_id,
+                message=text,
+                recent=recent,
+                last_assistant=last_assistant,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[{PLUGIN_NAME}] 意图模型失败，回退规则：{exc}")
+            return None
+
+    def _intent_payload(self, rule: Any, model: Any) -> dict[str, Any] | None:
+        """融合规则/模型并做置信度门槛；返回可序列化 dict 或 None。"""
+        cfg = getattr(self.cfg, "intent", None)
+        if cfg is None or not cfg.enabled:
+            return None
+        if rule is not None and rule.confidence >= 0.85:
+            fused = rule
+        else:
+            fused = fuse_intent(rule, model)
+        if fused is None:
+            return None
+        if cfg.confidence_threshold and fused.confidence < cfg.confidence_threshold:
+            return None
+        try:
+            return fused.to_dict()
+        except Exception:  # noqa: BLE001
+            return None
+
     async def _intent_for(
         self,
         text: str,
@@ -524,48 +587,50 @@ class CtmPlugin(Star):
         last_assistant: str = "",
     ) -> dict[str, Any] | None:
         """规则优先；规则未命中/低置信时并行模型，再融合；失败返回 None。"""
-        cfg = getattr(self.cfg, "intent", None)
-        if cfg is None or not cfg.enabled:
-            return None
-        rule = None
-        if cfg.rules_enabled:
-            try:
-                rule = analyze_intent(text)
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(f"[{PLUGIN_NAME}] 意图规则失败：{exc}")
-                rule = None
-        # 高置信规则直接返回，不花模型调用。
+        rule = self._intent_rule(text)
         if rule is not None and rule.confidence >= 0.85:
-            try:
-                return rule.to_dict()
-            except Exception:  # noqa: BLE001
-                return None
-        model = None
+            return self._intent_payload(rule, None)
+        model = await self._intent_model(
+            text,
+            session_id=session_id,
+            recent=recent,
+            last_assistant=last_assistant,
+        )
+        return self._intent_payload(rule, model)
+
+    def _apply_persona_route(
+        self, session_id: str, decision: Any, intent_payload: Any
+    ) -> Any:
+        """P3：意图驱动人格路由（带最小驻留；可影子模式）。"""
+        cfg = getattr(self.cfg, "intent", None)
         if (
-            self.intent_judge is not None
-            and cfg.model_mode != "off"
-            and session_id
+            cfg is None
+            or not cfg.enabled
+            or not getattr(cfg, "persona_router", True)
+            or not getattr(decision, "intent", None)
         ):
-            try:
-                model = await self.intent_judge.judge(
-                    session_id=session_id,
-                    message=text,
-                    recent=recent,
-                    last_assistant=last_assistant,
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(f"[{PLUGIN_NAME}] 意图模型失败，回退规则：{exc}")
-                model = None
-        fused = fuse_intent(rule, model)
-        if fused is None:
-            return None
-        # 低置信不注入，避免每句普通闲聊都带「意图不明确」的提醒。
-        if cfg.confidence_threshold and fused.confidence < cfg.confidence_threshold:
-            return None
+            return decision
         try:
-            return fused.to_dict()
-        except Exception:  # noqa: BLE001
-            return None
+            route = self.persona_router.route(
+                session_id,
+                decision.persona_mode,
+                decision.intent,
+                shadow=bool(getattr(cfg, "persona_shadow", False)),
+            )
+            if route.suggested is not None:
+                logger.debug(
+                    "[%s] persona route: %s -> %s (%s)%s",
+                    PLUGIN_NAME,
+                    decision.persona_mode.value,
+                    route.mode.value,
+                    route.reason,
+                    " [shadow]" if getattr(cfg, "persona_shadow", False) else "",
+                )
+            if route.mode != decision.persona_mode:
+                return replace(decision, persona_mode=route.mode)
+        except Exception as exc:  # noqa: BLE001 - 路由失败不影响回复
+            logger.warning(f"[{PLUGIN_NAME}] 人格路由失败：{exc}")
+        return decision
 
     # ------------------------------------------------------------------ 消息入口
     async def on_message(self, event: AstrMessageEvent) -> None:
@@ -686,8 +751,20 @@ class CtmPlugin(Star):
         candidates = self.memory.recall_candidates(signal, state)
         old_topic = state.focus()
         verdict = None
+        intent_cfg = getattr(self.cfg, "intent", None)
+        intent_enabled = bool(intent_cfg and intent_cfg.enabled)
+        merged_mode = bool(
+            intent_enabled
+            and intent_cfg.model_mode == "merged"
+            and self.topic_judge is not None
+        )
+        rule_result = self._intent_rule(signal.text) if intent_enabled else None
+        high_rule = bool(
+            rule_result is not None and rule_result.confidence >= 0.85
+        )
+        with_intent = bool(merged_mode and not high_rule)
         intent_task = None
-        if self.cfg.intent.enabled:
+        if intent_enabled and not merged_mode:
             intent_task = asyncio.create_task(
                 self._intent_for(
                     signal.text,
@@ -704,6 +781,7 @@ class CtmPlugin(Star):
                     state=state,
                     recent=recent_list,
                     last_assistant=self._last_assistant.get(session_id, ""),
+                    with_intent=with_intent,
                 )
             except Exception:  # noqa: BLE001
                 verdict = None
@@ -733,6 +811,24 @@ class CtmPlugin(Star):
                 intent_payload = await intent_task
             except Exception:  # noqa: BLE001
                 intent_payload = None
+        elif intent_enabled and merged_mode:
+            model_result = None
+            if not high_rule:
+                raw_intent = (
+                    getattr(verdict, "intent_data", None)
+                    if verdict is not None
+                    else None
+                )
+                if isinstance(raw_intent, dict):
+                    model_result = parse_intent(json.dumps(raw_intent))
+                if model_result is None:
+                    model_result = await self._intent_model(
+                        signal.text,
+                        session_id=session_id,
+                        recent=recent_list,
+                        last_assistant=self._last_assistant.get(session_id, ""),
+                    )
+            intent_payload = self._intent_payload(rule_result, model_result)
         try:
             decision = self.cognition.decide(
                 signal,
@@ -763,6 +859,9 @@ class CtmPlugin(Star):
                 forced_action=TopicAction.CONTINUE,
                 intent=intent_payload,
             )
+        decision = self._apply_persona_route(
+            session_id, decision, intent_payload
+        )
         # 软切与硬切都要归档旧话题：之前硬切把 old_topic_id 置空，导致
         # `auto` 模式是细节丢失最严重的一条路（见诊断报告 3.2）。
         archive_old_topic = None
@@ -966,6 +1065,9 @@ class CtmPlugin(Star):
                     intent_payload = None
             decision = self.cognition.decide(
                 signal, state, [], relationship, verdict=verdict, intent=intent_payload
+            )
+            decision = self._apply_persona_route(
+                session_id, decision, intent_payload
             )
         except Exception as exc:  # noqa: BLE001
             self._fallback_reason = f"decide_error:{exc}"

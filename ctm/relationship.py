@@ -70,9 +70,14 @@ class RelationshipManager:
             pass
 
     def update_after_turn(
-        self, signal: Any, decision: Any, response_text: str
+        self,
+        signal: Any,
+        decision: Any,
+        response_text: str,
+        *,
+        intent: dict[str, Any] | None = None,
     ) -> RelationshipState:
-        """一轮结束后更新关系（在归档阶段调用）。"""
+        """一轮结束后更新关系（在归档阶段调用）；intent 提供小幅意图微调。"""
         state = self.load(str(getattr(signal, "session_id", "")))
         now = time.time()
         state = self.decay(state, now)
@@ -83,6 +88,24 @@ class RelationshipManager:
             state.tension = min(1.0, state.tension + 0.02 * abs(emotion))
         if "？" in (response_text or "") or "?" in (response_text or ""):
             state.intimacy = min(1.0, state.intimacy + 0.002)
+        # P3：意图关系信号只做小幅微调（幅度小于话题/情绪驱动）。
+        if isinstance(intent, dict):
+            for item in intent.get("relational_intent") or []:
+                if item == "mild_pressure":
+                    state.tension = min(1.0, state.tension + 0.010)
+                elif item == "giving_face":
+                    state.tension = max(0.0, state.tension - 0.005)
+                    state.intimacy = min(1.0, state.intimacy + 0.005)
+                elif item == "testing":
+                    state.tension = min(1.0, state.tension + 0.015)
+                elif item == "bonding":
+                    state.intimacy = min(1.0, state.intimacy + 0.010)
+                elif item == "distancing":
+                    state.intimacy = max(0.0, state.intimacy - 0.015)
+                    state.tension = min(1.0, state.tension + 0.005)
+                elif item == "boundary_setting":
+                    state.intimacy = max(0.0, state.intimacy - 0.010)
+                    state.tension = min(1.0, state.tension + 0.005)
         if self._cfg.promise_detection_enabled:
             for promise in self.detect_promises(str(getattr(signal, "text", ""))):
                 if promise["text"] not in {item.get("text") for item in state.pending_promises}:

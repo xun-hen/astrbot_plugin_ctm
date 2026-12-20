@@ -649,7 +649,7 @@
         "description": "模型层模式",
         "type": "string",
         "default": "parallel",
-        "hint": "parallel=规则未命中/低置信时并行调模型；off=只用规则。"
+        "hint": "parallel=规则未命中/低置信时并行调模型；merged=并进话题判定调用（省延迟，需 A/B 观察准确率）；off=只用规则。"
       },
       "provider_id": {
         "description": "意图模型 ID",
@@ -664,6 +664,32 @@
         "default": 3.0,
         "hint": "超时回退规则；建议 2–4 秒。",
         "collapsed": true
+      },
+      "persona_router": {
+        "description": "意图驱动人格路由",
+        "type": "bool",
+        "default": true,
+        "hint": "按意图把人格切到 comfort/playful/serious/daily；带最小驻留。"
+      },
+      "persona_shadow": {
+        "description": "人格路由影子模式",
+        "type": "bool",
+        "default": false,
+        "hint": "只记录建议不实际切换，观察稳定后再关。",
+        "collapsed": true
+      },
+      "min_residence_turns": {
+        "description": "人格最小驻留轮数",
+        "type": "int",
+        "default": 2,
+        "hint": "至少停留几轮才允许再次切换；建议 2。",
+        "collapsed": true
+      },
+      "relation_nudge": {
+        "description": "意图关系微调",
+        "type": "bool",
+        "default": true,
+        "hint": "用意图关系信号小幅调整亲密度/张力。"
       }
     }
   },

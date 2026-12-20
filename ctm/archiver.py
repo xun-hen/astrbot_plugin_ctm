@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 from dataclasses import dataclass
@@ -326,7 +327,18 @@ class Archiver:
             text=job.user_text,
             emotion_score=job.emotional_salience,
         )
-        self._relationship.update_after_turn(signal, None, job.response_text)
+        intent = None
+        if getattr(self._cfg.intent, "enabled", False) and getattr(
+            self._cfg.intent, "relation_nudge", True
+        ):
+            try:
+                payload = json.loads(job.decision_json or "{}")
+                intent = payload.get("intent") if isinstance(payload, dict) else None
+            except (ValueError, TypeError):
+                intent = None
+        self._relationship.update_after_turn(
+            signal, None, job.response_text, intent=intent
+        )
 
     async def _log_turn(self, job: ArchiveJob) -> None:
         """写 turn_logs；按时间间隔清理过期决策日志（问题 7：否则无限增长）。

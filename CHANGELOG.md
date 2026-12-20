@@ -1,5 +1,27 @@
 # CHANGELOG
 
+## v0.9.0-preview.24（预览版，未发布市场）
+
+### P3 · 人格路由 + 关系联动
+
+- 新增 `ctm/intent/persona_router.py`：按文档规则把意图映射到 comfort/playful/serious/daily；
+  最小驻留 2 轮防抖，支持 `persona_shadow` 影子模式（只记录建议不切换）。
+- `on_message`/兜底决策接入路由：替换 `TurnDecision.persona_mode` 后再进入注入与归档。
+- 关系更新（归档阶段）读取本轮 intent 做小幅微调：
+  `mild_pressure / giving_face / testing / bonding / distancing / boundary_setting`，
+  幅度小于情绪/话题驱动；受 `relation_nudge` 开关控制。
+- 设置页「意图推理」新增 persona_router / persona_shadow / min_residence_turns / relation_nudge。
+
+### P4 · 合并调用 A/B + Typing
+
+- `intent.model_mode` 新增 `merged`：意图 JSON 并入话题判定同一次便宜模型调用，
+  返回 `Verdict.intent_data`；若话题判定走启发式未调模型，则回退单独调用意图模型。
+- 合并/并行可通过配置切换做 A/B（下降 >3pp 建议切回 parallel）。
+- Typing 分段发送（preview.21/22）继续生效；`typing_max_chars` 控制单条长度。
+- 测试新增 persona_router / 关系微调 / merged 返回 intent / 模型解析与融合用例。
+
+---
+
 ## v0.9.0-preview.23（预览版，未发布市场）
 
 ### P2 · 意图模型层 + 融合 + 变异器

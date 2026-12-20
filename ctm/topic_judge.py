@@ -12,10 +12,11 @@ import json
 import re
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Awaitable, Callable
 
 from .perception import is_media_placeholder
+from .intent.llm_judge import COMBINED_INTENT_APPENDIX
 
 VERDICT_CONTINUE = "continue"
 VERDICT_NEW_TOPIC = "new_topic"
@@ -114,6 +115,8 @@ class Verdict:
     reason: str = ""
     topic_label: str = ""
     topic_summary: str = ""
+    #: 合并调用时附带的意图结果（dict）；未请求/未返回时 None。
+    intent_data: dict[str, Any] | None = None
 
     @property
     def is_new_topic(self) -> bool:
@@ -432,10 +435,19 @@ def parse_verdict(text: str, fallback: HeuristicResult) -> Verdict | None:
         topic_summary=str(data.get("topic_summary") or data.get("summary") or "").strip()[
             :200
         ],
+        intent_data=data.get("intent") if isinstance(data.get("intent"), dict) else None,
     )
 
 
 def combine(fallback: HeuristicResult, llm: Verdict | None) -> Verdict:
+    """合并启发式与模型结果，并保留合并调用带回的 intent 数据。"""
+    verdict = _combine(fallback, llm)
+    if llm is not None and llm.intent_data:
+        verdict = replace(verdict, intent_data=llm.intent_data)
+    return verdict
+
+
+def _combine(fallback: HeuristicResult, llm: Verdict | None) -> Verdict:
     """合并启发式与模型结果（不对称原则：只有双信号才判新话题）。"""
     if llm is None:
         return Verdict(
@@ -487,13 +499,14 @@ def combine(fallback: HeuristicResult, llm: Verdict | None) -> Verdict:
 def apply_threshold(verdict: Verdict, floor: float) -> Verdict:
     """低于门槛的新话题判定压回延续。"""
     if verdict.is_new_topic and verdict.confidence < floor:
-        return Verdict(
+        result = Verdict(
             verdict=VERDICT_CONTINUE,
             confidence=1.0 - verdict.confidence,
             source=verdict.source,
             similarity=verdict.similarity,
             reason=f"新话题置信度 {verdict.confidence:.2f} < {floor:.2f}，保守按延续",
         )
+        return replace(result, intent_data=verdict.intent_data)
     return verdict
 
 
@@ -560,6 +573,7 @@ class TopicJudge:
         state: Any,
         recent: list[str] | None = None,
         last_assistant: str = "",
+        with_intent: bool = False,
     ) -> Verdict:
         """产出一轮话题判定。
 
@@ -569,6 +583,7 @@ class TopicJudge:
             state: 当前话题状态。
             recent: 最近用户消息（旧到新）。
             last_assistant: 机器人上一句回复。
+            with_intent: 合并调用：同一个 JSON 里额外要求模型输出 intent 字段。
 
         Returns:
             Verdict；任何失败都退化成启发式/延续。
@@ -602,8 +617,23 @@ class TopicJudge:
         try:
             response = await asyncio.wait_for(
                 provider.text_chat(
-                    system_prompt=CLASSIFIER_SYSTEM_PROMPT,
-                    contexts=[{"role": "user", "content": prompt}],
+                    system_prompt=(
+                        CLASSIFIER_SYSTEM_PROMPT
+                        + (COMBINED_INTENT_APPENDIX if with_intent else "")
+                    ),
+                    contexts=[
+                        {
+                            "role": "user",
+                            "content": (
+                                prompt
+                                + (
+                                    "\n同时在同一 JSON 里输出 intent 字段。"
+                                    if with_intent
+                                    else ""
+                                )
+                            ),
+                        }
+                    ],
                     request_max_retries=1,
                 ),
                 timeout=max(1.0, self.timeout_seconds),

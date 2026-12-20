@@ -51,6 +51,21 @@ seeking_validation, mild_pressure, giving_face, testing, distancing, bonding, bo
 - 中文口语、反讽、玩笑与真不满、委婉请求要结合上下文区分。
 """
 
+COMBINED_INTENT_APPENDIX = """
+
+【附加任务：意图分析】
+在同一个 JSON 对象里额外增加 "intent" 字段，值仍是对象：
+{
+  "dialogue_acts": ["..."],
+  "implicature": "一句话或 null",
+  "emotion": {"valence": -1.0~1.0, "arousal": 0.0~1.0, "target": "assistant|user_self|third_party|topic"},
+  "relational_intent": ["..."],
+  "response_hint": "1-2句建议，不超过60字",
+  "confidence": 0.0~1.0
+}
+意图枚举与上面的对话行为/关系意图/情感指向一致。不确定时 confidence 给低值，不要硬猜。
+"""
+
 _FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.S | re.I)
 
 
