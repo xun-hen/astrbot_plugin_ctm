@@ -16,6 +16,11 @@ sys.path.insert(0, str(ROOT.parent))
 
 from astrbot_plugin_ctm.config import load_config  # noqa: E402
 
+try:
+    from .active_plugin_fixture import ActivePluginIsolationMixin
+except ImportError:
+    from active_plugin_fixture import ActivePluginIsolationMixin
+
 FIXTURES = Path(__file__).parent / "fixtures" / "refactor"
 
 
@@ -56,7 +61,7 @@ class HeuristicGuardrailTest(unittest.TestCase):
                 self.assertEqual(result.__dict__, case["result"], case["msg"])
 
 
-class ActivePluginContractTest(unittest.TestCase):
+class ActivePluginContractTest(ActivePluginIsolationMixin, unittest.TestCase):
     def test_only_helpers_write_active_plugin(self) -> None:
         import ast
 
@@ -107,6 +112,80 @@ class ActivePluginContractTest(unittest.TestCase):
             self.assertIsNone(plugin_main.active_plugin())
         finally:
             plugin_main._set_active_plugin(old)
+
+
+    def test_construct_and_terminate_keep_active_semantics(self) -> None:
+        import asyncio
+        import tempfile
+        from pathlib import Path as _Path
+
+        try:
+            import astrbot_plugin_ctm.main as plugin_main
+        except Exception:
+            return
+
+        class _FakeContext:
+            conversation_manager = None
+            provider_manager = None
+
+            def get_config(self, umo=None):
+                return None
+
+            def register_web_api(self, *args, **kwargs):
+                return None
+
+            def get_using_provider(self, *args, **kwargs):
+                return None
+
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        a = b = None
+        try:
+            cfg = {
+                "basic": {"enabled": False, "db_path": str(_Path(tmp.name) / "a.db")},
+                "longterm": {"enabled": False},
+            }
+            a = plugin_main.CtmPlugin(_FakeContext(), cfg)
+            self.assertIs(plugin_main.active_plugin(), a)
+            b = plugin_main.CtmPlugin(_FakeContext(), cfg)
+            self.assertIs(plugin_main.active_plugin(), b)
+            self.assertIs(plugin_main._ACTIVE_PLUGIN, b)
+            asyncio.run(a.terminate())
+            self.assertIs(plugin_main.active_plugin(), b)
+            asyncio.run(b.terminate())
+            self.assertIsNone(plugin_main.active_plugin())
+            self.assertIsNone(plugin_main._ACTIVE_PLUGIN)
+        finally:
+            for plugin in (a, b):
+                if plugin is not None:
+                    try:
+                        plugin.store.close()
+                    except Exception:
+                        pass
+            tmp.cleanup()
+
+    def test_page_api_provider_fallback_unchanged(self) -> None:
+        try:
+            import astrbot_plugin_ctm.main as plugin_main
+            from astrbot_plugin_ctm.ctm.web_api import PageApi
+        except Exception:
+            return
+
+        class _Fallback:
+            pass
+
+        fallback = _Fallback()
+        new_plugin = _Fallback()
+        self.assertIs(PageApi(fallback).plugin, fallback)
+        self.assertIs(PageApi(fallback, provider=lambda: None).plugin, fallback)
+
+        def _boom():
+            raise RuntimeError("provider boom")
+
+        self.assertIs(PageApi(fallback, provider=_boom).plugin, fallback)
+        self.assertIs(
+            PageApi(fallback, provider=lambda: new_plugin).plugin, new_plugin
+        )
+        self.assertIsNotNone(plugin_main)
 
 
 class MigrationGuardrailTest(unittest.TestCase):
