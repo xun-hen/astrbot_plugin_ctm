@@ -56,6 +56,59 @@ class HeuristicGuardrailTest(unittest.TestCase):
                 self.assertEqual(result.__dict__, case["result"], case["msg"])
 
 
+class ActivePluginContractTest(unittest.TestCase):
+    def test_only_helpers_write_active_plugin(self) -> None:
+        import ast
+
+        source = (ROOT / "main.py").read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        funcs = {
+            node.name: node
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        }
+        self.assertIn("_set_active_plugin", funcs)
+        self.assertIn("_clear_active_plugin", funcs)
+        self.assertIn("active_plugin", funcs)
+        # 除了模块初始化赋值，任何函数内对 _ACTIVE_PLUGIN 的赋值都只能来自两个 helper。
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            if node.name in {"_set_active_plugin", "_clear_active_plugin", "active_plugin"}:
+                continue
+            for inner in ast.walk(node):
+                targets = []
+                if isinstance(inner, ast.Assign):
+                    targets = inner.targets
+                elif isinstance(inner, ast.AnnAssign):
+                    targets = [inner.target]
+                for target in targets:
+                    self.assertFalse(
+                        isinstance(target, ast.Name) and target.id == "_ACTIVE_PLUGIN",
+                        f"{node.name} 不得直接写 _ACTIVE_PLUGIN（行 {inner.lineno}）",
+                    )
+        self.assertIn("_set_active_plugin(self)", source)
+        self.assertIn("_clear_active_plugin(self)", source)
+        # 若当前环境安装了 AstrBot，则做行为断言（无运行时不做 skip，保持 skip 数）。
+        try:
+            import astrbot_plugin_ctm.main as plugin_main
+        except Exception:
+            return
+        old = plugin_main._ACTIVE_PLUGIN
+        a, b = object(), object()
+        try:
+            plugin_main._set_active_plugin(a)
+            self.assertIs(plugin_main.active_plugin(), a)
+            plugin_main._set_active_plugin(b)
+            self.assertIs(plugin_main.active_plugin(), b)
+            plugin_main._clear_active_plugin(a)
+            self.assertIs(plugin_main.active_plugin(), b)
+            plugin_main._clear_active_plugin(b)
+            self.assertIsNone(plugin_main.active_plugin())
+        finally:
+            plugin_main._set_active_plugin(old)
+
+
 class MigrationGuardrailTest(unittest.TestCase):
     def test_v5_database_upgrades_to_v6_preserving_data(self) -> None:
         import sqlite3

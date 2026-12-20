@@ -84,6 +84,19 @@ _ACTIVE_PLUGIN: "CtmPlugin | None" = None
 def active_plugin() -> "CtmPlugin | None":
     """返回当前活跃实例；供页面路由在每次请求时解析。"""
     return _ACTIVE_PLUGIN
+
+
+def _set_active_plugin(plugin: "CtmPlugin | None") -> None:
+    """唯一写入入口：设为当前活跃实例（保持“最后构造者生效”语义）。"""
+    global _ACTIVE_PLUGIN
+    _ACTIVE_PLUGIN = plugin
+
+
+def _clear_active_plugin(plugin: "CtmPlugin") -> None:
+    """唯一清理入口：仅当当前活跃实例就是它时才清空，避免旧实例误清新实例。"""
+    global _ACTIVE_PLUGIN
+    if _ACTIVE_PLUGIN is plugin:
+        _ACTIVE_PLUGIN = None
 #: 归档摘要用的会话轮次窗口（太长的旧话题只保留最近这些轮，避免摘要 prompt 爆掉）
 TRANSCRIPT_MAX_TURNS = 60
 TRANSCRIPT_MAX_CHARS = 12000
@@ -113,8 +126,7 @@ class CtmPlugin(Star):
             config: 插件配置（通常是 `AstrBotConfig`，dict 子类）。
         """
         super().__init__(context)
-        global _ACTIVE_PLUGIN
-        _ACTIVE_PLUGIN = self
+        _set_active_plugin(self)
         self.cfg: Config = load_config(config)
         self.diag = Diag()
         self.data_dir = Path(self._data_dir())
@@ -460,10 +472,8 @@ class CtmPlugin(Star):
         之后所有 reload / 禁用 / 热更新都会一直超时（真机上踩过：
         归档或长期记忆 worker 卡在 provider 请求里，`await worker` 永不返回）。
         """
-        global _ACTIVE_PLUGIN
+        _clear_active_plugin(self)
         self._started = False
-        if _ACTIVE_PLUGIN is self:
-            _ACTIVE_PLUGIN = None
         try:
             self.aggregation.close()
         except Exception:  # noqa: BLE001
