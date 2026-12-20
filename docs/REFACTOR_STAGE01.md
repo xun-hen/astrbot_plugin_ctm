@@ -1,6 +1,6 @@
 # 阶段 0+1 重构说明（R0 / R1 / R2 / R7 / R9）
 
-基线：`preview` `fc900d2`（`v0.9.0-preview.24`）；分支：`refactor/stage01`；不触碰 `main`。
+基线：`preview` `fc900d2`（`v0.9.0-preview.24`）；同步 `preview.25` 文档后，重构分支版本号为 `v0.9.0-preview.26`；分支：`refactor/stage01`；不触碰 `main`。
 本阶段只做行为保持重构与护栏，不改变配置键、命令/接口输出、数据 schema、依赖与异步语义。
 
 ## 提交（每个候选独立提交，可单独 revert / cherry-pick）

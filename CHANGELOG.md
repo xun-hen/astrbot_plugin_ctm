@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## v0.9.0-preview.26（重构预览版，未发布市场）
+
+在 `v0.9.0-preview.25` 文档基础上，加入阶段 0+1 与 R8-A 行为保持重构；`preview` 分支保持非重构的 `v0.9.0-preview.25`。
+
+### 阶段 0+1 重构
+
+- R0：配置默认值、schema 叶子键、话题启发式 golden 快照；v5→v6 迁移夹具；延迟基线脚本。
+- R1：`load_config` 拆分六组解析助手（387 → 91 行），默认值/夹取/键名不变。
+- R2：统一模型调用（超时/异常）与 JSON 提取，保留 prompt、重试、失败降级语义。
+- R7：拆分话题启发式结果构造与标记检测，12 例 golden 快照。
+- R9：统一整数范围解析与 id 归一化，保留 strict/宽松旧语义。
+- R8-A：`_set_active_plugin` / `_clear_active_plugin` 成为 `_ACTIVE_PLUGIN` 唯一写入口；保留 `active_plugin()`、页面 provider、`reload` 与“最后构造者生效”语义。
+- 测试：纯标准库 `439 tests OK (skipped=37)`；AstrBot 本地运行时 439 tests OK；真机 AstrBot 4.30.3 全量通过（重构前基线验证）。
+
+---
+
 ## v0.9.0-preview.25（预览版，未发布市场）
 
 ### 重写插件介绍
