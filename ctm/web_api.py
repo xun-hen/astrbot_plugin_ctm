@@ -20,6 +20,7 @@ from . import character as character_mod
 from . import strategies
 from .auth import AuthError
 from .overrides import VALID_ACTIONS
+from .params import as_id, parse_int_in_range
 
 try:  # 老版本没有页面 API 时整体降级
     from astrbot.api.web import error_response, json_response, request
@@ -64,14 +65,14 @@ def _auth_status_code(code: str) -> int:
 
 def parse_limit(raw: Any) -> int:
     """解析并夹紧 limit；非整数抛 ValueError（前端 bug 不静默）。"""
-    if raw is None or raw == "":
-        return DEFAULT_LIMIT
-    try:
-        value = int(raw)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("limit must be an integer") from exc
-    return max(1, min(MAX_LIMIT, value))
-
+    return parse_int_in_range(
+        raw,
+        default=DEFAULT_LIMIT,
+        low=1,
+        high=MAX_LIMIT,
+        strict=True,
+        error_message="limit must be an integer",
+    )
 
 def _decode_decision(raw: str | None) -> dict[str, Any]:
     if not raw:
@@ -94,10 +95,7 @@ async def _read_body() -> dict[str, Any]:
 
 def _as_id(value: Any) -> str:
     """把 body 里的 id 归一化成非空字符串；非法返回空串。"""
-    if value is None:
-        return ""
-    text = str(value).strip()
-    return text
+    return as_id(value)
 
 
 class PageApi:

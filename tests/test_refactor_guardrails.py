@@ -55,6 +55,27 @@ class HeuristicGuardrailTest(unittest.TestCase):
             self.assertEqual(result.__dict__, case["result"], case["msg"])
 
 
+class ParamGuardrailTest(unittest.TestCase):
+    def test_parse_int_in_range(self) -> None:
+        from astrbot_plugin_ctm.ctm.params import as_id, parse_int_in_range
+
+        self.assertEqual(
+            parse_int_in_range(None, default=50, low=1, high=200), 50
+        )
+        self.assertEqual(
+            parse_int_in_range("999", default=50, low=1, high=200), 200
+        )
+        self.assertEqual(
+            parse_int_in_range("bad", default=10, low=1, high=100), 10
+        )
+        with self.assertRaises(ValueError):
+            parse_int_in_range(
+                "bad", default=50, low=1, high=200, strict=True
+            )
+        self.assertEqual(as_id("  abc  "), "abc")
+        self.assertEqual(as_id(None), "")
+
+
 class ConfigGuardrailTest(unittest.TestCase):
     def test_default_config_snapshot(self) -> None:
         cfg = load_config({})

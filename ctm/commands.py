@@ -12,6 +12,7 @@ from .bindings import describe as describe_binding
 from .bounded import bounded_add
 from .injection import InjectionBuilder
 from .observability import LogCode, log_event
+from .params import parse_int_in_range
 from . import character as character_mod
 
 USAGE = """CTM 管理命令：
@@ -529,12 +530,9 @@ class CtmCommands:
 
 
 def _int_arg(args: list[str], default: int) -> int:
-    if not args:
-        return default
-    try:
-        return max(1, min(100, int(args[0])))
-    except ValueError:
-        return default
+    return parse_int_in_range(
+        args[0] if args else None, default=default, low=1, high=100
+    )
 
 
 def _platform_id(event: Any) -> str:
