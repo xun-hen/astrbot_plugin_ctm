@@ -1,0 +1,161 @@
+[
+  {
+    "msg": "电路板设计",
+    "summary": "",
+    "idle_seconds": 0,
+    "recent": [],
+    "result": {
+      "verdict": "continue",
+      "confidence": 0.65,
+      "similarity": 1.0,
+      "needs_llm": false,
+      "reason": "短消息（5 字），按延续处理"
+    }
+  },
+  {
+    "msg": "换个话题，今天吃什么",
+    "summary": "",
+    "idle_seconds": 0,
+    "recent": [],
+    "result": {
+      "verdict": "new_topic",
+      "confidence": 0.95,
+      "similarity": 0.0,
+      "needs_llm": false,
+      "reason": "命中显式换话题词「换个话题」"
+    }
+  },
+  {
+    "msg": "那这样做可以吗",
+    "summary": "",
+    "idle_seconds": 0,
+    "recent": [],
+    "result": {
+      "verdict": "continue",
+      "confidence": 0.5,
+      "similarity": 0.0,
+      "needs_llm": true,
+      "reason": "短句（7 字）字面不重叠（0.00），交模型判语义"
+    }
+  },
+  {
+    "msg": "今天天气不错，出去走走",
+    "summary": "",
+    "idle_seconds": 0,
+    "recent": [],
+    "result": {
+      "verdict": "continue",
+      "confidence": 0.5,
+      "similarity": 0.0,
+      "needs_llm": true,
+      "reason": "短句（10 字）字面不重叠（0.00），交模型判语义"
+    }
+  },
+  {
+    "msg": "[图片×2]",
+    "summary": "",
+    "idle_seconds": 0,
+    "recent": [],
+    "result": {
+      "verdict": "continue",
+      "confidence": 0.6,
+      "similarity": 0.0,
+      "needs_llm": false,
+      "reason": "纯媒体占位，按延续处理"
+    }
+  },
+  {
+    "msg": "好的",
+    "summary": "",
+    "idle_seconds": 0,
+    "recent": [],
+    "result": {
+      "verdict": "continue",
+      "confidence": 0.65,
+      "similarity": 0.0,
+      "needs_llm": false,
+      "reason": "短消息（2 字），按延续处理"
+    }
+  },
+  {
+    "msg": "谢谢",
+    "summary": "",
+    "idle_seconds": 0,
+    "recent": [],
+    "result": {
+      "verdict": "continue",
+      "confidence": 0.65,
+      "similarity": 0.0,
+      "needs_llm": false,
+      "reason": "短消息（2 字），按延续处理"
+    }
+  },
+  {
+    "msg": "我的电阻应该用多大",
+    "summary": "电阻阻值计算",
+    "idle_seconds": 0,
+    "recent": [],
+    "result": {
+      "verdict": "continue",
+      "confidence": 0.5,
+      "similarity": 0.125,
+      "needs_llm": true,
+      "reason": "短句（9 字）字面不重叠（0.12），交模型判语义"
+    }
+  },
+  {
+    "msg": "我昨天去爬山了风景很好",
+    "summary": "电阻阻值计算",
+    "idle_seconds": 0,
+    "recent": [],
+    "result": {
+      "verdict": "continue",
+      "confidence": 0.5,
+      "similarity": 0.0,
+      "needs_llm": true,
+      "reason": "短句（11 字）字面不重叠（0.00），交模型判语义"
+    }
+  },
+  {
+    "msg": "这个怎么接",
+    "summary": "电阻阻值计算",
+    "idle_seconds": 3600,
+    "recent": [],
+    "result": {
+      "verdict": "continue",
+      "confidence": 0.5,
+      "similarity": 0.0,
+      "needs_llm": true,
+      "reason": "间隔 60 分钟：交模型判断是否延续"
+    }
+  },
+  {
+    "msg": "然后呢",
+    "summary": "电阻阻值计算",
+    "idle_seconds": 0,
+    "recent": [
+      "电阻应该用多大",
+      "这个怎么接"
+    ],
+    "result": {
+      "verdict": "continue",
+      "confidence": 0.65,
+      "similarity": 0.0,
+      "needs_llm": false,
+      "reason": "短消息（3 字），按延续处理"
+    }
+  },
+  {
+    "msg": "不是这个意思",
+    "summary": "电阻阻值计算",
+    "idle_seconds": 0,
+    "recent": [],
+    "result": {
+      "verdict": "continue",
+      "confidence": 0.75,
+      "similarity": 0.0,
+      "needs_llm": false,
+      "reason": "极短且含指代词，判为延续"
+    }
+  }
+]

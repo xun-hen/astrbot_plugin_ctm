@@ -19,6 +19,42 @@ from astrbot_plugin_ctm.config import load_config  # noqa: E402
 FIXTURES = Path(__file__).parent / "fixtures" / "refactor"
 
 
+class HeuristicGuardrailTest(unittest.TestCase):
+    def test_heuristic_snapshot(self) -> None:
+        from astrbot_plugin_ctm.ctm.topic_judge import heuristic
+        from astrbot_plugin_ctm.ctm.topic_state import TopicNode, TopicState
+
+        now = 1000000.0
+        cases = json.loads(
+            (FIXTURES / "heuristic_golden.json").read_text(encoding="utf-8")
+        )
+
+        def state(summary: str, idle: int) -> TopicState:
+            ts = now - idle
+            return TopicState(
+                session_id="s",
+                stack=[
+                    TopicNode(
+                        topic_id=1,
+                        title="电路板设计",
+                        summary=summary,
+                        created_at=ts,
+                        last_active_at=ts,
+                    )
+                ],
+                current_topic="电路板设计",
+            )
+
+        for case in cases:
+            result = heuristic(
+                case["msg"],
+                state(case["summary"], case["idle_seconds"]),
+                now=now,
+                recent=case["recent"],
+            )
+            self.assertEqual(result.__dict__, case["result"], case["msg"])
+
+
 class ConfigGuardrailTest(unittest.TestCase):
     def test_default_config_snapshot(self) -> None:
         cfg = load_config({})
