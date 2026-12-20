@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## v0.9.0-preview.23（预览版，未发布市场）
+
+### P2 · 意图模型层 + 融合 + 变异器
+
+- 新增 `ctm/intent/llm_judge.py`：便宜模型并行调用，JSON 解析（含代码块包裹）、
+  枚举闭集过滤、解析失败重试一次、超时/异常回退 None；`IntentJudge` 与话题判定并行。
+- 新增 `ctm/intent/fusion.py`：规则 + 模型四象限融合，行为并集、模型情感、置信度取大。
+- 意图规则高置信（≥0.85）直接返回不调模型；融合置信度低于 `intent.confidence_threshold`
+  时不注入，避免普通闲聊被「意图不明确」打扰。
+- 配置组 ⑤ 增加 `model_mode`（parallel/off）、`provider_id`、`timeout_seconds`。
+- EVL 新增 `Fuzzer`（时间/数量模糊，默认概率 0.35）与 `ImperfectionInjector`
+  （「（敲字）」，默认关；仅亲密>0.7 且非 comfort/serious）。
+- 配置组 ⑨ 增加 `fuzzer_enabled/probability`、`imperfection_enabled/probability/min_intimacy`。
+- 单测新增 `tests/test_intent_llm.py` 与 Fuzzer/Imperfection 用例。
+- 未做：100 条人工标注集评估（等真实对话样本）。
+
+---
+
 ## v0.9.0-preview.22（预览版，未发布市场）
 
 ### 聊天化标点

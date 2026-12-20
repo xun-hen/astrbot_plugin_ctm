@@ -36,7 +36,9 @@ from .ctm import character as character_mod
 from .ctm import expression as expression_mod
 from .ctm.evl import ExpressionContext, ExpressionPipeline
 from .ctm.intent import render as render_intent
+from .ctm.intent import IntentJudge
 from .ctm.intent import analyze as analyze_intent
+from .ctm.intent import fuse as fuse_intent
 from .ctm.auth import AuthService
 from .ctm.overrides import JudgeOverride
 from .ctm.adaptive import AdaptiveConfig, AdaptiveDebounce
@@ -201,6 +203,13 @@ class CtmPlugin(Star):
                 min_message_length=self.cfg.topic.judge_min_message_length,
                 short_message_length=self.cfg.topic.judge_short_message_length,
                 min_new_confidence=self.cfg.topic.judge_min_confidence,
+            )
+        self.intent_judge: IntentJudge | None = None
+        if self.cfg.intent.enabled and self.cfg.intent.model_mode != "off":
+            self.intent_judge = IntentJudge(
+                provider_getter=self._get_intent_provider,
+                provider_id=self.cfg.intent.provider_id,
+                timeout_seconds=self.cfg.intent.timeout_seconds,
             )
         # M2 主动行为：实例在 initialize() 里才装配（需要长期记忆 store）。
         self._proactive: ProactiveManager | None = None
@@ -506,20 +515,55 @@ class CtmPlugin(Star):
             logger.info(f"[{PLUGIN_NAME}] 已净化 {sanitized} 条非对话话题标题")
         return updated
 
-    def _intent_for(self, text: str) -> dict[str, Any] | None:
-        """规则层意图分析；未命中/关闭/异常返回 None（不注入、不硬猜）。"""
+    async def _intent_for(
+        self,
+        text: str,
+        *,
+        session_id: str = "",
+        recent: list[str] | None = None,
+        last_assistant: str = "",
+    ) -> dict[str, Any] | None:
+        """规则优先；规则未命中/低置信时并行模型，再融合；失败返回 None。"""
         cfg = getattr(self.cfg, "intent", None)
-        if cfg is None or not cfg.enabled or not cfg.rules_enabled:
+        if cfg is None or not cfg.enabled:
+            return None
+        rule = None
+        if cfg.rules_enabled:
+            try:
+                rule = analyze_intent(text)
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"[{PLUGIN_NAME}] 意图规则失败：{exc}")
+                rule = None
+        # 高置信规则直接返回，不花模型调用。
+        if rule is not None and rule.confidence >= 0.85:
+            try:
+                return rule.to_dict()
+            except Exception:  # noqa: BLE001
+                return None
+        model = None
+        if (
+            self.intent_judge is not None
+            and cfg.model_mode != "off"
+            and session_id
+        ):
+            try:
+                model = await self.intent_judge.judge(
+                    session_id=session_id,
+                    message=text,
+                    recent=recent,
+                    last_assistant=last_assistant,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"[{PLUGIN_NAME}] 意图模型失败，回退规则：{exc}")
+                model = None
+        fused = fuse_intent(rule, model)
+        if fused is None:
+            return None
+        # 低置信不注入，避免每句普通闲聊都带「意图不明确」的提醒。
+        if cfg.confidence_threshold and fused.confidence < cfg.confidence_threshold:
             return None
         try:
-            result = analyze_intent(text)
-        except Exception as exc:  # noqa: BLE001 - 意图失败不影响主链路
-            logger.warning(f"[{PLUGIN_NAME}] 意图规则失败：{exc}")
-            return None
-        if result is None:
-            return None
-        try:
-            return result.to_dict()
+            return fused.to_dict()
         except Exception:  # noqa: BLE001
             return None
 
@@ -623,7 +667,6 @@ class CtmPlugin(Star):
                 return
         # 纯图/纯文件消息没有文本：补占位文本，让话题判定、标题、摘要都拿得到输入。
         signal = with_media_placeholder(event, signal)
-        intent_payload = self._intent_for(signal.text)
         session_id = signal.session_id
         recent = self._recent.get(session_id)
         if recent is None:
@@ -643,6 +686,16 @@ class CtmPlugin(Star):
         candidates = self.memory.recall_candidates(signal, state)
         old_topic = state.focus()
         verdict = None
+        intent_task = None
+        if self.cfg.intent.enabled:
+            intent_task = asyncio.create_task(
+                self._intent_for(
+                    signal.text,
+                    session_id=session_id,
+                    recent=recent_list,
+                    last_assistant=self._last_assistant.get(session_id, ""),
+                )
+            )
         if self.topic_judge is not None:
             try:
                 verdict = await self.topic_judge.judge(
@@ -674,6 +727,12 @@ class CtmPlugin(Star):
                     session_id=session_id,
                     action=overridden_action.value,
                 )
+        intent_payload = None
+        if intent_task is not None:
+            try:
+                intent_payload = await intent_task
+            except Exception:  # noqa: BLE001
+                intent_payload = None
         try:
             decision = self.cognition.decide(
                 signal,
@@ -873,7 +932,6 @@ class CtmPlugin(Star):
         if signal.is_command:
             self._fallback_reason = "command"
             return None
-        intent_payload = self._intent_for(signal.text)
         session_id = signal.session_id
         state = self.topic_sm.load(session_id)
         if not state.stack:
@@ -882,6 +940,16 @@ class CtmPlugin(Star):
         relationship = self.relationship.load(session_id)
         recent_items = list(self._recent.get(session_id, ()))
         recent = recent_items[-max(1, self.cfg.topic.judge_history_turns) :]
+        intent_task = None
+        if self.cfg.intent.enabled:
+            intent_task = asyncio.create_task(
+                self._intent_for(
+                    signal.text,
+                    session_id=session_id,
+                    recent=recent,
+                    last_assistant=self._last_assistant.get(session_id, ""),
+                )
+            )
         try:
             verdict = await self.topic_judge.judge(
                 session_id=session_id,
@@ -890,6 +958,12 @@ class CtmPlugin(Star):
                 recent=recent,
                 last_assistant=self._last_assistant.get(session_id, ""),
             )
+            intent_payload = None
+            if intent_task is not None:
+                try:
+                    intent_payload = await intent_task
+                except Exception:  # noqa: BLE001
+                    intent_payload = None
             decision = self.cognition.decide(
                 signal, state, [], relationship, verdict=verdict, intent=intent_payload
             )
@@ -1904,6 +1978,12 @@ class CtmPlugin(Star):
         """解析话题判定用的 chat provider。"""
         return await self._resolve_provider(
             session_id, self.cfg.topic.judge_provider_id
+        )
+
+    async def _get_intent_provider(self, session_id: str) -> Any:
+        """解析意图模型用的 chat provider。"""
+        return await self._resolve_provider(
+            session_id, self.cfg.intent.provider_id
         )
 
     async def _resolve_provider(self, session_id: str, provider_id: str = "") -> Any:

@@ -6,8 +6,10 @@
 
 from .context import ExpressionContext
 from .filler import Filler
+from .fuzzer import Fuzzer
+from .imperfection import ImperfectionInjector
 from .fragmenter import Fragmenter
 from .pipeline import ExpressionPipeline
 from .typing import TypingController
 
-__all__ = ["ExpressionContext", "ExpressionPipeline", "Filler", "Fragmenter", "TypingController"]
+__all__ = ["ExpressionContext", "ExpressionPipeline", "Filler", "Fragmenter", "Fuzzer", "ImperfectionInjector", "TypingController"]

@@ -644,6 +644,26 @@
         "type": "float",
         "default": 0.5,
         "hint": "低于它只输出「意图不明确，可先简短确认」。"
+      },
+      "model_mode": {
+        "description": "模型层模式",
+        "type": "string",
+        "default": "parallel",
+        "hint": "parallel=规则未命中/低置信时并行调模型；off=只用规则。"
+      },
+      "provider_id": {
+        "description": "意图模型 ID",
+        "type": "string",
+        "default": "",
+        "hint": "留空=沿用会话模型；可指定便宜模型。",
+        "collapsed": true
+      },
+      "timeout_seconds": {
+        "description": "模型超时（秒）",
+        "type": "float",
+        "default": 3.0,
+        "hint": "超时回退规则；建议 2–4 秒。",
+        "collapsed": true
       }
     }
   },
@@ -924,6 +944,39 @@
         "type": "int",
         "default": 40,
         "hint": "超过它会优先在空格处切；建议 30–50。"
+      },
+      "fuzzer_enabled": {
+        "description": "时间/数量模糊",
+        "type": "bool",
+        "default": true,
+        "hint": "把精确时间/数量改成口语大概说法；概率触发。"
+      },
+      "fuzzer_probability": {
+        "description": "模糊概率",
+        "type": "float",
+        "default": 0.35,
+        "hint": "0–1；建议 0.35。"
+      },
+      "imperfection_enabled": {
+        "description": "受控不完美",
+        "type": "bool",
+        "default": false,
+        "hint": "仅在亲密>0.7且非严肃模式加「（敲字）」；默认关。",
+        "collapsed": true
+      },
+      "imperfection_probability": {
+        "description": "不完美概率",
+        "type": "float",
+        "default": 0.03,
+        "hint": "建议 0.03 以下。",
+        "collapsed": true
+      },
+      "imperfection_min_intimacy": {
+        "description": "亲密度门槛",
+        "type": "float",
+        "default": 0.7,
+        "hint": "低于它不触发。",
+        "collapsed": true
       }
     }
   },

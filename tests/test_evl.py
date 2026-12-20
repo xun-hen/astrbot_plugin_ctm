@@ -14,6 +14,8 @@ from astrbot_plugin_ctm.config import EvlConfig, load_config  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl import ExpressionPipeline  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl.context import ExpressionContext  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl.filler import Filler  # noqa: E402
+from astrbot_plugin_ctm.ctm.evl.fuzzer import Fuzzer  # noqa: E402
+from astrbot_plugin_ctm.ctm.evl.imperfection import ImperfectionInjector  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl.fragmenter import Fragmenter, fragment_text  # noqa: E402
 from astrbot_plugin_ctm.ctm.evl.typing import TypingController  # noqa: E402
 
@@ -76,6 +78,47 @@ class FragmenterTest(unittest.TestCase):
         self.assertNotIn("，", out)
         self.assertNotIn("。", out)
         self.assertEqual(len(out.splitlines()), 1)
+
+
+class FuzzerTest(unittest.TestCase):
+    def test_vague_time_and_quantity(self) -> None:
+        out = Fuzzer(True, 1.0).apply("睡了6小时41分，再等5分钟")
+        self.assertIn("6个多小时", out)
+        self.assertTrue("一会儿" in out or "一小会儿" in out)
+        self.assertNotIn("6小时41分", out)
+
+    def test_half_hour_and_rate_zero(self) -> None:
+        text = "我3点半到"
+        self.assertIn(
+            Fuzzer(True, 1.0).apply(text), ("我等会儿到", "我晚一点到")
+        )
+        self.assertEqual(Fuzzer(True, 0.0).apply(text), text)
+
+    def test_code_untouched(self) -> None:
+        text = "```\nsleep 5分钟\n```"
+        self.assertEqual(Fuzzer(True, 1.0).apply(text), text)
+
+
+class ImperfectionTest(unittest.TestCase):
+    def test_default_off(self) -> None:
+        ctx = ExpressionContext(personality_mode="daily", intimacy=0.9)
+        self.assertEqual(ImperfectionInjector().apply("在吗", ctx), "在吗")
+
+    def test_enabled_high_intimacy(self) -> None:
+        ctx = ExpressionContext(personality_mode="daily", intimacy=0.9)
+        out = ImperfectionInjector(True, 1.0, 0.7).apply("在吗", ctx)
+        self.assertTrue(out.endswith("（敲字）"))
+
+    def test_mode_and_intimacy_gates(self) -> None:
+        for mode in ("comfort", "serious"):
+            ctx = ExpressionContext(personality_mode=mode, intimacy=0.9)
+            self.assertEqual(
+                ImperfectionInjector(True, 1.0, 0.7).apply("在吗", ctx), "在吗"
+            )
+        ctx = ExpressionContext(personality_mode="daily", intimacy=0.3)
+        self.assertEqual(
+            ImperfectionInjector(True, 1.0, 0.7).apply("在吗", ctx), "在吗"
+        )
 
 
 class FillerTest(unittest.TestCase):
@@ -197,6 +240,9 @@ class ConfigTest(unittest.TestCase):
         self.assertAlmostEqual(cfg.filler_rate, 0.15)
         self.assertTrue(cfg.typing_enabled)
         self.assertEqual(cfg.typing_max_chars, 40)
+        self.assertTrue(cfg.fuzzer_enabled)
+        self.assertAlmostEqual(cfg.fuzzer_probability, 0.35)
+        self.assertFalse(cfg.imperfection_enabled)
 
     def test_load_config_can_disable(self) -> None:
         self.assertTrue(load_config({}).evl.enabled)

@@ -7,6 +7,8 @@ from typing import Any
 from ...config import EvlConfig
 from .context import ExpressionContext
 from .filler import Filler
+from .fuzzer import Fuzzer
+from .imperfection import ImperfectionInjector
 from .fragmenter import Fragmenter
 from .typing import TypingController
 
@@ -19,9 +21,18 @@ class ExpressionPipeline:
         self.fragmenter = Fragmenter(
             cfg.min_sentence_length, cfg.max_fragments
         )
+        self.fuzzer = Fuzzer(
+            getattr(cfg, "fuzzer_enabled", True),
+            getattr(cfg, "fuzzer_probability", 0.35),
+        )
         self.filler = Filler(
             getattr(cfg, "filler_enabled", True),
             getattr(cfg, "filler_rate", 0.15),
+        )
+        self.imperfection = ImperfectionInjector(
+            getattr(cfg, "imperfection_enabled", False),
+            getattr(cfg, "imperfection_probability", 0.03),
+            getattr(cfg, "imperfection_min_intimacy", 0.7),
         )
         self.typing = TypingController(
             max_segments=getattr(cfg, "typing_max_segments", 3),
@@ -37,8 +48,10 @@ class ExpressionPipeline:
         if not text or not self.cfg.enabled:
             return text
         try:
-            out = self.fragmenter.apply(text, ctx)
+            out = self.fuzzer.apply(text, ctx)
+            out = self.fragmenter.apply(out, ctx)
             out = self.filler.apply(out, ctx)
+            out = self.imperfection.apply(out, ctx)
             return out
         except Exception:  # noqa: BLE001 - EVL 失败绝不能影响回复
             return text

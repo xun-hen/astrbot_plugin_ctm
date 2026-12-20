@@ -321,12 +321,18 @@ class IntentConfig:
         rules_enabled: 规则层开关。
         inject: 是否注入 `[本轮意图分析]`。
         confidence_threshold: 低于它视为不明确（只给澄清建议，不切人格）。
+        model_mode: off / parallel；parallel=规则未命中/低置信时并行调模型。
+        provider_id: 意图模型 ID；空=沿用会话模型。
+        timeout_seconds: 模型调用超时（秒）；超时回退规则。
     """
 
     enabled: bool = True
     rules_enabled: bool = True
     inject: bool = True
     confidence_threshold: float = 0.5
+    model_mode: str = "parallel"
+    provider_id: str = ""
+    timeout_seconds: float = 3.0
 
 
 @dataclass(frozen=True)
@@ -337,8 +343,13 @@ class EvlConfig:
         enabled: 总开关。预览版默认开启。
         min_sentence_length: 触发分句的最短句长（字）。
         max_fragments: 单句最多切成几段。
+        fuzzer_enabled: 是否启用时间/数量模糊。
+        fuzzer_probability: 模糊触发概率（0–1）。
         filler_enabled: 是否启用句尾语气词（comfort/serious 模式始终不用）。
         filler_rate: 语气词触发概率（0–1）。
+        imperfection_enabled: 受控不完美开关（默认关）。
+        imperfection_probability: 不完美触发概率。
+        imperfection_min_intimacy: 触发所需最低亲密度。
         typing_enabled: 是否把回复按句分成多条消息发送（预览默认开启）。
         typing_max_segments: 单条回复最多拆成几条。
         typing_min_chars: 合并短句的最小段长（字）。
@@ -349,8 +360,13 @@ class EvlConfig:
     enabled: bool = True
     min_sentence_length: int = 24
     max_fragments: int = 3
+    fuzzer_enabled: bool = True
+    fuzzer_probability: float = 0.35
     filler_enabled: bool = True
     filler_rate: float = 0.15
+    imperfection_enabled: bool = False
+    imperfection_probability: float = 0.03
+    imperfection_min_intimacy: float = 0.7
     typing_enabled: bool = True
     typing_max_segments: int = 3
     typing_min_chars: int = 16
@@ -592,6 +608,15 @@ def _load_intent(raw: dict[str, Any]) -> IntentConfig:
             0.0,
             1.0,
         ),
+        model_mode=(
+            _str(raw, "model_mode", defaults.model_mode)
+            if _str(raw, "model_mode", defaults.model_mode) in ("off", "parallel")
+            else defaults.model_mode
+        ),
+        provider_id=_str(raw, "provider_id", defaults.provider_id),
+        timeout_seconds=_float(
+            raw, "timeout_seconds", defaults.timeout_seconds, 1.0, 30.0
+        ),
     )
 
 
@@ -604,8 +629,29 @@ def _load_evl(raw: dict[str, Any]) -> EvlConfig:
             raw, "min_sentence_length", defaults.min_sentence_length, 8, 200
         ),
         max_fragments=_int(raw, "max_fragments", defaults.max_fragments, 1, 8),
+        fuzzer_enabled=_bool(raw, "fuzzer_enabled", defaults.fuzzer_enabled),
+        fuzzer_probability=_float(
+            raw, "fuzzer_probability", defaults.fuzzer_probability, 0.0, 1.0
+        ),
         filler_enabled=_bool(raw, "filler_enabled", defaults.filler_enabled),
         filler_rate=_float(raw, "filler_rate", defaults.filler_rate, 0.0, 1.0),
+        imperfection_enabled=_bool(
+            raw, "imperfection_enabled", defaults.imperfection_enabled
+        ),
+        imperfection_probability=_float(
+            raw,
+            "imperfection_probability",
+            defaults.imperfection_probability,
+            0.0,
+            1.0,
+        ),
+        imperfection_min_intimacy=_float(
+            raw,
+            "imperfection_min_intimacy",
+            defaults.imperfection_min_intimacy,
+            0.0,
+            1.0,
+        ),
         typing_enabled=_bool(raw, "typing_enabled", defaults.typing_enabled),
         typing_max_segments=_int(
             raw, "typing_max_segments", defaults.typing_max_segments, 1, 8
