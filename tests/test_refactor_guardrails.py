@@ -46,13 +46,14 @@ class HeuristicGuardrailTest(unittest.TestCase):
             )
 
         for case in cases:
-            result = heuristic(
-                case["msg"],
-                state(case["summary"], case["idle_seconds"]),
-                now=now,
-                recent=case["recent"],
-            )
-            self.assertEqual(result.__dict__, case["result"], case["msg"])
+            with self.subTest(case=case["msg"], summary=case["summary"]):
+                result = heuristic(
+                    case["msg"],
+                    state(case["summary"], case["idle_seconds"]),
+                    now=now,
+                    recent=case["recent"],
+                )
+                self.assertEqual(result.__dict__, case["result"], case["msg"])
 
 
 class MigrationGuardrailTest(unittest.TestCase):
