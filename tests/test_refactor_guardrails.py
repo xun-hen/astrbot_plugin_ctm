@@ -1,0 +1,59 @@
+"""重构护栏：配置默认值与 schema 叶子键快照（阶段 0）。
+
+只锁定对外可观察的配置结果；允许内部实现任意重排，只要快照不变。
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import json
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT.parent))
+
+from astrbot_plugin_ctm.config import load_config  # noqa: E402
+
+FIXTURES = Path(__file__).parent / "fixtures" / "refactor"
+
+
+class ConfigGuardrailTest(unittest.TestCase):
+    def test_default_config_snapshot(self) -> None:
+        cfg = load_config({})
+        actual = json.loads(
+            json.dumps(dataclasses.asdict(cfg), default=list, sort_keys=True)
+        )
+        expected = json.loads(
+            (FIXTURES / "config_defaults.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(actual, expected)
+
+    def test_schema_leaf_keys_snapshot(self) -> None:
+        schema = json.loads(
+            (ROOT / "_conf_schema.json").read_text(encoding="utf-8")
+        )
+        keys: list[str] = []
+
+        def walk(items: dict, prefix: str) -> None:
+            for key, meta in items.items():
+                path = f"{prefix}{key}"
+                if meta.get("type") == "object" and isinstance(
+                    meta.get("items"), dict
+                ):
+                    walk(meta["items"], path + ".")
+                else:
+                    keys.append(path)
+
+        for group, meta in schema.items():
+            if isinstance(meta.get("items"), dict):
+                walk(meta["items"], group + ".")
+        expected = json.loads(
+            (FIXTURES / "schema_keys.json").read_text(encoding="utf-8")
+        )
+        self.assertEqual(sorted(keys), expected)
+
+
+if __name__ == "__main__":
+    unittest.main()
