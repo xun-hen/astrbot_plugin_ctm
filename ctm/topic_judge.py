@@ -17,6 +17,7 @@ from typing import Any, Awaitable, Callable
 
 from .perception import is_media_placeholder
 from .intent.llm_judge import COMBINED_INTENT_APPENDIX
+from .model_io import call_text_chat, extract_json_object
 
 VERDICT_CONTINUE = "continue"
 VERDICT_NEW_TOPIC = "new_topic"
@@ -395,19 +396,8 @@ def build_user_prompt(
 
 
 def extract_json(text: str) -> dict[str, Any] | None:
-    """从模型输出里抠出第一个 JSON 对象。"""
-    if not text:
-        return None
-    start = text.find("{")
-    end = text.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        data = json.loads(text[start : end + 1])
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
-
+    """从模型输出里抠出第一个 JSON 对象（兼容旧调用名）。"""
+    return extract_json_object(text)
 
 def parse_verdict(text: str, fallback: HeuristicResult) -> Verdict | None:
     """把模型输出解析成 Verdict。"""
@@ -614,36 +604,25 @@ class TopicJudge:
             last_assistant if self.include_assistant_reply else "",
             _idle_minutes(state),
         )
-        try:
-            response = await asyncio.wait_for(
-                provider.text_chat(
-                    system_prompt=(
-                        CLASSIFIER_SYSTEM_PROMPT
-                        + (COMBINED_INTENT_APPENDIX if with_intent else "")
-                    ),
-                    contexts=[
-                        {
-                            "role": "user",
-                            "content": (
-                                prompt
-                                + (
-                                    "\n同时在同一 JSON 里输出 intent 字段。"
-                                    if with_intent
-                                    else ""
-                                )
-                            ),
-                        }
-                    ],
-                    request_max_retries=1,
-                ),
-                timeout=max(1.0, self.timeout_seconds),
-            )
-        except Exception:  # noqa: BLE001 - 判定失败绝不影响回复
-            return combine(fallback, None)
-        llm = parse_verdict(
-            getattr(response, "completion_text", "") or "",
-            fallback,
+        text = await call_text_chat(
+            provider,
+            system_prompt=(
+                CLASSIFIER_SYSTEM_PROMPT
+                + (COMBINED_INTENT_APPENDIX if with_intent else "")
+            ),
+            prompt=(
+                prompt
+                + (
+                    "\n同时在同一 JSON 里输出 intent 字段。"
+                    if with_intent
+                    else ""
+                )
+            ),
+            timeout_seconds=self.timeout_seconds,
         )
+        if text is None:
+            return combine(fallback, None)
+        llm = parse_verdict(text, fallback)
         return apply_threshold(combine(fallback, llm), self.min_new_confidence)
 
     def _allow_check(self, session_id: str) -> bool:
