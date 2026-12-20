@@ -17,7 +17,8 @@
 
 - 纯标准库：`Ran 436 tests ... OK (skipped=37)`（18.3s）
 - AstrBot 4.26.5 本地运行时（`PYTHONPATH` 指向 `astrbot_plugin_ctm` 与 AstrBot `backend/app`）：`Ran 436 tests ... OK`（29.2s，0 skipped）
-- 真机 AstrBot 4.30 手动验收：待维护者按测试文档执行（本分支未部署到真机，避免覆盖 preview.25 文档提交）
+- 真机 AstrBot 4.30.3：已部署本分支临时测试包并跑全量——`Ran 436 tests ... OK`（180.969s）；reload 成功，`/health` 表 17、自检通过；`/auth/status` 保留账户 `xunhen`；登录页 HTTP 200（28,142B）
+- 真机手动 UI 点测（登录/注册/后台/退出、典型消息/EVL 分段发送）仍需维护者在面板确认后再进 R8
 - 旧库迁移夹具：v5 schema + 样例 sessions/topics → `Store.init()` → `user_version=6`、数据保留、新表存在
 - 延迟基线（`python tests/bench_refactor.py`，2000 ops）：
   - load_config(default)：0.12 ms/op
