@@ -97,6 +97,8 @@ class TopicConfig:
     judge_sim_new_topic: float = 0.2
     judge_time_gap_minutes: int = 45
     judge_min_message_length: int = 2
+    #: 可对话内容最小长度（去空白/标点后）；短于它的短句不生成话题标题。
+    min_conversational_chars: int = 2
     judge_short_message_length: int = 25
     judge_history_turns: int = 3
     judge_include_assistant_reply: bool = True
@@ -222,6 +224,165 @@ class ObservabilityConfig:
 
 
 @dataclass(frozen=True)
+class CharacterConfig:
+    """角色状态层配置（对应 schema.character，v0.9.0 起，默认开启）。
+
+    Attributes:
+        enabled: 是否启用角色状态层。
+        inject: 是否把「角色此刻」段注入 Prompt。
+        energy_decay_per_hour: 清醒时段每小时精力衰减（v0.9.0-preview.3 起调慢到 0.02）。
+        energy_sleep_recover_per_hour: 睡眠时段每小时精力恢复。
+        mood_baseline: 心情回归基线。
+        mood_regress_per_hour: 每小时向基线回归速度。
+        sleep_start: 大致睡眠时段开始（HH:MM）。
+        sleep_end: 大致睡眠时段结束（HH:MM）。
+        sleep_fuzz_minutes: 作息浮动缓冲（分钟）；前后各缓冲一段，边界按半速恢复，
+            不要求精确入睡/起床。
+        late_night_energy_penalty: 深夜每轮额外扣的精力。
+        max_inject_chars: 注入段最大字符数。
+        timezone: 计算时段用的时区（来自 basic.timezone，不是独立面板键）。
+    """
+
+    enabled: bool = True
+    inject: bool = True
+    energy_decay_per_hour: float = 0.02
+    energy_sleep_recover_per_hour: float = 0.18
+    mood_baseline: float = 0.55
+    mood_regress_per_hour: float = 0.05
+    sleep_start: str = "23:30"
+    sleep_end: str = "07:00"
+    sleep_fuzz_minutes: int = 60
+    late_night_energy_penalty: float = 0.02
+    max_inject_chars: int = 60
+    timezone: str = "Asia/Shanghai"
+
+
+@dataclass(frozen=True)
+class ProactiveConfig:
+    """主动行为钩子配置（对应 schema.proactive，v0.9.0 起，默认开启）。
+
+    Attributes:
+        enabled: 是否启用主动行为。
+        self_send: 无宿主插件接管时由 CTM 自己发送。
+        quiet_hours: 静音时段（HH:MM-HH:MM，可跨天）。
+        quiet_fuzz_minutes: 静音边界缓冲（分钟）；前后各放宽一段，适配不固定作息。
+        min_silence_hours: 用户沉默多久才考虑主动。
+        min_interval_hours: 两次主动的最小间隔。
+        daily_cap: 每个会话每日主动上限。
+        tension_threshold: 张力候选阈值。
+        energy_floor: 精力低于它不主动。
+        confidence_threshold: 候选置信度门槛。
+        sources: 启用的候选源（promise/tension/follow_up）。
+        polish_provider_id: 可选润色模型；空=不润色。
+        callback_plugins: 允许接管的宿主插件名；空=任意注册了钩子的插件。
+        scan_interval_minutes: 后台扫描间隔（分钟）。
+        allowed_platforms: 允许主动投递的平台名（空=全部）；用于避免串通道。
+        timezone: 计算静音时段与每日上限用的时区（来自 basic.timezone）。
+    """
+
+    enabled: bool = True
+    self_send: bool = True
+    quiet_hours: str = "23:00-08:00"
+    quiet_fuzz_minutes: int = 30
+    min_silence_hours: int = 8
+    min_interval_hours: int = 24
+    daily_cap: int = 1
+    tension_threshold: float = 0.6
+    energy_floor: float = 0.3
+    confidence_threshold: float = 0.6
+    sources: tuple[str, ...] = ("promise", "tension")
+    polish_provider_id: str = ""
+    callback_plugins: tuple[str, ...] = ()
+    scan_interval_minutes: int = 10
+    allowed_platforms: tuple[str, ...] = ()
+    timezone: str = "Asia/Shanghai"
+
+
+@dataclass(frozen=True)
+class ExpressionConfig:
+    """表达编排钩子配置（对应 schema.expression，v0.9.0-preview.3 起，默认开启）。
+
+    只输出「表达意图」（是否分段、是否软化、表情意图），不内置任何 TTS/表情包渲染；
+    宿主插件可注册 `on_ctm_expression(expression, decision)` 接管实际表达。
+
+    Attributes:
+        enabled: 是否启用表达编排（关闭时 TurnDecision.expression 为 None）。
+    """
+
+    enabled: bool = True
+
+
+@dataclass(frozen=True)
+class IntentConfig:
+    """意图推理配置；当前只启用规则层（模型层后续再接）。
+
+    Attributes:
+        enabled: 总开关；关闭后不推理、不注入。
+        rules_enabled: 规则层开关。
+        inject: 是否注入 `[本轮意图分析]`。
+        confidence_threshold: 低于它视为不明确（只给澄清建议，不切人格）。
+        model_mode: off / parallel；parallel=规则未命中/低置信时并行调模型。
+        provider_id: 意图模型 ID；空=沿用会话模型。
+        timeout_seconds: 模型调用超时（秒）；超时回退规则。
+        persona_router: 是否用意图驱动人格路由。
+        persona_shadow: 影子模式（只计算建议，不实际切换）。
+        min_residence_turns: 人格切换最小驻留轮数。
+        relation_nudge: 是否用意图关系信号微调亲密度/张力。
+    """
+
+    enabled: bool = True
+    rules_enabled: bool = True
+    inject: bool = True
+    confidence_threshold: float = 0.5
+    model_mode: str = "parallel"
+    provider_id: str = ""
+    timeout_seconds: float = 3.0
+    persona_router: bool = True
+    persona_shadow: bool = False
+    min_residence_turns: int = 2
+    relation_nudge: bool = True
+
+
+@dataclass(frozen=True)
+class EvlConfig:
+    """表达变异层（EVL）配置；v0.9.0-preview.18 起只做分句。
+
+    Attributes:
+        enabled: 总开关。预览版默认开启。
+        min_sentence_length: 触发分句的最短句长（字）。
+        max_fragments: 单句最多切成几段。
+        fuzzer_enabled: 是否启用时间/数量模糊。
+        fuzzer_probability: 模糊触发概率（0–1）。
+        filler_enabled: 是否启用句尾语气词（comfort/serious 模式始终不用）。
+        filler_rate: 语气词触发概率（0–1）。
+        imperfection_enabled: 受控不完美开关（默认关）。
+        imperfection_probability: 不完美触发概率。
+        imperfection_min_intimacy: 触发所需最低亲密度。
+        typing_enabled: 是否把回复按句分成多条消息发送（预览默认开启）。
+        typing_max_segments: 单条回复最多拆成几条。
+        typing_min_chars: 合并短句的最小段长（字）。
+        typing_max_chars: 单条消息的最大长度（字）；超过会优先在空格处切。
+        typing_delay_ms: 段与段之间的发送间隔（毫秒）。
+    """
+
+    enabled: bool = True
+    min_sentence_length: int = 24
+    max_fragments: int = 3
+    fuzzer_enabled: bool = True
+    fuzzer_probability: float = 0.35
+    filler_enabled: bool = True
+    filler_rate: float = 0.15
+    imperfection_enabled: bool = False
+    imperfection_probability: float = 0.03
+    imperfection_min_intimacy: float = 0.7
+    typing_enabled: bool = True
+    typing_max_segments: int = 3
+    typing_min_chars: int = 16
+    typing_max_chars: int = 40
+    typing_delay_ms: int = 600
+
+
+@dataclass(frozen=True)
 class Config:
     """插件配置总根（对应 `_conf_schema.json` 的根对象）。
 
@@ -238,6 +399,9 @@ class Config:
         adapter: 适配器配置。
         injection: 注入配置。
         observability: 可观测性配置。
+        character: 角色状态层配置（默认开启）。
+        proactive: 主动行为钩子配置（默认开启）。
+        expression: 表达编排钩子配置（默认开启）。
     """
 
     enabled: bool = True
@@ -250,6 +414,11 @@ class Config:
     injection: InjectionConfig = field(default_factory=InjectionConfig)
     observability: ObservabilityConfig = field(default_factory=ObservabilityConfig)
     longterm: LongTermConfig = field(default_factory=LongTermConfig)
+    character: CharacterConfig = field(default_factory=CharacterConfig)
+    proactive: ProactiveConfig = field(default_factory=ProactiveConfig)
+    expression: ExpressionConfig = field(default_factory=ExpressionConfig)
+    evl: EvlConfig = field(default_factory=EvlConfig)
+    intent: IntentConfig = field(default_factory=IntentConfig)
 
 
 def _group(raw: dict[str, Any], name: str) -> dict[str, Any]:
@@ -316,6 +485,214 @@ def _normalize_weights(weights: Weights) -> Weights:
     )
 
 
+def _load_character(raw: dict[str, Any], timezone: str) -> CharacterConfig:
+    """解析 `character` 分组；缺键/非法值回退默认。"""
+    defaults = CharacterConfig()
+    return CharacterConfig(
+        enabled=_bool(raw, "enabled", defaults.enabled),
+        inject=_bool(raw, "inject", defaults.inject),
+        energy_decay_per_hour=_float(
+            raw,
+            "energy_decay_per_hour",
+            defaults.energy_decay_per_hour,
+            0.0,
+            1.0,
+        ),
+        energy_sleep_recover_per_hour=_float(
+            raw,
+            "energy_sleep_recover_per_hour",
+            defaults.energy_sleep_recover_per_hour,
+            0.0,
+            1.0,
+        ),
+        mood_baseline=_float(
+            raw, "mood_baseline", defaults.mood_baseline, 0.0, 1.0
+        ),
+        mood_regress_per_hour=_float(
+            raw,
+            "mood_regress_per_hour",
+            defaults.mood_regress_per_hour,
+            0.0,
+            2.0,
+        ),
+        sleep_start=_str(raw, "sleep_start", defaults.sleep_start),
+        sleep_end=_str(raw, "sleep_end", defaults.sleep_end),
+        sleep_fuzz_minutes=_int(
+            raw, "sleep_fuzz_minutes", defaults.sleep_fuzz_minutes, 0, 240
+        ),
+        late_night_energy_penalty=_float(
+            raw,
+            "late_night_energy_penalty",
+            defaults.late_night_energy_penalty,
+            0.0,
+            0.5,
+        ),
+        max_inject_chars=_int(
+            raw, "max_inject_chars", defaults.max_inject_chars, 10, 500
+        ),
+        timezone=timezone,
+    )
+
+
+#: 主动行为的候选源白名单；未知值忽略。
+PROACTIVE_SOURCES = ("promise", "tension", "follow_up")
+
+
+def _load_proactive(raw: dict[str, Any], timezone: str) -> ProactiveConfig:
+    """解析 `proactive` 分组；缺键/非法值回退默认。"""
+    defaults = ProactiveConfig()
+    sources = tuple(
+        item
+        for item in _str_list(raw, "sources", defaults.sources)
+        if item in PROACTIVE_SOURCES
+    )
+    return ProactiveConfig(
+        enabled=_bool(raw, "enabled", defaults.enabled),
+        self_send=_bool(raw, "self_send", defaults.self_send),
+        quiet_hours=_str(raw, "quiet_hours", defaults.quiet_hours),
+        quiet_fuzz_minutes=_int(
+            raw, "quiet_fuzz_minutes", defaults.quiet_fuzz_minutes, 0, 240
+        ),
+        min_silence_hours=_int(
+            raw, "min_silence_hours", defaults.min_silence_hours, 0, 168
+        ),
+        min_interval_hours=_int(
+            raw, "min_interval_hours", defaults.min_interval_hours, 0, 720
+        ),
+        daily_cap=_int(raw, "daily_cap", defaults.daily_cap, 0, 10),
+        tension_threshold=_float(
+            raw,
+            "tension_threshold",
+            defaults.tension_threshold,
+            0.0,
+            1.0,
+        ),
+        energy_floor=_float(
+            raw, "energy_floor", defaults.energy_floor, 0.0, 1.0
+        ),
+        confidence_threshold=_float(
+            raw,
+            "confidence_threshold",
+            defaults.confidence_threshold,
+            0.0,
+            1.0,
+        ),
+        sources=sources or defaults.sources,
+        polish_provider_id=_str(
+            raw, "polish_provider_id", defaults.polish_provider_id
+        ),
+        callback_plugins=_str_list(
+            raw, "callback_plugins", defaults.callback_plugins
+        ),
+        scan_interval_minutes=_int(
+            raw, "scan_interval_minutes", defaults.scan_interval_minutes, 1, 1440
+        ),
+        allowed_platforms=_str_list(
+            raw, "allowed_platforms", defaults.allowed_platforms
+        ),
+        timezone=timezone,
+    )
+
+
+def _load_expression(raw: dict[str, Any]) -> ExpressionConfig:
+    """解析 `expression` 分组；缺键/非法值回退默认。"""
+    defaults = ExpressionConfig()
+    return ExpressionConfig(
+        enabled=_bool(raw, "enabled", defaults.enabled),
+    )
+
+
+def _load_intent(raw: dict[str, Any]) -> IntentConfig:
+    """解析 `intent` 分组；缺键/非法值回退默认。"""
+    defaults = IntentConfig()
+    return IntentConfig(
+        enabled=_bool(raw, "enabled", defaults.enabled),
+        rules_enabled=_bool(raw, "rules_enabled", defaults.rules_enabled),
+        inject=_bool(raw, "inject", defaults.inject),
+        confidence_threshold=_float(
+            raw,
+            "confidence_threshold",
+            defaults.confidence_threshold,
+            0.0,
+            1.0,
+        ),
+        model_mode=(
+            _str(raw, "model_mode", defaults.model_mode)
+            if _str(raw, "model_mode", defaults.model_mode)
+            in ("off", "parallel", "merged")
+            else defaults.model_mode
+        ),
+        provider_id=_str(raw, "provider_id", defaults.provider_id),
+        timeout_seconds=_float(
+            raw, "timeout_seconds", defaults.timeout_seconds, 1.0, 30.0
+        ),
+        persona_router=_bool(
+            raw, "persona_router", defaults.persona_router
+        ),
+        persona_shadow=_bool(
+            raw, "persona_shadow", defaults.persona_shadow
+        ),
+        min_residence_turns=_int(
+            raw,
+            "min_residence_turns",
+            defaults.min_residence_turns,
+            1,
+            10,
+        ),
+        relation_nudge=_bool(
+            raw, "relation_nudge", defaults.relation_nudge
+        ),
+    )
+
+
+def _load_evl(raw: dict[str, Any]) -> EvlConfig:
+    """解析 `evl` 分组；缺键/非法值回退默认。"""
+    defaults = EvlConfig()
+    return EvlConfig(
+        enabled=_bool(raw, "enabled", defaults.enabled),
+        min_sentence_length=_int(
+            raw, "min_sentence_length", defaults.min_sentence_length, 8, 200
+        ),
+        max_fragments=_int(raw, "max_fragments", defaults.max_fragments, 1, 8),
+        fuzzer_enabled=_bool(raw, "fuzzer_enabled", defaults.fuzzer_enabled),
+        fuzzer_probability=_float(
+            raw, "fuzzer_probability", defaults.fuzzer_probability, 0.0, 1.0
+        ),
+        filler_enabled=_bool(raw, "filler_enabled", defaults.filler_enabled),
+        filler_rate=_float(raw, "filler_rate", defaults.filler_rate, 0.0, 1.0),
+        imperfection_enabled=_bool(
+            raw, "imperfection_enabled", defaults.imperfection_enabled
+        ),
+        imperfection_probability=_float(
+            raw,
+            "imperfection_probability",
+            defaults.imperfection_probability,
+            0.0,
+            1.0,
+        ),
+        imperfection_min_intimacy=_float(
+            raw,
+            "imperfection_min_intimacy",
+            defaults.imperfection_min_intimacy,
+            0.0,
+            1.0,
+        ),
+        typing_enabled=_bool(raw, "typing_enabled", defaults.typing_enabled),
+        typing_max_segments=_int(
+            raw, "typing_max_segments", defaults.typing_max_segments, 1, 8
+        ),
+        typing_min_chars=_int(
+            raw, "typing_min_chars", defaults.typing_min_chars, 4, 200
+        ),
+        typing_max_chars=_int(
+            raw, "typing_max_chars", defaults.typing_max_chars, 8, 500
+        ),
+        typing_delay_ms=_int(
+            raw, "typing_delay_ms", defaults.typing_delay_ms, 0, 5000
+        ),
+    )
+
+
 def load_config(raw: dict[str, Any] | None) -> Config:
     """把 AstrBot 传入的原始配置解析成 `Config`。
 
@@ -343,6 +720,8 @@ def load_config(raw: dict[str, Any] | None) -> Config:
     adapter_raw = _group(raw, "adapter")
     injection_raw = _group(raw, "injection")
     observability_raw = _group(raw, "observability")
+    evl_raw = _group(raw, "evl")
+    intent_raw = _group(raw, "intent")
 
     defaults = Config()
     strategy = _str(topic_raw, "auto_switch_strategy", STRATEGY_SOFT)
@@ -366,10 +745,12 @@ def load_config(raw: dict[str, Any] | None) -> Config:
     ):
         backend = BACKEND_SQLITE
 
+    tz_name = _str(basic, "timezone", defaults.timezone) or defaults.timezone
+
     cfg = Config(
         enabled=_bool(basic, "enabled", defaults.enabled),
         db_path=_str(basic, "db_path", defaults.db_path) or defaults.db_path,
-        timezone=_str(basic, "timezone", defaults.timezone) or defaults.timezone,
+        timezone=tz_name,
         topic=TopicConfig(
             auto_switch_enabled=_bool(
                 topic_raw, "auto_switch_enabled", defaults.topic.auto_switch_enabled
@@ -512,6 +893,13 @@ def load_config(raw: dict[str, Any] | None) -> Config:
                 defaults.topic.judge_min_message_length,
                 1,
                 100,
+            ),
+            min_conversational_chars=_int(
+                topic_raw,
+                "min_conversational_chars",
+                defaults.topic.min_conversational_chars,
+                1,
+                20,
             ),
             judge_short_message_length=_int(
                 topic_raw,
@@ -666,6 +1054,11 @@ def load_config(raw: dict[str, Any] | None) -> Config:
             ),
         ),
         longterm=LongTermConfig.from_dict(_group(raw, "longterm")),
+        character=_load_character(_group(raw, "character"), tz_name),
+        proactive=_load_proactive(_group(raw, "proactive"), tz_name),
+        expression=_load_expression(_group(raw, "expression")),
+        evl=_load_evl(evl_raw),
+        intent=_load_intent(intent_raw),
     )
     # 仅当两项都还是旧默认值时自动升级到 30/15；面板里改过任一项就不动。
     new_defaults = TopicConfig()

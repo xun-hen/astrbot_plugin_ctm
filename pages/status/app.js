@@ -36,6 +36,9 @@ const el = {
   memoryRows: $("memory-rows"),
   memoryEmpty: $("memory-empty"),
   health: $("health"),
+  strategySummary: $("strategy-summary"),
+  strategyRows: $("strategy-rows"),
+  strategyEmpty: $("strategy-empty"),
   scSummary: $("selfcheck-summary"),
   scBanner: $("selfcheck-banner"),
   scList: $("selfcheck-list"),
@@ -286,6 +289,55 @@ function renderMemories(data) {
   toggleEmpty(el.memoryEmpty, items.length > 0);
 }
 
+function renderStrategies(data, relation) {
+  const sources = data.sources || {};
+  const verdicts = data.verdicts || {};
+  const buckets = data.similarity_buckets || [];
+  const audit = data.override_audit || [];
+  const series = (relation && relation.items) || [];
+  const latest = series.length ? series[series.length - 1] : null;
+  const sourceText = Object.entries(sources)
+    .map(([key, value]) => `${key}:${value}`)
+    .join(" / ") || "无";
+  const verdictText = Object.entries(verdicts)
+    .map(([key, value]) => `${key}:${value}`)
+    .join(" / ") || "无";
+  const bucketText = buckets
+    .map((bucket) => `${bucket.label} ${bucket.count}`)
+    .join(" / ") || "无";
+  fillDefinitionList(el.strategySummary, [
+    ["决策样本", int(data.total)],
+    ["判定来源", sourceText],
+    ["判定结论", verdictText],
+    ["相似度分桶", bucketText],
+    [
+      "关系张力",
+      latest
+        ? `${Number(latest.tension).toFixed(2)}（亲密度 ${Number(latest.intimacy).toFixed(2)}，${fmtTime(latest.at)}）`
+        : "暂无",
+    ],
+    ["覆盖审计", audit.length ? `${audit.length} 条` : "无"],
+  ]);
+  clear(el.strategyRows);
+  for (const row of data.recent || []) {
+    const tr = document.createElement("tr");
+    const expr = row.expression
+      ? `${row.expression.emoji_intent || "无表情"}${row.expression.soften ? " / 软化" : ""}${row.expression.segment ? " / 分段" : ""}`
+      : "–";
+    tr.append(
+      cell(fmtTime(row.at)),
+      cell(shortSession(row.session)),
+      cell(row.action || "–"),
+      cell(`${row.verdict || "–"}（${row.persona || "–"}）`),
+      cell(row.source || "–"),
+      cell(String(row.similarity ?? "–")),
+      cell(row.reason || expr, "wrap")
+    );
+    el.strategyRows.appendChild(tr);
+  }
+  toggleEmpty(el.strategyEmpty, (data.recent || []).length > 0);
+}
+
 async function writeAction(name, body, okText) {
   try {
     await apiPost(name, body);
@@ -328,18 +380,22 @@ async function loadAll() {
     return;
   }
   try {
-    const [overview, turns, topics, memories, health] = await Promise.all([
-      apiGet("overview"),
-      apiGet("turns", { limit: LIMIT }),
-      apiGet("topics", { limit: LIMIT }),
-      apiGet("memories", { limit: LIMIT }),
-      apiGet("health"),
-    ]);
+    const [overview, turns, topics, memories, health, strategies, relation] =
+      await Promise.all([
+        apiGet("overview"),
+        apiGet("turns", { limit: LIMIT }),
+        apiGet("topics", { limit: LIMIT }),
+        apiGet("memories", { limit: LIMIT }),
+        apiGet("health"),
+        apiGet("strategies"),
+        apiGet("relation", { limit: 60 }),
+      ]);
     renderOverview(overview);
     renderTurns(turns.items || []);
     renderTopics(topics.items || []);
     renderMemories(memories);
     renderHealth(health);
+    renderStrategies(strategies, relation);
     clearFatal();
     el.live.textContent = `已更新 ${new Date().toLocaleTimeString("zh-CN", { hour12: false })}`;
   } catch (error) {

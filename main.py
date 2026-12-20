@@ -15,9 +15,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import hashlib
 import json
 import time
 from collections import deque
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +31,18 @@ from astrbot.api.star import Context, Star
 from astrbot.core.agent.message import TextPart
 
 from .config import PLUGIN_NAME, Config, load_config
-from .ctm import bindings, modes
+from .ctm import bindings, capabilities, modes, registry
+from .ctm import character as character_mod
+from .ctm import expression as expression_mod
+from .ctm.evl import ExpressionContext, ExpressionPipeline
+from .ctm.intent import render as render_intent
+from .ctm.intent import IntentJudge
+from .ctm.intent import analyze as analyze_intent
+from .ctm.intent import fuse as fuse_intent
+from .ctm.intent import parse_intent
+from .ctm.intent.persona_router import PersonaRouter
+from .ctm.auth import AuthService
+from .ctm.overrides import JudgeOverride
 from .ctm.adaptive import AdaptiveConfig, AdaptiveDebounce
 from .ctm.aggregation import Aggregator
 from .ctm.archiver import ArchiveJob, Archiver
@@ -42,10 +56,12 @@ from .ctm.longterm.store import LongTermStore
 from .ctm.memory_store import MemoryStore
 from .ctm.observability import Diag, LogCode, configure, log_event
 from .ctm.perception import (
+    NON_CONVERSATIONAL_SKIP,
     Perception,
     component_types,
     with_media_placeholder,
 )
+from .ctm.proactive import ProactiveManager
 from .ctm.relationship import RelationshipManager
 from .ctm.store import Store
 from .ctm.topic_judge import TopicJudge
@@ -55,6 +71,10 @@ MESSAGE_PRIORITY = 1000
 DECISION_EXTRA = "ctm_decision"
 #: 本轮长期记忆注入的统计，随下一轮 decision_json 落库（召回可观测）。
 LT_RECALL_EXTRA = "ctm_lt_recall"
+#: 本轮角色状态快照（M1），由 `_decision_payload` 合并进 decision_json。
+CHARACTER_EXTRA = "ctm_character"
+#: 本轮表达意图（M3），通过 event extra 暴露给宿主插件。
+EXPRESSION_EXTRA = "ctm_expression"
 
 #: 当前活跃实例。**只给页面 API 用**（重载后路由还指着旧对象，会看到陈旧状态）。
 #: 注意：handler 仍然是类方法，不依赖这个指针（v0.4.0 的坑）。
@@ -77,6 +97,9 @@ SUMMARY_SYSTEM_PROMPT = """你是对话归档员。把给定的对话片段压�
 4. 某段没有内容就写「无」。
 
 只输出摘要正文，不要解释你在做什么。"""
+#: 主动消息的可选润色：只改语气，不许新增事实（ROADMAP §6.4）。
+PROACTIVE_POLISH_PROMPT = """你是陪伴型助手。把给定的一句主动问候改写得自然、口语化、有温度，
+保留原有事实与意图，不要新增任何信息，不要提问以外的新话题，只输出这一句话（不超过 40 字）。"""
 
 
 class CtmPlugin(Star):
@@ -102,10 +125,19 @@ class CtmPlugin(Star):
         configure(self._emit_log)
 
         self.store = Store(self._resolve_db_path())
+        # M4 一次性判定纠正：读写 plugin_meta，take() 原子消费。
+        self.judge_override = JudgeOverride(self.store)
+        # 登录页：本地账户注册/登录（服务端 SQLite，跨设备可用）。
+        self.auth_service = AuthService(self.store)
         self.perception = Perception(self.cfg.topic)
+        # M6：最近一条消息反映出的平台能力（页面/接口诊断用，不参与平台分支）。
+        self.last_capabilities: capabilities.PlatformCapabilities | None = None
         self.topic_sm = TopicStateMachine(self.store, self.cfg.topic)
         self.memory = MemoryStore(self.store, self.cfg.memory)
         self.relationship = RelationshipManager(self.store, self.cfg.relationship)
+        self.evl = ExpressionPipeline(self.cfg.evl)
+        #: 当前会话临时关闭 EVL（`/ctm expression off`）。
+        self._evl_disabled: set[str] = set()
         self.builder = InjectionBuilder(self.cfg)
         self.cognition = Cognition(self.cfg, self.builder, self.topic_sm)
         self.commands = CtmCommands(self)
@@ -174,6 +206,19 @@ class CtmPlugin(Star):
                 short_message_length=self.cfg.topic.judge_short_message_length,
                 min_new_confidence=self.cfg.topic.judge_min_confidence,
             )
+        self.intent_judge: IntentJudge | None = None
+        if self.cfg.intent.enabled and self.cfg.intent.model_mode != "off":
+            self.intent_judge = IntentJudge(
+                provider_getter=self._get_intent_provider,
+                provider_id=self.cfg.intent.provider_id,
+                timeout_seconds=self.cfg.intent.timeout_seconds,
+            )
+        self.persona_router = PersonaRouter(
+            getattr(self.cfg.intent, "min_residence_turns", 2)
+        )
+        # M2 主动行为：实例在 initialize() 里才装配（需要长期记忆 store）。
+        self._proactive: ProactiveManager | None = None
+        self._proactive_task: asyncio.Task | None = None
         logger.info(f"[{PLUGIN_NAME}] 实例已构造 | 数据目录={self.data_dir}")
 
     # ------------------------------------------------------------------ handler 接线
@@ -211,6 +256,16 @@ class CtmPlugin(Star):
             raise
         except Exception as exc:  # noqa: BLE001
             logger.exception(f"[{PLUGIN_NAME}] 归档投递异常（已兜住）：{exc}")
+
+    @filter.on_decorating_result()
+    async def ctm_on_decorating_result(self, event: AstrMessageEvent) -> None:
+        """发送前：把长回复拆成短段逐条发送（可关闭）。"""
+        try:
+            await self.on_decorating_result(event)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            logger.exception(f"[{PLUGIN_NAME}] 分段发送异常（已兜住）：{exc}")
 
     @filter.command("ctm")
     async def ctm_command(self, event: AstrMessageEvent):
@@ -385,6 +440,8 @@ class CtmPlugin(Star):
                 logger.warning(f"[{PLUGIN_NAME}] 长期记忆初始化失败：{exc}")
                 self.lt = None
         self._started = True
+        if self.cfg.proactive.enabled:
+            self._start_proactive()
         try:
             from .ctm.web_api import register_page_api
 
@@ -411,6 +468,13 @@ class CtmPlugin(Star):
             self.aggregation.close()
         except Exception:  # noqa: BLE001
             pass
+        if self._proactive_task is not None:
+            self._proactive_task.cancel()
+            with contextlib.suppress(
+                asyncio.CancelledError, asyncio.TimeoutError, Exception
+            ):
+                await asyncio.wait_for(self._proactive_task, 3.0)
+            self._proactive_task = None
         await self._await_bounded("archiver.stop", self.archiver.stop(3.0), 6.0)
         if self.lt is not None:
             await self._await_bounded("longterm.close", self.lt.close(), 3.0)
@@ -446,12 +510,127 @@ class CtmPlugin(Star):
 
     def _backfill_dirty_titles(self) -> int:
         """一次性回填历史脏标题（归档早于标题回填修复的话题）。幂等、便宜。"""
-        from .ctm.archiver import backfill_dirty_titles
+        from .ctm.archiver import backfill_dirty_titles, sanitize_topic_titles
 
         updated = backfill_dirty_titles(self.store)
         if updated:
             logger.info(f"[{PLUGIN_NAME}] 已回填 {updated} 条历史脏标题")
+        sanitized = sanitize_topic_titles(self.store)
+        if sanitized:
+            logger.info(f"[{PLUGIN_NAME}] 已净化 {sanitized} 条非对话话题标题")
         return updated
+
+    def _intent_rule(self, text: str) -> Any:
+        """规则层意图；关闭/异常返回 None。"""
+        cfg = getattr(self.cfg, "intent", None)
+        if cfg is None or not cfg.enabled or not cfg.rules_enabled:
+            return None
+        try:
+            return analyze_intent(text)
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[{PLUGIN_NAME}] 意图规则失败：{exc}")
+            return None
+
+    async def _intent_model(
+        self,
+        text: str,
+        *,
+        session_id: str,
+        recent: list[str] | None,
+        last_assistant: str,
+    ) -> Any:
+        """模型层意图；关闭/异常返回 None。"""
+        cfg = getattr(self.cfg, "intent", None)
+        if (
+            cfg is None
+            or not cfg.enabled
+            or cfg.model_mode == "off"
+            or self.intent_judge is None
+            or not session_id
+        ):
+            return None
+        try:
+            return await self.intent_judge.judge(
+                session_id=session_id,
+                message=text,
+                recent=recent,
+                last_assistant=last_assistant,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[{PLUGIN_NAME}] 意图模型失败，回退规则：{exc}")
+            return None
+
+    def _intent_payload(self, rule: Any, model: Any) -> dict[str, Any] | None:
+        """融合规则/模型并做置信度门槛；返回可序列化 dict 或 None。"""
+        cfg = getattr(self.cfg, "intent", None)
+        if cfg is None or not cfg.enabled:
+            return None
+        if rule is not None and rule.confidence >= 0.85:
+            fused = rule
+        else:
+            fused = fuse_intent(rule, model)
+        if fused is None:
+            return None
+        if cfg.confidence_threshold and fused.confidence < cfg.confidence_threshold:
+            return None
+        try:
+            return fused.to_dict()
+        except Exception:  # noqa: BLE001
+            return None
+
+    async def _intent_for(
+        self,
+        text: str,
+        *,
+        session_id: str = "",
+        recent: list[str] | None = None,
+        last_assistant: str = "",
+    ) -> dict[str, Any] | None:
+        """规则优先；规则未命中/低置信时并行模型，再融合；失败返回 None。"""
+        rule = self._intent_rule(text)
+        if rule is not None and rule.confidence >= 0.85:
+            return self._intent_payload(rule, None)
+        model = await self._intent_model(
+            text,
+            session_id=session_id,
+            recent=recent,
+            last_assistant=last_assistant,
+        )
+        return self._intent_payload(rule, model)
+
+    def _apply_persona_route(
+        self, session_id: str, decision: Any, intent_payload: Any
+    ) -> Any:
+        """P3：意图驱动人格路由（带最小驻留；可影子模式）。"""
+        cfg = getattr(self.cfg, "intent", None)
+        if (
+            cfg is None
+            or not cfg.enabled
+            or not getattr(cfg, "persona_router", True)
+            or not getattr(decision, "intent", None)
+        ):
+            return decision
+        try:
+            route = self.persona_router.route(
+                session_id,
+                decision.persona_mode,
+                decision.intent,
+                shadow=bool(getattr(cfg, "persona_shadow", False)),
+            )
+            if route.suggested is not None:
+                logger.debug(
+                    "[%s] persona route: %s -> %s (%s)%s",
+                    PLUGIN_NAME,
+                    decision.persona_mode.value,
+                    route.mode.value,
+                    route.reason,
+                    " [shadow]" if getattr(cfg, "persona_shadow", False) else "",
+                )
+            if route.mode != decision.persona_mode:
+                return replace(decision, persona_mode=route.mode)
+        except Exception as exc:  # noqa: BLE001 - 路由失败不影响回复
+            logger.warning(f"[{PLUGIN_NAME}] 人格路由失败：{exc}")
+        return decision
 
     # ------------------------------------------------------------------ 消息入口
     async def on_message(self, event: AstrMessageEvent) -> None:
@@ -483,6 +662,10 @@ class CtmPlugin(Star):
             )
             return
         signal = self.perception.extract(event)
+        try:
+            self.last_capabilities = capabilities.detect(event)
+        except Exception:  # noqa: BLE001 - 能力探测失败不影响主链路
+            self.last_capabilities = None
         if signal.is_command:
             self._skip("command", session_id=signal.session_id)
             await self.aggregation.accept(
@@ -490,6 +673,13 @@ class CtmPlugin(Star):
                 key=(signal.session_id, signal.user_id),
                 text=signal.text,
                 is_command=True,
+            )
+            return
+        if signal.non_conversational in NON_CONVERSATIONAL_SKIP:
+            self._skip(
+                "non_conversational",
+                session_id=signal.session_id,
+                non_conversational=signal.non_conversational,
             )
             return
         if not signal.text and not signal.media_count:
@@ -525,6 +715,13 @@ class CtmPlugin(Star):
                 return
             # owner 恢复后事件正文已合并，重新感知一次。
             signal = self.perception.extract(event)
+            if signal.non_conversational in NON_CONVERSATIONAL_SKIP:
+                self._skip(
+                    "non_conversational",
+                    session_id=signal.session_id,
+                    reason=signal.non_conversational,
+                )
+                return
             if not signal.text and not signal.media_count:
                 self._skip(
                     "empty_after_aggregate",
@@ -554,6 +751,28 @@ class CtmPlugin(Star):
         candidates = self.memory.recall_candidates(signal, state)
         old_topic = state.focus()
         verdict = None
+        intent_cfg = getattr(self.cfg, "intent", None)
+        intent_enabled = bool(intent_cfg and intent_cfg.enabled)
+        merged_mode = bool(
+            intent_enabled
+            and intent_cfg.model_mode == "merged"
+            and self.topic_judge is not None
+        )
+        rule_result = self._intent_rule(signal.text) if intent_enabled else None
+        high_rule = bool(
+            rule_result is not None and rule_result.confidence >= 0.85
+        )
+        with_intent = bool(merged_mode and not high_rule)
+        intent_task = None
+        if intent_enabled and not merged_mode:
+            intent_task = asyncio.create_task(
+                self._intent_for(
+                    signal.text,
+                    session_id=session_id,
+                    recent=recent_list,
+                    last_assistant=self._last_assistant.get(session_id, ""),
+                )
+            )
         if self.topic_judge is not None:
             try:
                 verdict = await self.topic_judge.judge(
@@ -562,19 +781,68 @@ class CtmPlugin(Star):
                     state=state,
                     recent=recent_list,
                     last_assistant=self._last_assistant.get(session_id, ""),
+                    with_intent=with_intent,
                 )
             except Exception:  # noqa: BLE001
                 verdict = None
         debug = self.cfg.topic.debug_mode
         switched = False
+        # M4 一次性判定纠正：take() 原子消费，只影响本轮；auto 不会跳过冷却。
+        overridden_action: TopicAction | None = None
+        try:
+            forced = self.judge_override.take(session_id)
+        except Exception as exc:  # noqa: BLE001 - 覆盖失败不影响主链路
+            forced = None
+            log_event(LogCode.OVERRIDE, session_id=session_id, error=str(exc))
+        if forced:
+            try:
+                overridden_action = TopicAction(str(forced))
+            except ValueError:
+                overridden_action = None
+            if overridden_action is not None:
+                log_event(
+                    LogCode.OVERRIDE,
+                    session_id=session_id,
+                    action=overridden_action.value,
+                )
+        intent_payload = None
+        if intent_task is not None:
+            try:
+                intent_payload = await intent_task
+            except Exception:  # noqa: BLE001
+                intent_payload = None
+        elif intent_enabled and merged_mode:
+            model_result = None
+            if not high_rule:
+                raw_intent = (
+                    getattr(verdict, "intent_data", None)
+                    if verdict is not None
+                    else None
+                )
+                if isinstance(raw_intent, dict):
+                    model_result = parse_intent(json.dumps(raw_intent))
+                if model_result is None:
+                    model_result = await self._intent_model(
+                        signal.text,
+                        session_id=session_id,
+                        recent=recent_list,
+                        last_assistant=self._last_assistant.get(session_id, ""),
+                    )
+            intent_payload = self._intent_payload(rule_result, model_result)
         try:
             decision = self.cognition.decide(
-                signal, state, candidates, relationship, verdict=verdict
+                signal,
+                state,
+                candidates,
+                relationship,
+                verdict=verdict,
+                forced_action=overridden_action,
+                intent=intent_payload,
             )
         except Exception as exc:  # noqa: BLE001
             log_event(LogCode.STORE_ERROR, session_id=session_id, error=str(exc))
             return
-        if modes.should_auto_switch(
+        if overridden_action is None and modes.should_auto_switch(
             self.cfg.topic.mode,
             verdict,
             self.cfg.topic.auto_threshold,
@@ -589,7 +857,11 @@ class CtmPlugin(Star):
                 [],
                 relationship,
                 forced_action=TopicAction.CONTINUE,
+                intent=intent_payload,
             )
+        decision = self._apply_persona_route(
+            session_id, decision, intent_payload
+        )
         # 软切与硬切都要归档旧话题：之前硬切把 old_topic_id 置空，导致
         # `auto` 模式是细节丢失最严重的一条路（见诊断报告 3.2）。
         archive_old_topic = None
@@ -609,6 +881,23 @@ class CtmPlugin(Star):
             self._pending_old_topic[session_id] = None
         self._pending_emotion[session_id] = signal.emotion_score
         self._pending_sticky[session_id] = signal.sticky_hit
+        if self.cfg.character.enabled:
+            try:
+                await self._apply_character(event, signal, decision, session_id)
+            except Exception as exc:  # noqa: BLE001 - 角色状态失败不影响回复
+                log_event(
+                    LogCode.STORE_ERROR,
+                    session_id=session_id,
+                    error=f"character:{exc}",
+                )
+        try:
+            decision = await self._apply_expression(event, decision, session_id)
+        except Exception as exc:  # noqa: BLE001 - 表达意图失败不影响回复
+            log_event(
+                LogCode.EXPRESSION,
+                session_id=session_id,
+                error=str(exc),
+            )
         event.set_extra(DECISION_EXTRA, decision)
         self.diag.turns += 1
         self.diag.decisions += 1
@@ -626,6 +915,21 @@ class CtmPlugin(Star):
         self.diag.recall_items += len(decision.recall_items)
         self.diag.dropped_items += len(decision.dropped_items)
         self.diag.injected_tokens += decision.estimated_tokens
+        # 短期召回可观测（2026-12-08 报告问题 3）：与长期召回共用同一套字段口径。
+        if decision.recall_items or decision.dropped_items:
+            log_event(
+                LogCode.RECALL,
+                session_id=session_id,
+                turn_id=decision.turn_id,
+                kept=[
+                    f"{item.memory_id}:{item.memory_type.value}"
+                    for item in decision.recall_items
+                ],
+                scores=[round(item.score, 3) for item in decision.recall_items],
+                usage=[round(item.usage, 3) for item in decision.recall_items],
+                dropped=len(decision.dropped_items),
+                tokens=decision.estimated_tokens,
+            )
         log_event(
             LogCode.DECISION,
             session_id=session_id,
@@ -663,7 +967,13 @@ class CtmPlugin(Star):
         budget = self.cfg.memory.injection_budget_tokens
         used = decision.estimated_tokens if isinstance(decision, TurnDecision) else 0
         remaining = max(0, budget - used) if isinstance(decision, TurnDecision) else budget
-        await self._inject_longterm(event, req, max_tokens=remaining)
+        lt_tokens = await self._inject_longterm(event, req, max_tokens=remaining)
+        remaining = max(0, int(remaining) - int(lt_tokens or 0))
+        # M1 角色状态：预算优先级最低，装不下就整段丢弃（长期记忆先装）。
+        if self.cfg.character.enabled and self.cfg.character.inject:
+            remaining = await self._inject_character(
+                event, req, session_id, remaining
+            )
         if not inject_ctm:
             self._skip(
                 "inject_off",
@@ -711,6 +1021,9 @@ class CtmPlugin(Star):
             self._fallback_reason = "session_off"
             return None
         signal = self.perception.extract(event)
+        if signal.non_conversational in NON_CONVERSATIONAL_SKIP:
+            self._fallback_reason = f"non_conversational:{signal.non_conversational}"
+            return None
         if not signal.text and not signal.media_count:
             self._fallback_reason = "empty_text"
             return None
@@ -726,6 +1039,16 @@ class CtmPlugin(Star):
         relationship = self.relationship.load(session_id)
         recent_items = list(self._recent.get(session_id, ()))
         recent = recent_items[-max(1, self.cfg.topic.judge_history_turns) :]
+        intent_task = None
+        if self.cfg.intent.enabled:
+            intent_task = asyncio.create_task(
+                self._intent_for(
+                    signal.text,
+                    session_id=session_id,
+                    recent=recent,
+                    last_assistant=self._last_assistant.get(session_id, ""),
+                )
+            )
         try:
             verdict = await self.topic_judge.judge(
                 session_id=session_id,
@@ -734,8 +1057,17 @@ class CtmPlugin(Star):
                 recent=recent,
                 last_assistant=self._last_assistant.get(session_id, ""),
             )
+            intent_payload = None
+            if intent_task is not None:
+                try:
+                    intent_payload = await intent_task
+                except Exception:  # noqa: BLE001
+                    intent_payload = None
             decision = self.cognition.decide(
-                signal, state, [], relationship, verdict=verdict
+                signal, state, [], relationship, verdict=verdict, intent=intent_payload
+            )
+            decision = self._apply_persona_route(
+                session_id, decision, intent_payload
             )
         except Exception as exc:  # noqa: BLE001
             self._fallback_reason = f"decide_error:{exc}"
@@ -817,6 +1149,17 @@ class CtmPlugin(Star):
                 req.system_prompt or "",
                 self.cfg.injection.max_prompt_growth_ratio,
             )
+            # 意图段放在裁剪之后追加：它很短（≤150 字）且必须送达主 LLM，
+            # 不能被基于原 Prompt 比例的尾部裁剪吃掉。
+            if (
+                getattr(self.cfg, "intent", None) is not None
+                and self.cfg.intent.enabled
+                and self.cfg.intent.inject
+                and decision.intent
+            ):
+                intent_text = render_intent(decision.intent)
+                if intent_text:
+                    payload = f"{payload}\n\n{intent_text}" if payload else intent_text
         except Exception as exc:  # noqa: BLE001
             self.diag.injection_errors += 1
             log_event(LogCode.INJECTION_ERROR, session_id=session_id, error=str(exc))
@@ -856,6 +1199,76 @@ class CtmPlugin(Star):
                 dropped=len(decision.dropped_items),
             )
 
+    async def on_decorating_result(self, event: AstrMessageEvent) -> None:
+        """发送前钩子：按句拆成 2–3 段逐条发送，避免一次发一大段。
+
+        只处理纯文本的 LLM 结果；平台未实现 ``event.send`` 时直接跳过，
+        保留 AstrBot 默认发送路径。发送失败时尽量不重复整段。
+        """
+        if not self.cfg.enabled:
+            return
+        evl_cfg = getattr(self.cfg, "evl", None)
+        if (
+            evl_cfg is None
+            or not evl_cfg.enabled
+            or not getattr(evl_cfg, "typing_enabled", False)
+        ):
+            return
+        session_id = str(getattr(event, "unified_msg_origin", "") or "")
+        if session_id in self._evl_disabled:
+            return
+        try:
+            result = event.get_result()
+        except Exception:  # noqa: BLE001
+            return
+        if result is None or not getattr(result, "chain", None):
+            return
+        is_llm = getattr(result, "is_llm_result", None)
+        if callable(is_llm) and not is_llm():
+            return
+        # 平台没有覆写 send 时，自己发会静默丢弃；交回默认链路。
+        send_impl = getattr(type(event), "send", None)
+        base_send = getattr(AstrMessageEvent, "send", None)
+        if send_impl is None or send_impl is base_send:
+            return
+        try:
+            from astrbot.api.event import MessageChain
+            from astrbot.api.message_components import Plain
+        except Exception:  # noqa: BLE001
+            return
+        try:
+            chain = list(result.chain)
+            if not chain or not all(isinstance(comp, Plain) for comp in chain):
+                return
+            text = "".join(str(getattr(comp, "text", "")) for comp in chain)
+            segments = self.evl.typing.split(text)
+            if len(segments) <= 1:
+                return
+            delay = max(0, int(getattr(evl_cfg, "typing_delay_ms", 600))) / 1000.0
+            sent = 0
+            for index, segment in enumerate(segments):
+                if index and delay:
+                    await asyncio.sleep(delay)
+                try:
+                    await event.send(MessageChain([Plain(segment)]))
+                    sent += 1
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        f"[{PLUGIN_NAME}] 分段发送失败（第 {index + 1} 段）：{exc}"
+                    )
+                    if sent == 0:
+                        return
+                    event.clear_result()
+                    event.stop_event()
+                    return
+            event.clear_result()
+            event.stop_event()
+            logger.debug(
+                f"[{PLUGIN_NAME}] 分段发送 {len(segments)} 段（session={session_id}）"
+            )
+        except Exception as exc:  # noqa: BLE001 - 异常交回默认链路
+            logger.warning(f"[{PLUGIN_NAME}] 分段发送回退默认链路：{exc}")
+
     async def on_llm_response(
         self, event: AstrMessageEvent, response: LLMResponse
     ) -> None:
@@ -865,10 +1278,48 @@ class CtmPlugin(Star):
         session_id = event.unified_msg_origin
         if self.cfg.topic.debug_mode:
             return
+        decision = event.get_extra(DECISION_EXTRA)
+        # EVL（当前只有分句）：在归档/长期抽取之前改写，记忆与用户所见一致。
+        if (
+            getattr(self.cfg, "evl", None) is not None
+            and self.cfg.evl.enabled
+            and session_id not in self._evl_disabled
+            and str(getattr(response, "role", "assistant")) == "assistant"
+            and not getattr(response, "is_chunk", False)
+        ):
+            try:
+                raw_text = getattr(response, "completion_text", "") or ""
+                if raw_text:
+                    persona_mode = "daily"
+                    intimacy = 0.0
+                    tension = 0.0
+                    if isinstance(decision, TurnDecision):
+                        persona_mode = decision.persona_mode.value
+                        rel = decision.relationship
+                        if rel is not None:
+                            intimacy = float(getattr(rel, "intimacy", 0.0) or 0.0)
+                            tension = float(getattr(rel, "tension", 0.0) or 0.0)
+                    ctx = ExpressionContext(
+                        session_id=session_id,
+                        intimacy=intimacy,
+                        tension=tension,
+                        personality_mode=persona_mode,
+                        raw_text=raw_text,
+                    )
+                    new_text = self.evl.process_text(raw_text, ctx)
+                    if new_text and new_text != raw_text:
+                        response.completion_text = new_text
+                        logger.debug(
+                            "[%s] EVL fragment %d -> %d chars",
+                            PLUGIN_NAME,
+                            len(raw_text),
+                            len(new_text),
+                        )
+            except Exception as exc:  # noqa: BLE001 - EVL 失败不影响回复
+                logger.warning(f"[{PLUGIN_NAME}] EVL 处理失败，保留原文：{exc}")
         response_text = getattr(response, "completion_text", "") or ""
         user_text = event.message_str or ""
         bounded_put(self._last_assistant, session_id, response_text[:500])
-        decision = event.get_extra(DECISION_EXTRA)
         if isinstance(decision, TurnDecision):
             # 摘要要用"切分点之前"的整段对话，所以先取轨迹、后记本轮。
             job = ArchiveJob(
@@ -1119,11 +1570,12 @@ class CtmPlugin(Star):
     # ------------------------------------------------------------------ 长期记忆
     async def _inject_longterm(
         self, event: AstrMessageEvent, req: ProviderRequest, max_tokens: int | None = None
-    ) -> None:
-        """召回长期记忆并作为临时内容块注入。"""
+    ) -> int:
+        """召回长期记忆并作为临时内容块注入；返回占用的 token 数。"""
         if self.lt is None:
-            return
+            return 0
         group_id = str(event.get_group_id() or "")
+        query = (req.prompt or event.message_str or "").strip()
         try:
             text = await self.lt.recall(
                 session_id=event.unified_msg_origin,
@@ -1131,15 +1583,42 @@ class CtmPlugin(Star):
                 sender_id=event.get_sender_id(),
                 group_id=group_id,
                 is_group=bool(group_id),
-                query=(req.prompt or event.message_str or "").strip(),
+                query=query,
                 max_tokens=max_tokens,
             )
         except Exception:  # noqa: BLE001
-            return
+            return 0
+        # 2026-12-08 报告问题 3：召回必须可观测——命中数、注入条目 id/分数/usage、
+        # 是否被预算裁剪、query 哈希（不落原文）全部进一条结构化日志。
+        detail = getattr(self.lt, "last_recall", None) or {}
         if not text:
-            return
+            try:
+                log_event(
+                    LogCode.LONGTERM_RECALL,
+                    session_id=event.unified_msg_origin,
+                    hits=int(detail.get("hits") or 0),
+                    injected=0,
+                    cut=int(detail.get("cut") or 0),
+                    query_sha=hashlib.sha1(
+                        query.encode("utf-8", "ignore")
+                    ).hexdigest()[:8],
+                )
+            except Exception:  # noqa: BLE001
+                pass
+            return 0
+        stats = {
+            "chars": len(text),
+            "tokens": max(1, len(text) // 4),
+            "hits": int(detail.get("hits") or 0),
+            "injected": int(detail.get("injected") or 0),
+            "ids": list(detail.get("ids") or []),
+            "scores": list(detail.get("scores") or []),
+            "usage": list(detail.get("usage") or []),
+            "cut": int(detail.get("cut") or 0),
+            "explored": bool(detail.get("explored")),
+            "query_sha": hashlib.sha1(query.encode("utf-8", "ignore")).hexdigest()[:8],
+        }
         try:
-            stats = {"chars": len(text), "tokens": max(1, len(text) // 4)}
             event.set_extra(LT_RECALL_EXTRA, stats)
             self.diag.mark("lt_recall")
             self.diag.lt_recalls += 1
@@ -1149,6 +1628,14 @@ class CtmPlugin(Star):
                 session_id=event.unified_msg_origin,
                 chars=stats["chars"],
                 tokens=stats["tokens"],
+                hits=stats["hits"],
+                injected=stats["injected"],
+                ids=stats["ids"],
+                scores=stats["scores"],
+                usage=stats["usage"],
+                cut=stats["cut"],
+                explored=stats["explored"],
+                query_sha=stats["query_sha"],
             )
         except Exception:  # noqa: BLE001 - 统计失败不影响注入
             pass
@@ -1159,6 +1646,376 @@ class CtmPlugin(Star):
                 "longterm_injection_unsupported",
                 session_id=event.unified_msg_origin,
             )
+            return 0
+        return int(stats["tokens"])
+
+    # ------------------------------------------------------------------ 角色状态（M1）
+    async def _persona_key_for(self, session_id: str) -> str:
+        """`persona_key = persona_id or 'default'`（ROADMAP D2）。"""
+        try:
+            persona_id = await self._current_persona_id(session_id)
+        except Exception:  # noqa: BLE001 - 拿不到 persona 就按 default
+            persona_id = None
+        return str(persona_id or "").strip() or "default"
+
+    def _load_character_state(
+        self, persona_key: str
+    ) -> character_mod.CharacterState | None:
+        """从库读取角色状态；缺失/异常返回 None。"""
+        try:
+            row = self.store.load_character(persona_key)
+        except Exception:  # noqa: BLE001
+            return None
+        if not row:
+            return None
+        extra_raw = row.get("extra")
+        extra: dict[str, float] = {}
+        if isinstance(extra_raw, dict):
+            for key, value in extra_raw.items():
+                if isinstance(value, (int, float)):
+                    extra[str(key)] = float(value)
+        return character_mod.CharacterState(
+            persona_key=persona_key,
+            energy=float(row.get("energy", character_mod.DEFAULT_ENERGY)),
+            mood=float(row.get("mood", 0.55)),
+            updated_at=float(row.get("updated_at") or 0.0),
+            reasons=tuple(
+                str(item) for item in (row.get("reasons") or []) if str(item)
+            ),
+            extra=extra,
+        )
+
+    def _save_character_state(self, state: character_mod.CharacterState) -> None:
+        """写回角色状态；失败只记日志（下一轮会重算）。"""
+        try:
+            self.store.save_character(
+                state.persona_key,
+                energy=state.energy,
+                mood=state.mood,
+                updated_at=state.updated_at,
+                reasons=state.reasons,
+                extra=state.extra,
+            )
+        except Exception as exc:  # noqa: BLE001
+            log_event(LogCode.STORE_ERROR, error=f"character_save:{exc}")
+
+    async def _apply_character(
+        self,
+        event: AstrMessageEvent,
+        signal: Any,
+        decision: TurnDecision,
+        session_id: str,
+    ) -> None:
+        """一轮结束后推进角色状态，并把快照挂到事件上供 decision_json 落库。"""
+        cfg = self.cfg.character
+        now = time.time()
+        persona_key = await self._persona_key_for(session_id)
+        state = self._load_character_state(persona_key)
+        if state is None:
+            state = character_mod.initial(persona_key, now, cfg)
+        state = character_mod.advance(state, now, cfg)
+        state = character_mod.apply_turn(state, signal, decision, cfg, now=now)
+        self._save_character_state(state)
+        snapshot = state.to_dict()
+        snapshot["time_context"] = character_mod.time_context(now, now, cfg)
+        try:
+            event.set_extra(CHARACTER_EXTRA, snapshot)
+        except Exception:  # noqa: BLE001
+            pass
+        self.diag.mark("character")
+        log_event(
+            LogCode.CHARACTER,
+            session_id=session_id,
+            persona=persona_key,
+            energy=round(state.energy, 3),
+            mood=round(state.mood, 3),
+        )
+
+    async def _inject_character(
+        self,
+        event: AstrMessageEvent,
+        req: ProviderRequest,
+        session_id: str,
+        remaining: int,
+    ) -> int:
+        """注入「角色此刻」段；预算不足时整段丢弃（不报错），返回剩余预算。"""
+        cfg = self.cfg.character
+        now = time.time()
+        persona_key = await self._persona_key_for(session_id)
+        state = self._load_character_state(persona_key)
+        if state is None:
+            state = character_mod.initial(persona_key, now, cfg)
+        state = character_mod.advance(state, now, cfg)
+        text = character_mod.format_segment(
+            state,
+            now,
+            cfg,
+            last_interaction_at=self.store.session_last_active(session_id),
+        )
+        cost = character_mod.segment_tokens(text)
+        if cost > int(remaining):
+            self._skip(
+                "character_budget",
+                session_id=session_id,
+                tokens=cost,
+                remaining=int(remaining),
+            )
+            return int(remaining)
+        if not self._attach_temp_part(req, text, session_id, "character"):
+            return int(remaining)
+        self._save_character_state(state)
+        self.diag.mark("character_inject")
+        return int(remaining) - cost
+
+    # ------------------------------------------------------------------ 表达编排（M3）
+    async def _apply_expression(
+        self,
+        event: AstrMessageEvent,
+        decision: TurnDecision,
+        session_id: str,
+    ) -> TurnDecision:
+        """推导本轮表达意图并挂到决策与事件上（M3）。
+
+        `expression.enabled=false` 时原样返回：不写 extra、不调回调，
+        `TurnDecision.expression` 保持 None（`to_dict()` 不出现该字段）。
+        """
+        if not self.cfg.expression.enabled:
+            return decision
+        state = None
+        try:
+            snapshot = event.get_extra(CHARACTER_EXTRA)
+        except Exception:  # noqa: BLE001
+            snapshot = None
+        if isinstance(snapshot, dict):
+            energy_value = snapshot.get("energy")
+            mood_value = snapshot.get("mood")
+            state = character_mod.CharacterState(
+                persona_key=str(snapshot.get("persona_key") or "default"),
+                energy=(
+                    character_mod.DEFAULT_ENERGY
+                    if energy_value is None
+                    else float(energy_value)
+                ),
+                mood=0.55 if mood_value is None else float(mood_value),
+                updated_at=float(snapshot.get("updated_at") or 0.0),
+                reasons=tuple(
+                    str(item) for item in (snapshot.get("reasons") or [])
+                ),
+            )
+        expression = expression_mod.derive_expression(
+            decision.persona_mode, state
+        )
+        # M5：宿主注册的表达微调器（异常已在 registry 内隔离）。
+        expression = registry.apply_expression_modifiers(
+            expression,
+            {
+                "persona_mode": getattr(decision.persona_mode, "value", decision.persona_mode),
+                "character": state,
+            },
+        )
+        decision = replace(decision, expression=expression)
+        try:
+            event.set_extra(EXPRESSION_EXTRA, expression)
+        except Exception:  # noqa: BLE001
+            pass
+        self.diag.mark("expression")
+        await self._dispatch_expression(expression, decision)
+        return decision
+
+    async def _dispatch_expression(
+        self, expression: dict[str, Any], decision: TurnDecision
+    ) -> None:
+        """把表达意图交给宿主插件（`on_ctm_expression(expression, decision)`）。
+
+        单个宿主异常只记 WARN，不影响其它宿主与主链路。
+        """
+        try:
+            from astrbot.core.star.star import star_map
+        except Exception:  # noqa: BLE001 - 老框架没有宿主钩子就跳过
+            return
+        for meta in list(star_map.values()):
+            star = getattr(meta, "star_cls", None)
+            if star is None or star is self:
+                continue
+            if not getattr(meta, "activated", True):
+                continue
+            handler = getattr(star, "on_ctm_expression", None)
+            if not callable(handler):
+                continue
+            name = str(getattr(meta, "name", "") or "")
+            try:
+                result = handler(expression, decision)
+                if asyncio.iscoroutine(result):
+                    await result
+            except Exception as exc:  # noqa: BLE001
+                log_event(
+                    LogCode.EXPRESSION,
+                    session_id=decision.session_id,
+                    plugin=name,
+                    error=str(exc),
+                )
+
+    # ------------------------------------------------------------------ 主动行为（M2）
+    def _start_proactive(self) -> None:
+        """装配 M2 管理器并起后台扫描；任何失败只 WARN，不影响主插件。"""
+        try:
+            cfg = self.cfg.proactive
+            self._proactive = ProactiveManager(
+                self.store,
+                self._lt_store,
+                cfg,
+                sender=self._send_proactive,
+                host_dispatch=self._dispatch_proactive,
+                persona_getter=self._persona_key_for,
+                character_getter=self._character_for_gate,
+                polish=self._polish_proactive,
+                log=self._proactive_log,
+            )
+            self._proactive_task = asyncio.create_task(self._proactive_loop())
+            logger.info(
+                f"[{PLUGIN_NAME}] 主动行为已启用：来源={list(cfg.sources)}，"
+                f"扫描间隔={cfg.scan_interval_minutes}min，"
+                f"自发送={'on' if cfg.self_send else 'off'}"
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[{PLUGIN_NAME}] 主动行为启动失败：{exc}")
+            self._proactive = None
+
+    async def _proactive_loop(self) -> None:
+        """后台扫描：只做只读候选 + 闸门，真正发送走注入的 sender。"""
+        interval = max(60.0, self.cfg.proactive.scan_interval_minutes * 60.0)
+        while self._started and self._proactive is not None:
+            try:
+                await asyncio.sleep(interval)
+            except asyncio.CancelledError:
+                raise
+            if not self._started or self._proactive is None:
+                return
+            try:
+                summary = await self._proactive.run_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - 单轮失败继续下一轮
+                logger.warning(f"[{PLUGIN_NAME}] 主动行为扫描失败：{exc}")
+                continue
+            sent = int(summary.get("sent") or 0)
+            acked = int(summary.get("acked") or 0)
+            if sent or acked:
+                self.diag.mark("proactive")
+                log_event(
+                    LogCode.PROACTIVE_SENT,
+                    sent=sent,
+                    acked=acked,
+                    created=int(summary.get("created") or 0),
+                )
+
+    async def _send_proactive(self, session_id: str, text: str) -> bool:
+        """CTM 自发送：只回原会话（`context.send_message`）。
+
+        2026-12-08 报告 4.1：proactive 串到别的通道时，先看这条日志里的
+        `session_id` / `platform` 是不是原会话——发送目标永远只来自意图行，
+        不允许回退到"首个可用通道"。
+        """
+        platform = session_id.split(":", 1)[0] if session_id else ""
+        if not session_id or session_id.count(":") < 1 or not platform:
+            log_event(
+                LogCode.PROACTIVE_SEND,
+                session_id=session_id or "-",
+                platform=platform,
+                error="invalid_session",
+            )
+            return False
+        try:
+            from astrbot.api.event import MessageChain
+            from astrbot.api.message_components import Plain
+
+            ok = bool(
+                await self.context.send_message(
+                    session_id, MessageChain([Plain(text)])
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            log_event(
+                LogCode.PROACTIVE_SEND,
+                session_id=session_id,
+                platform=platform,
+                error=str(exc),
+            )
+            return False
+        if ok:
+            log_event(
+                LogCode.PROACTIVE_SENT,
+                session_id=session_id,
+                platform=platform,
+                chars=len(text),
+            )
+        else:
+            log_event(
+                LogCode.PROACTIVE_SEND,
+                session_id=session_id,
+                platform=platform,
+                error="no_platform",
+            )
+        return ok
+
+    async def _dispatch_proactive(self, intent: Any) -> bool:
+        """把意图交给宿主插件（`on_ctm_proactive_intent`）；异常交给管理器降级。"""
+        allowed = set(self.cfg.proactive.callback_plugins or ())
+        try:
+            from astrbot.core.star.star import star_map
+        except Exception:  # noqa: BLE001 - 老版本/无框架时退回自发送
+            return False
+        for meta in list(star_map.values()):
+            star = getattr(meta, "star_cls", None)
+            if star is None or star is self:
+                continue
+            if not getattr(meta, "activated", True):
+                continue
+            name = str(getattr(meta, "name", "") or "")
+            if allowed and name not in allowed:
+                continue
+            handler = getattr(star, "on_ctm_proactive_intent", None)
+            if not callable(handler):
+                continue
+            result = handler(intent)
+            if asyncio.iscoroutine(result):
+                result = await result
+            if result:
+                return True
+        return False
+
+    def _character_for_gate(self, persona_key: str) -> Any:
+        """主动行为的精力门：读不到状态按满精力处理。"""
+        return self._load_character_state(persona_key)
+
+    async def _polish_proactive(self, session_id: str, text: str) -> str | None:
+        """可选润色：用配置的模型把模板改顺，失败由管理器回退模板。"""
+        provider = await self._resolve_provider(
+            session_id, self.cfg.proactive.polish_provider_id
+        )
+        if provider is None:
+            return None
+        try:
+            response = await asyncio.wait_for(
+                provider.text_chat(
+                    system_prompt=PROACTIVE_POLISH_PROMPT,
+                    contexts=[{"role": "user", "content": text}],
+                    request_max_retries=1,
+                ),
+                timeout=8.0,
+            )
+        except Exception:  # noqa: BLE001 - 润色失败回退模板
+            return None
+        return str(getattr(response, "completion_text", "") or "").strip()
+
+    def _proactive_log(self, code: str, **fields: Any) -> None:
+        """把管理器里的稳定日志码转给统一日志出口。"""
+        session_id = str(fields.pop("session_id", "-"))
+        try:
+            log_code = LogCode(code)
+        except ValueError:
+            log_code = LogCode.PROACTIVE_SEND
+        log_event(log_code, session_id=session_id, **fields)
 
     @staticmethod
     def _decision_payload(decision: TurnDecision, event: AstrMessageEvent) -> dict[str, Any]:
@@ -1174,6 +2031,27 @@ class CtmPlugin(Star):
             stats = None
         if isinstance(stats, dict):
             payload["lt_recall"] = stats
+        try:
+            snapshot = event.get_extra(CHARACTER_EXTRA)
+        except Exception:  # noqa: BLE001
+            snapshot = None
+        if isinstance(snapshot, dict):
+            payload["character"] = snapshot
+        # M4 张力时间序列（/relation）：把本轮关系快照一起落库，
+        # 历史行没有该字段时页面按空点处理。
+        relationship = decision.relationship
+        if relationship is not None:
+            payload["relationship"] = {
+                "intimacy": round(float(relationship.intimacy), 3),
+                "tension": round(float(relationship.tension), 3),
+                "pending": len(
+                    [
+                        item
+                        for item in relationship.pending_promises
+                        if isinstance(item, dict) and not item.get("done")
+                    ]
+                ),
+            }
         return payload
 
     def _observe_longterm(self, event: AstrMessageEvent, response_text: str) -> None:
@@ -1202,6 +2080,12 @@ class CtmPlugin(Star):
         """解析话题判定用的 chat provider。"""
         return await self._resolve_provider(
             session_id, self.cfg.topic.judge_provider_id
+        )
+
+    async def _get_intent_provider(self, session_id: str) -> Any:
+        """解析意图模型用的 chat provider。"""
+        return await self._resolve_provider(
+            session_id, self.cfg.intent.provider_id
         )
 
     async def _resolve_provider(self, session_id: str, provider_id: str = "") -> Any:

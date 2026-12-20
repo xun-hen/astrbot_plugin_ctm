@@ -1,8 +1,8 @@
 # ROADMAP · 陪伴能力增强（v0.9.x）
 
-> 状态：**规划中（未实现）**。本文只定边界、接口与验收，不代表已具备这些功能。
+> 状态：**M0–M6 已实现**（`v0.9.0-preview.17`，schema v6）。
 > 依据：`astrbot_plugin_ctm 功能增强报告`（2026-12-03）+ 真机使用数据 + 现有架构评审。
-> 当前基线：`v0.8.6-preview.3`（217 项单测，schema v2）。
+> 当前基线：`v0.9.0-preview.4`（market `v0.8.6`，schema v4，单测见 `docs/TESTING.md`）。
 
 ---
 
@@ -13,7 +13,8 @@ CTM 是**对话认知层中间件**：在 `on_llm_request` 单点决定「话题
 
 不变项（任何里程碑都不得破坏）：
 
-1. **可选、默认关闭**：每个新模块一个配置组，`enabled=false` 时行为与当前版本逐字节一致。
+1. **可选、可关闭**：每个新模块一个配置组，`enabled=false` 时行为与旧版逐字节一致。
+   > 例外（用户决定，2026-12-09）：v0.9.0-preview.3 起 M1–M3 三组默认开启；关闭后仍与旧版一致。
 2. **零第三方依赖**：只用标准库 + AstrBot 原生能力。
 3. **记忆/关系数据不变**：新表只增不改，`SCHEMA_VERSION` 只递增。
 4. **自检契约**：`/ctm doctor` 的 6 固定项不增不减；新模块只在启用时追加可选检查项。
@@ -67,16 +68,19 @@ CTM 是**对话认知层中间件**：在 `on_llm_request` 单点决定「话题
 | 里程碑 | 内容 | 版本 | 依赖 |
 | --- | --- | --- | --- |
 | M0 | 真机运行时验证归零 | — | 无 |
-| M1 | 角色状态层（P1） | `v0.9.0-preview.1` | M0 |
-| M2 | 主动行为钩子（P1） | `v0.9.0-preview.2` | M1 |
-| M3 | 表达编排钩子（P2） | `v0.9.0-preview.3` | M1 |
-| M4 | 策略可视化（P2，只读 + 一次性纠正） | `v0.9.1-preview.1` | M1–M3 |
-| M5 | 拓展注册机制（P3） | `v0.9.2-preview.1` | M2/M3 稳定 |
-| M6 | 平台兼容性声明（P3） | `v0.9.3` | M4 |
+| M1 | 角色状态层（P1） | `v0.9.0-preview.1` ✅ | M0 |
+| M2 | 主动行为钩子（P1） | `v0.9.0-preview.2` ✅ | M1 |
+| M3 | 表达编排钩子（P2） | `v0.9.0-preview.3` ✅ | M1 |
+| M4 | 策略可视化（P2，只读 + 一次性纠正） | `v0.9.0-preview.4` ✅ | M1–M3 |
+| M5 | 拓展注册机制（P3） | `v0.9.0-preview.17` ✅ | M2/M3 稳定 |
+| M6 | 平台兼容性声明（P3） | `v0.9.0-preview.17` ✅ | M4 |
 
 ---
 
 ## 4. M0 · 真机运行时验证归零
+
+> 状态：**已验收**（2026-12-05，真机 AstrBot 4.29.4 / Python 3.12.4，命令与期望输出见
+> `docs/TESTING.md` §3.5「真机单测」）。
 
 **目标**：在真机上让 20 项「接线层」单测真正执行（`Ran N tests … OK (skipped=0)`）。
 
@@ -90,6 +94,10 @@ CTM 是**对话认知层中间件**：在 `on_llm_request` 单点决定「话题
 ---
 
 ## 5. M1 · 角色状态层
+
+> 状态：**已实现于 `v0.9.0-preview.1`**（默认关闭）。代码：`ctm/character.py`、
+> `ctm/sql/003_character_state.sql`；测试：`tests/test_character.py`、
+> `tests/test_injection_snapshot.py`。
 
 ### 5.1 模块与数据
 
@@ -129,7 +137,7 @@ CREATE TABLE IF NOT EXISTS character_state (
 
 只增表、不改旧表；迁移幂等，旧库启动自动升级。
 
-### 5.3 配置组 `character`（默认关闭）
+### 5.3 配置组 `character`（v0.9.0-preview.3 起默认开启）
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
@@ -139,8 +147,9 @@ CREATE TABLE IF NOT EXISTS character_state (
 | `energy_sleep_recover_per_hour` | `0.18` | 睡眠时段每小时恢复 |
 | `mood_baseline` | `0.55` | 心情回归基线 |
 | `mood_regress_per_hour` | `0.05` | 每小时向基线回归速度 |
-| `sleep_start` | `"23:30"` | 睡眠时段开始 |
-| `sleep_end` | `"07:00"` | 睡眠时段结束 |
+| `sleep_start` | `"23:30"` | 大致睡眠时段开始 |
+| `sleep_end` | `"07:00"` | 大致睡眠时段结束 |
+| `sleep_fuzz_minutes` | `60` | 作息浮动缓冲（分钟） |
 | `late_night_energy_penalty` | `0.02` | 深夜每轮额外扣精力 |
 | `max_inject_chars` | `60` | 注入段最大字符数 |
 
@@ -174,6 +183,9 @@ CREATE TABLE IF NOT EXISTS character_state (
 ---
 
 ## 6. M2 · 主动行为钩子
+
+> 状态：**已实现于 `v0.9.0-preview.2`**（默认关闭）。代码：`ctm/proactive.py`、
+> `ctm/sql/004_proactive.sql`；测试：`tests/test_proactive.py`。
 
 ### 6.1 数据结构
 
@@ -224,13 +236,14 @@ class ProactiveIntent:
 4. 发送失败 → `WARN_PROACTIVE_SEND`，最多重试 1 次，随后 `skipped`；
 5. 页面 `GET /ctm/intents`、`POST /ctm/intents/ack`（仅管理员）。
 
-### 6.6 配置组 `proactive`（默认关闭）
+### 6.6 配置组 `proactive`（v0.9.0-preview.3 起默认开启）
 
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `enabled` | `false` | 总开关 |
 | `self_send` | `true` | 无宿主时的投递方式 |
 | `quiet_hours` | `"23:00-08:00"` | 静音时段 |
+| `quiet_fuzz_minutes` | `30` | 静音边界缓冲（分钟） |
 | `min_silence_hours` | `8` | 用户沉默多久才考虑主动 |
 | `min_interval_hours` | `24` | 两次主动的最小间隔 |
 | `daily_cap` | `1` | 每日上限 |
@@ -254,16 +267,22 @@ class ProactiveIntent:
 
 ## 7. M3 · 表达编排钩子
 
+> 状态：**已实现于 `v0.9.0-preview.3`**（默认开启，可关闭）。代码：`ctm/expression.py`；
+> 测试：`tests/test_expression.py`。
+
 - `TurnDecision` 增加 `expression: dict | None`：`{segment: bool, soften: bool, emoji_intent: str, reason: str}`；
 - 由 `persona_mode` + 角色状态推导（例：comfort → 软化；playful → 允许表情意图）；
 - 通过 `event.set_extra("ctm_expression", …)` 暴露，可选回调 `on_ctm_expression`；
-- 配置组 `expression.enabled=false`；关闭时字段为 `None`；
+- 配置组 `expression`；关闭时字段为 `None`（v0.9.0-preview.3 起默认开启）；
 - **不内置 TTS/表情包渲染**，只输出意图；
 - 测试：人格模式映射、关闭时 `to_dict()` 无该字段。
 
 ---
 
 ## 8. M4 · 策略可视化（只读 + 一次性纠正）
+
+> 状态：**已实现于 `v0.9.0-preview.4`**。代码：`ctm/strategies.py`、`ctm/overrides.py`；
+> 测试：`tests/test_strategies.py`；页面「同行空间」新增「策略」分区。
 
 只读接口：
 
@@ -286,6 +305,8 @@ class ProactiveIntent:
 
 ## 9. M5 · 拓展注册机制（P3）
 
+> 状态：**已实现**（`v0.9.0-preview.17`，`ctm/registry.py`，契约见 `docs/EXTENDING.md`）。
+
 - `ctm/registry.py`：`register_candidate_source(fn)`、`register_expression_modifier(fn)`、`unregister_all()`；
 - 纯函数契约，异常吞噬并记 WARN，单个拓展失败不影响主链路；
 - 未注册时行为与 M2/M3 默认关闭一致；
@@ -294,6 +315,8 @@ class ProactiveIntent:
 ---
 
 ## 10. M6 · 平台兼容性声明（P3）
+
+> 状态：**已实现**（`v0.9.0-preview.17`，`ctm/capabilities.py` + `GET /capabilities`，矩阵见 `docs/PLATFORMS.md`）。
 
 - 在 `aiocqhttp`（已实测）、`qq_official`、`telegram` 上验证四类消息：纯文本 / 图片 / 引用 / 文件；
 - 记录 `media_count`、聚合行为、主动发送能力差异；
@@ -337,11 +360,11 @@ class ProactiveIntent:
 ## 14. 附：版本节奏
 
 ```
-v0.8.6-preview.3   当前（媒体窗口 + 尾部防抖）
-v0.9.0-preview.1   M1 角色状态层
-v0.9.0-preview.2   M2 主动行为钩子
-v0.9.0-preview.3   M3 表达编排钩子
-v0.9.1-preview.1   M4 策略可视化（只读 + 一次性纠正）
+v0.8.6             当前市场版
+v0.9.0-preview.1   M1 角色状态层 ✅
+v0.9.0-preview.2   M2 主动行为钩子 ✅
+v0.9.0-preview.3   M3 表达编排钩子 ✅
+v0.9.0-preview.4   M4 策略可视化（只读 + 一次性纠正）✅
 v0.9.2-preview.1   M5 拓展注册
 v0.9.3             M6 平台兼容性 + 转正式候选
 ```

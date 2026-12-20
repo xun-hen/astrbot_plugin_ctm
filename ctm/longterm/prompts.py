@@ -10,8 +10,14 @@ Rules:
    appointments, decisions and group rules. Skip small talk and one-off questions.
 2. Never extract secrets: passwords, API keys, tokens, bank cards, ID numbers.
 3. `content` is one self-contained statement (<= 80 chars) in the user's language.
-4. Use `slot_key` only for stable attributes that may be corrected later
-   (name, birthday, city, job). Otherwise use an empty string.
+4. `slot_key` is a stable identity for an attribute that can be corrected later.
+   ALWAYS set it when the memory describes a replaceable single value: name,
+   birthday, city, job, school, address, phone, model, version (e.g.
+   `plugin_version`), a configuration value (e.g. `aggregation_debounce`),
+   server or port. Use a short English snake_case key and reuse the SAME key for
+   the same attribute; do not invent a new key per value. Use "" only for
+   one-off events, narrative facts and group rules.
+   Example: "插件版本已升到 0.9.0-preview.3" -> slot_key "plugin_version".
 5. `importance` (0-1) = how much it changes future replies.
    `confidence` (0-1) = how certain the evidence is. Inferences are low confidence.
 6. Return at most {max_candidates} items. If nothing is worth remembering, return [].

@@ -165,6 +165,53 @@ class TopicJudgeLLMTest(unittest.IsolatedAsyncioTestCase):
         verdict = await self._judge(provider, "那这样做可以吗")
         self.assertFalse(verdict.is_new_topic)
 
+    async def test_merged_call_returns_intent(self) -> None:
+        import json
+
+        payload = json.dumps(
+            {
+                "verdict": "new_topic",
+                "confidence": 0.95,
+                "reason": "独立的事",
+                "intent": {
+                    "dialogue_acts": ["complain"],
+                    "emotion": {
+                        "valence": -0.5,
+                        "arousal": 0.6,
+                        "target": "assistant",
+                    },
+                    "response_hint": "先接情绪",
+                    "confidence": 0.8,
+                },
+            }
+        )
+
+        class CaptureProvider(FakeProvider):
+            def __init__(self, payload: str) -> None:
+                super().__init__(payload)
+                self.kwargs = {}
+
+            async def text_chat(self, **kwargs):
+                self.kwargs = kwargs
+                return await super().text_chat(**kwargs)
+
+        async def get_provider(_session_id):
+            return provider
+
+        provider = CaptureProvider(payload)
+        judge = TopicJudge(provider_getter=get_provider, min_new_confidence=0.6)
+        verdict = await judge.judge(
+            session_id="s1",
+            message="那这样做可以吗",
+            state=make_state("电路板设计"),
+            with_intent=True,
+        )
+        self.assertTrue(verdict.is_new_topic)
+        self.assertIsInstance(verdict.intent_data, dict)
+        self.assertEqual(verdict.intent_data["dialogue_acts"], ["complain"])
+        self.assertIn("附加任务：意图分析", provider.kwargs["system_prompt"])
+        self.assertIn("intent 字段", provider.kwargs["contexts"][0]["content"])
+
     async def test_llm_not_called_for_clear_continue(self) -> None:
         provider = FakeProvider('{"verdict":"new_topic","confidence":0.99}')
         verdict = await self._judge(provider, "电路板设计")

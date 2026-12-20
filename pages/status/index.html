@@ -80,6 +80,18 @@
     </div>
 
     <section class="panel">
+      <h2>策略 <span class="muted">只读；一次性纠正走 POST /judge/override</span></h2>
+      <dl class="config" id="strategy-summary"></dl>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>时间</th><th>会话</th><th>动作</th><th>判定</th><th>来源</th><th>相似度</th><th>原因</th></tr></thead>
+          <tbody id="strategy-rows"></tbody>
+        </table>
+      </div>
+      <p class="empty" id="strategy-empty">暂无策略数据</p>
+    </section>
+
+    <section class="panel">
       <h2>最近长期记忆 <span class="muted">含正文，仅管理员可见</span></h2>
       <div class="table-wrap">
         <table>

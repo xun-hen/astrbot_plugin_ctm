@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,7 @@ from .bindings import describe as describe_binding
 from .bounded import bounded_add
 from .injection import InjectionBuilder
 from .observability import LogCode, log_event
+from . import character as character_mod
 
 USAGE = """CTM 管理命令：
 /ctm status              当前会话话题栈、关系状态、预算
@@ -23,6 +25,10 @@ USAGE = """CTM 管理命令：
 /ctm longterm delete <id> 删除长期记忆
 /ctm stale list           列出疑似过期的配置/版本类事实
 /ctm stale mark <id前缀>  把一条过期事实标为 stale（不再注入）
+/ctm character           查看本会话 persona 的角色状态（M1）
+/ctm intents [n]         查看最近的主动意图（M2）
+/ctm expression off|on|status  本会话临时关闭/开启分句（EVL）
+/ctm reset-auth confirm  删除本地账户与会话（忘记密码时用，危险）
 /ctm switch hard         显式硬切换（等价 /new，仅非紧急场景）
 /ctm export              导出本会话 JSON
 /ctm replay <turn_id>    回放某轮决策与注入内容
@@ -67,6 +73,14 @@ class CtmCommands:
             return await self.longterm(event, args)
         if command == "stale":
             return await self.stale(event, args)
+        if command == "character":
+            return await self.character(event, args)
+        if command == "intents":
+            return await self.intents(event, args)
+        if command == "expression":
+            return await self.expression(event, args)
+        if command == "reset-auth":
+            return await self.reset_auth(event, args)
         if command == "switch":
             return await self.switch_hard(event, args)
         if command == "export":
@@ -281,6 +295,99 @@ class CtmCommands:
                     return "已标为 stale（不再注入）。" if marked else "该记忆不在你的作用域。"
             return "未找到该记忆。"
         return "用法：/ctm stale list|mark <id前缀>"
+
+    async def expression(self, event: Any, args: list[str]) -> str:
+        """`/ctm expression off|on|status`：本会话临时关闭/开启 EVL 分句。"""
+        plugin = self._plugin
+        session_id = str(getattr(event, "unified_msg_origin", ""))
+        action = (args[0] if args else "status").lower()
+        disabled = getattr(plugin, "_evl_disabled", None)
+        if disabled is None:
+            disabled = set()
+            plugin._evl_disabled = disabled
+        if action == "off":
+            bounded_add(disabled, session_id)
+            return "本会话已关闭表达变异（分句），回复将保持原始文本。"
+        if action == "on":
+            disabled.discard(session_id)
+            return "本会话已开启表达变异（分句）。"
+        if action == "status":
+            enabled = bool(getattr(plugin.cfg, "evl", None) and plugin.cfg.evl.enabled)
+            return (
+                f"表达变异（分句）：全局{'开' if enabled else '关'}，"
+                f"本会话{'已关闭' if session_id in disabled else '开启'}"
+            )
+        return "用法：/ctm expression off|on|status"
+
+    async def character(self, event: Any, args: list[str]) -> str:
+        """`/ctm character`：查看本会话 persona 的角色状态与最近演进原因（M1）。"""
+        plugin = self._plugin
+        cfg = plugin.cfg.character
+        if not cfg.enabled:
+            return "角色状态未启用（character.enabled=false）。"
+        session_id = str(getattr(event, "unified_msg_origin", ""))
+        persona_key = await plugin._persona_key_for(session_id)  # noqa: SLF001
+        now = time.time()
+        state = plugin._load_character_state(persona_key)  # noqa: SLF001
+        if state is None:
+            state = character_mod.initial(persona_key, now, cfg)
+        state = character_mod.advance(state, now, cfg)
+        context = character_mod.time_context(
+            now, plugin.store.session_last_active(session_id), cfg
+        )
+        reasons = "；".join(state.reasons) or "（无）"
+        return "\n".join(
+            [
+                f"角色状态：persona={persona_key}",
+                f"精力 {state.energy:.2f}（{character_mod.energy_level(state.energy)}）"
+                f"  心情 {state.mood:.2f}（{character_mod.mood_level(state.mood)}）",
+                f"时段：{context}",
+                f"最近演进：{reasons}",
+                f"注入：{'开' if cfg.inject else '关'}"
+                f"（≤{cfg.max_inject_chars} 字）"
+                f"  大致睡眠 {cfg.sleep_start}-{cfg.sleep_end}"
+                f"（±{cfg.sleep_fuzz_minutes} 分钟）",
+            ]
+        )
+
+    async def intents(self, event: Any, args: list[str]) -> str:
+        """`/ctm intents`：查看最近的主动意图与投递状态（M2）。"""
+        plugin = self._plugin
+        if getattr(plugin, "_proactive", None) is None:
+            return "主动行为未启用（proactive.enabled=false）。"
+        limit = _int_arg(args, 10)
+        rows = plugin.store.list_proactive_intents(limit=limit)
+        if not rows:
+            return "（没有主动意图记录）"
+        return "\n".join(
+            f"{row['id'][:8]} [{row['status']}] {row['kind']} "
+            f"{str(row['content_hint'])[:40]}"
+            for row in rows
+        )
+
+    async def reset_auth(self, event: Any, args: list[str]) -> str:
+        """`/ctm reset-auth confirm`：删除本地账户与会话（忘记密码时用）。"""
+        plugin = self._plugin
+        if not args or args[0] != "confirm":
+            return (
+                "危险操作：会删除本地账户和全部登录会话（不改记忆数据）。"
+                "确认请发送：/ctm reset-auth confirm"
+            )
+        try:
+            deleted = plugin.store.delete_local_account()
+        except Exception as exc:  # noqa: BLE001
+            return f"重置失败：{exc}"
+        log_event(
+            LogCode.DECISION,
+            session_id=str(getattr(event, "unified_msg_origin", "") or ""),
+            action="reset_auth",
+            deleted=bool(deleted),
+        )
+        return (
+            "已删除本地账户与全部会话，请回到登录页重新注册。"
+            if deleted
+            else "当前没有本地账户。"
+        )
 
     async def switch_hard(self, event: Any, args: list[str]) -> str:
         """`/ctm switch hard`：显式硬切。"""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import time
 from dataclasses import dataclass
@@ -12,6 +13,7 @@ from typing import Any
 from ..config import Config
 from .enums import TopicAction
 from .memory_store import MemoryStore
+from .perception import non_conversational_reason
 from .relationship import RelationshipManager
 from .store import Store
 
@@ -325,7 +327,18 @@ class Archiver:
             text=job.user_text,
             emotion_score=job.emotional_salience,
         )
-        self._relationship.update_after_turn(signal, None, job.response_text)
+        intent = None
+        if getattr(self._cfg.intent, "enabled", False) and getattr(
+            self._cfg.intent, "relation_nudge", True
+        ):
+            try:
+                payload = json.loads(job.decision_json or "{}")
+                intent = payload.get("intent") if isinstance(payload, dict) else None
+            except (ValueError, TypeError):
+                intent = None
+        self._relationship.update_after_turn(
+            signal, None, job.response_text, intent=intent
+        )
 
     async def _log_turn(self, job: ArchiveJob) -> None:
         """写 turn_logs；按时间间隔清理过期决策日志（问题 7：否则无限增长）。
@@ -460,6 +473,30 @@ def _backfill_title(title: str, summary: str) -> str:
     if not candidate or re.search(r"[*#`]", candidate):
         return title
     return candidate
+
+
+_DIRTY_STORED_TITLE_RE = re.compile(
+    r"^(?:<system_|\[system_|judge_sim_|https?\s|[#$]\s*/)", re.I
+)
+
+
+def sanitize_topic_titles(store: Any, limit: int = 1000) -> int:
+    """把历史脏话题标题（注入块/代码/URL/内部枚举/命令）改成「未命名对话」。
+
+    幂等；只改名，不归档、不删数据，避免破坏仍活跃的对话上下文。
+    """
+    updated = 0
+    for row in store.list_all_topics(limit):
+        title = str(row.get("title") or "").strip()
+        if not title or title in {"未命名对话", "新话题", "图片消息"}:
+            continue
+        if non_conversational_reason(title) or _DIRTY_STORED_TITLE_RE.match(title):
+            try:
+                store.update_topic(int(row["id"]), title="未命名对话")
+            except Exception:  # noqa: BLE001
+                continue
+            updated += 1
+    return updated
 
 
 def backfill_dirty_titles(store: Any, limit: int = 500) -> int:

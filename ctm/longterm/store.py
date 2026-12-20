@@ -325,6 +325,32 @@ class LongTermStore:
             ).fetchone()
         return int(row[0]) if row else 0
 
+    def list_by_kind(
+        self,
+        kind: str,
+        *,
+        statuses: Iterable[str] = ("active",),
+        limit: int = 200,
+        now: float | None = None,
+    ) -> list[dict[str, Any]]:
+        """按 kind 列出一批未过期记忆（主动行为的 `follow_up` 候选源）。"""
+        statuses = tuple(statuses)
+        if not statuses:
+            return []
+        placeholders = ",".join("?" for _ in statuses)
+        moment = time.time() if now is None else float(now)
+        with self._lock:
+            rows = self._require().execute(
+                f"""
+                SELECT * FROM lt_memories
+                WHERE kind = ? AND status IN ({placeholders})
+                  AND (expires_at IS NULL OR expires_at > ?)
+                ORDER BY importance DESC, updated_at DESC LIMIT ?
+                """,
+                (kind, *statuses, moment, int(limit)),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
     # ------------------------------------------------------------------ audit
     def audit(
         self,

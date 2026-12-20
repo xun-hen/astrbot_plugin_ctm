@@ -1,7 +1,7 @@
 # 测试流程手册（CTM）
 
 > 目标：**任何一层改动都能用同一套流程验证**，避免"改了没测 / 测了没验真机 / 验了没看数据"。
-> 对应插件 **v0.8.6**（市场版，HEAD 见 `git log`）。
+> 对应插件 **v0.9.0**（`main` 分支，由 `v0.9.0-preview.25` 转正；后续迭代见 `preview`，HEAD 见 `git log`）。
 > 关联文档：[README.md](../README.md)、[排障手册](TROUBLESHOOTING.md)、[设计说明](DESIGN.md)、
 > [能力路线图](ROADMAP.md)、[tests/README.md](../tests/README.md)。
 
@@ -44,7 +44,7 @@ APP="C:/Users/Administrator/AppData/Local/AstrBot/backend/app"
 | --- | --- | --- | --- |
 | Python | 3.12.12（AstrBot 自带） | 同 | 只用标准库，零第三方依赖 |
 | AstrBot | **4.26.5** | **4.29.4** | `astrbot_version: ">=4.26"` |
-| 插件版本 | v0.8.6 | 以市场为准 | 发版必须 bump `metadata.yaml` |
+| 插件版本 | v0.9.0（正式版） | 由 v0.9.0-preview.25 转正 | 发版必须 bump `metadata.yaml` |
 | DB schema | `user_version=2` | 同（迁移自动） | v0.6.1 起有 `plugin_meta` 表 |
 
 ### 1.3 凭据（**绝不进仓库**）
@@ -84,7 +84,7 @@ cd "$CTM"
 PYTHONPATH="$WS;$APP" "$PY" -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：`Ran 151 tests in ... OK`。
+**期望**：`Ran 327 tests in ... OK`（0 skipped）。
 
 ### 3.2 纯标准库子集（无 AstrBot 时，CI 用）
 
@@ -93,7 +93,8 @@ cd "$CTM"
 PYTHONPATH="$WS" "$PY" -m unittest discover -s tests -p "test_*.py"
 ```
 
-**期望**：约 20 项条件跳过，其余全 OK。适合放进 CI 守回归。
+**期望**：`Ran 327 tests ... OK (skipped=32)`。条件跳过的是需要 AstrBot 的接线/注入用例，
+适合放进 CI 守回归。
 
 ### 3.3 用例分组（改哪块跑哪块）
 
@@ -120,8 +121,32 @@ PYTHONPATH="$WS" "$PY" -m unittest tests.test_archiver_summary -v    # 摘要链
 | `test_v071_fixes.py` | 合并覆盖旧值、purge 管理员门、标题标点收尾、兜底 Overlap |
 | `test_v072_fixes.py` | 历史脏标题启动回填（幂等）、合并覆盖护栏（简略新句不冲掉更全旧句） |
 | `test_v080_features.py` | 长话题分块摘要、记忆适配器（sqlite/外部/工厂回退）、回溯弹栈、会话缓存上限 |
+| `test_character.py` | M1 角色状态：衰减/睡眠恢复/心情回归/clamp/跨天、persona 隔离、迁移 2→4 |
+| `test_proactive.py` | M2 主动行为：9 道闸门、去重、宿主异常降级、无平台调用、24h 模拟 |
+| `test_injection_snapshot.py` | 回归护栏：新开关关闭时注入逐字节不变；开启时角色段独立注入 |
+| `test_expression.py` | M3 表达编排：人格映射、角色状态修正、开关语义、宿主回调容错 |
+| `test_recall_bugfix.py` | 12-08 报告：近重复/usage/探索位、槽位取最新、召回统计、标题回填幂等 |
+| `test_strategies.py` | M4：来源/分桶统计、张力序列、覆盖 TTL/单次/并发/审计 |
 
-### 3.4 定位失败
+### 3.4 真机单测（M0 验收口径）
+
+真机（`192.168.5.127`，AstrBot 4.29.4，Python 3.12.4）上用 AstrBot 自带解释器跑全量，
+**不要**用系统 python（缺 `astrbot` 依赖）：
+
+```bash
+# 本机 → 真机（需要 dsh 账号；sudo 跑可以读 docker-astrbot 的插件目录）
+cd /vol1/@appdata/astrbot/data/plugins/astrbot_plugin_ctm
+env -u PYTHONPATH PYTHONIOENCODING=utf-8   /vol1/@apphome/astrbot/penv/bin/python3 -m unittest discover -s tests -p "test_*.py"
+```
+
+**期望**：`Ran 327 tests ... OK (skipped=0)`。
+
+> 2026-12-09 实测：真机 AstrBot 4.30.3 / Python 3.12.4，`v0.9.0-preview.9` 全量
+> `Ran 327 tests ... OK`（0 skipped，约 146s）。
+> 历史：v0.8.6 = 235 项、preview.2 = 283 项、preview.3 = 297 项。若出现 skip，`skipUnless` 只会因为
+> `import astrbot` 失败，先确认用的是 `penv/bin/python3` 且工作目录是插件目录。
+
+### 3.5 定位失败
 
 ```bash
 # 只跑某个类/方法
@@ -320,7 +345,7 @@ SELECT DISTINCT session_id FROM sessions WHERE session_id LIKE '%probe%';
 | v0.8.6-preview.1 | 多图聚合、记忆召回衰减/门控、槽位入 hash、事实 TTL、指令残句清理、召回可观测 | 多图 8 用例、记忆 6 用例、L1 全量（202 项） |
 | v0.8.6-preview.2 | 真实组件类型归一化、component_types 诊断、旧窗口默认值升级、表情包过滤；更名 | 真实 Image/Plain 组件接线、旧配置升级、L1 全量（211 项） |
 | v0.8.6-preview.3 | 媒体轮独立窗口 + 尾部防抖（20s/60s），基础防抖默认 5s | 媒体窗口/尾部防抖/配置默认，L1 全量（217 项） |
-| v0.8.6 | preview.1–.6 转正：多图聚合/媒体窗口/记忆与长期记忆/注入改临时内容块 | 多图与记忆用例、市场安装 + L1 全量（235 项） |
+| v0.8.6-preview.6 | 注入改临时内容块（市场审查） | 注入不改 system_prompt，L1 全量（235 项） |
 | v0.8.6-preview.5 | 媒体占位不参与判定/标题、被并消息 INFO 计数、小窗口自检告警 | 占位判定/标题回填、follower 计数、自检告警，L1 全量（234 项） |
 | v0.8.6-preview.4 | 自检可选「功能闭环」项 + 运行期功能计数 | 闭环项用例（10），L1 全量（227 项） |
 
@@ -386,3 +411,23 @@ echo "-- health --"; curl -s -H "Authorization: Bearer $K" "$P/health"
 ---
 
 *维护约定：每次新增功能或新版本，在第 4 节补用例、第 9 节补回归行、第 3.3 节补测试文件说明。*
+
+
+## M5 / M6 巡检（预览版）
+
+### M5 拓展注册
+
+1. 宿主插件初始化时注册一个候选来源与一个表达微调器；
+2. 触发主动扫描，确认拓展候选进入 `/intents`，且仍受静音/每日上限/置信度门约束；
+3. 注册一个故意抛异常的来源，确认日志只有 WARN、内置候选仍正常；
+4. 调用 `registry.unregister_all()` 后，确认行为回到默认；
+5. 未注册任何拓展时，对比开启前后的注入/表达输出（应逐字节一致）。
+
+### M6 平台能力
+
+1. 目标平台分别发送：纯文本、图片、引用回复、文件；
+2. 每次发送后请求 `GET /capabilities`，核对 `last.platform`、`image_count`、`file_count`、
+   `quote`、`media_count`、`uses_media_window`；
+3. 纯文本应为 `uses_media_window=false`，带图/文件为 `true`；
+4. 主动发送：在测试会话触发一次，确认只回原会话；无权限平台应记 WARN 且不重复发送；
+5. 额外平台（qq_official / telegram）按 docs/PLATFORMS.md 的矩阵逐格勾选，未实测项保持“适配器支持”。

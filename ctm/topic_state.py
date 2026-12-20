@@ -9,6 +9,7 @@ from typing import Any, Iterable
 
 from ..config import TopicConfig
 from .enums import TopicStatus
+from .perception import non_conversational_reason
 from .textsim import SimilarityScorer, containment, topic_similarity
 
 _PUNCT_RE = re.compile(r"[\s，。,.!?！？、；;：:\"'“”‘’（）()【】\[\]…~]+")
@@ -347,6 +348,8 @@ class TopicStateMachine:
         """为新话题取规则标题；纯媒体占位给固定标题。"""
         if _MEDIA_PLACEHOLDER_RE.match((text or "").strip()):
             return "图片消息"
+        if non_conversational_reason(text):
+            return "未命名对话"
         cleaned = _PUNCT_RE.sub(" ", text or "").strip()
         cleaned = re.sub(r"\s+", " ", cleaned)
         if not cleaned:

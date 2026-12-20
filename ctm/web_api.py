@@ -9,12 +9,17 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
 
 from astrbot.api import logger
 
 from ..config import PLUGIN_NAME
-from . import selfcheck
+from . import capabilities, registry, selfcheck
+from . import character as character_mod
+from . import strategies
+from .auth import AuthError
+from .overrides import VALID_ACTIONS
 
 try:  # 老版本没有页面 API 时整体降级
     from astrbot.api.web import error_response, json_response, request
@@ -28,6 +33,33 @@ except Exception:  # noqa: BLE001
 
 MAX_LIMIT = 200
 DEFAULT_LIMIT = 50
+
+AUTH_COOKIE = "ctm_session"
+AUTH_COOKIE_MAX_AGE = 30 * 86400
+
+
+def _auth_cookie(token: str) -> str:
+    """会话 Cookie：HttpOnly + SameSite=Lax；HTTP 面板下不加 Secure。"""
+    return (
+        f"{AUTH_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; "
+        f"Max-Age={AUTH_COOKIE_MAX_AGE}"
+    )
+
+
+def _clear_auth_cookie() -> str:
+    return f"{AUTH_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0"
+
+
+def _auth_status_code(code: str) -> int:
+    if code == "invalid_credentials":
+        return 401
+    if code == "already_registered":
+        return 409
+    if code == "too_many_attempts":
+        return 429
+    if code == "store_error":
+        return 500
+    return 400
 
 
 def parse_limit(raw: Any) -> int:
@@ -151,12 +183,38 @@ class PageApi:
                     "enabled": lt_enabled,
                     "items": lt_items,
                 },
+                "character": self._character_overview(plugin),
+                "proactive": self._proactive_overview(plugin),
                 "diag": diag,
                 "tables": plugin.store.stats(),
                 "db": plugin.store.health(),
                 "selfcheck": selfcheck.run(plugin),
+                "extensions": registry.registered_counts(),
             }
         )
+
+    def _character_overview(self, plugin: Any) -> dict[str, Any]:
+        """概览用：角色状态开关与 persona 数。"""
+        if not plugin.cfg.character.enabled:
+            return {"enabled": False, "personas": 0}
+        try:
+            return {"enabled": True, "personas": len(plugin.store.list_characters())}
+        except Exception:  # noqa: BLE001
+            return {"enabled": True, "personas": 0}
+
+    def _proactive_overview(self, plugin: Any) -> dict[str, Any]:
+        """概览用：主动行为开关与待处理意图数。"""
+        if plugin._proactive is None:  # noqa: SLF001
+            return {"enabled": False, "pending": 0}
+        try:
+            pending = len(
+                plugin.store.list_proactive_intents(
+                    limit=200, statuses=("pending",)
+                )
+            )
+        except Exception:  # noqa: BLE001
+            pending = 0
+        return {"enabled": True, "pending": pending}
 
     async def api_turns(self) -> Any:
         """最近决策日志（不含记忆正文）。"""
@@ -296,6 +354,276 @@ class PageApi:
             return error_response(f"edit failed: {exc}", status_code=500)
         return json_response({"updated": True})
 
+    async def api_character(self) -> Any:
+        """角色状态（M1）：全部 persona 的精力/心情/时段。"""
+        plugin = self.plugin
+        cfg = plugin.cfg.character
+        if not cfg.enabled:
+            return json_response({"items": [], "enabled": False})
+        now = time.time()
+        items = []
+        try:
+            rows = plugin.store.list_characters()
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"character read failed: {exc}", status_code=500)
+        for row in rows:
+            updated_at = float(row.get("updated_at") or 0.0)
+            items.append(
+                {
+                    "persona_key": str(row.get("persona_key") or "default"),
+                    "energy": round(float(row.get("energy") or 0.0), 3),
+                    "mood": round(float(row.get("mood") or 0.0), 3),
+                    "time_context": character_mod.time_context(
+                        now, updated_at, cfg
+                    ),
+                    "reasons": list(row.get("reasons") or []),
+                    "updated_at": updated_at,
+                }
+            )
+        return json_response({"items": items, "enabled": True})
+
+    async def api_capabilities(self) -> Any:
+        """M6：最近一条消息的平台能力快照 + 文档矩阵（只读）。"""
+        last = getattr(self.plugin, "last_capabilities", None)
+        return json_response(
+            {
+                "last": last.to_dict() if last is not None else None,
+                "matrix": capabilities.matrix(),
+            }
+        )
+
+    async def api_character_history(self) -> Any:
+        """角色状态历史（24h 曲线用）：每 persona 每分钟一条，保留 7 天。"""
+        try:
+            hours = int(request.query.get("hours") or 24)
+        except ValueError:
+            return error_response("hours must be an integer", status_code=400)
+        hours = max(1, min(168, hours))
+        persona_key = str(request.query.get("persona_key") or "").strip()
+        since = time.time() - hours * 3600
+        try:
+            if persona_key:
+                rows = self.plugin.store.character_history(
+                    persona_key, since=since
+                )
+            else:
+                rows = []
+                for item in self.plugin.store.list_characters():
+                    rows.extend(
+                        self.plugin.store.character_history(
+                            str(item.get("persona_key") or "default"),
+                            since=since,
+                        )
+                    )
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"history read failed: {exc}", status_code=500)
+        rows.sort(key=lambda row: float(row.get("at") or 0.0))
+        return json_response(
+            {
+                "hours": hours,
+                "items": [
+                    {
+                        "persona_key": str(row.get("persona_key") or "default"),
+                        "at": float(row.get("at") or 0.0),
+                        "energy": round(float(row.get("energy") or 0.0), 4),
+                        "mood": round(float(row.get("mood") or 0.0), 4),
+                    }
+                    for row in rows
+                ],
+            }
+        )
+
+    async def api_intents(self) -> Any:
+        """最近的主动意图（M2）。"""
+        plugin = self.plugin
+        if plugin._proactive is None:  # noqa: SLF001
+            return json_response({"items": [], "enabled": False})
+        try:
+            limit = parse_limit(request.query.get("limit"))
+        except ValueError as exc:
+            return error_response(str(exc), status_code=400)
+        rows = plugin.store.list_proactive_intents(limit=limit)
+        return json_response(
+            {
+                "enabled": True,
+                "items": [
+                    {
+                        "id": str(row.get("id") or ""),
+                        "id_short": str(row.get("id") or "")[:8],
+                        "session": str(row.get("session_id") or ""),
+                        "persona_key": str(row.get("persona_key") or ""),
+                        "kind": str(row.get("kind") or ""),
+                        "content_hint": str(row.get("content_hint") or ""),
+                        "status": str(row.get("status") or ""),
+                        "confidence": round(float(row.get("confidence") or 0.0), 2),
+                        "reason": str(row.get("reason") or ""),
+                        "created_at": float(row.get("created_at") or 0.0),
+                        "sent_at": row.get("sent_at"),
+                    }
+                    for row in rows
+                ],
+            }
+        )
+
+    async def api_intents_ack(self) -> Any:
+        """把一条主动意图标为已接管（写操作，供宿主/页面确认）。"""
+        plugin = self.plugin
+        if plugin._proactive is None:  # noqa: SLF001
+            return error_response("proactive disabled", status_code=400)
+        body = await _read_body()
+        intent_id = _as_id(body.get("id"))
+        if not intent_id:
+            return error_response("id required", status_code=400)
+        row = plugin.store.get_proactive_intent(intent_id)
+        if row is None:
+            return error_response("not found", status_code=404)
+        plugin.store.update_proactive_status(intent_id, "acked")
+        return json_response({"status": "acked"})
+
+    # ------------------------------------------------------------------ 登录页账户
+    async def api_auth_status(self) -> Any:
+        """登录页首屏：是否已注册、当前会话是否有效。
+
+        兼容两种调用方式：页面 bridge 用 `?token=` 传会话（bridge 不透传 Cookie），
+        直接访问时退回 Cookie。
+        """
+        token = str(request.query.get("token") or "") or request.cookies.get(AUTH_COOKIE)
+        try:
+            data = self.plugin.auth_service.status(token)
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"auth status failed: {exc}", status_code=500)
+        headers = None
+        if token and not data.get("authenticated"):
+            headers = {"Set-Cookie": _clear_auth_cookie()}
+        return json_response(data, headers=headers)
+
+    async def api_auth_register(self) -> Any:
+        """创建唯一账户（用户名 + 密码，无邮箱），成功后直接建立会话。"""
+        body = await _read_body()
+        try:
+            token, account = self.plugin.auth_service.register(
+                str(body.get("username") or ""),
+                str(body.get("password") or ""),
+            )
+        except AuthError as exc:
+            return error_response(
+                exc.message, status_code=_auth_status_code(exc.code), data={"code": exc.code}
+            )
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"register failed: {exc}", status_code=500)
+        return json_response(
+            {
+                "registered": True,
+                "authenticated": True,
+                "session_token": token,
+                **account,
+            },
+            headers={"Set-Cookie": _auth_cookie(token)},
+        )
+
+    async def api_auth_login(self) -> Any:
+        """用户名/密码登录，成功后写入会话 Cookie。"""
+        body = await _read_body()
+        try:
+            token, account = self.plugin.auth_service.login(
+                str(body.get("username") or ""),
+                str(body.get("password") or ""),
+                client_key=str(request.client_host or ""),
+            )
+        except AuthError as exc:
+            return error_response(
+                exc.message, status_code=_auth_status_code(exc.code), data={"code": exc.code}
+            )
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"login failed: {exc}", status_code=500)
+        return json_response(
+            {
+                "registered": True,
+                "authenticated": True,
+                "session_token": token,
+                **account,
+            },
+            headers={"Set-Cookie": _auth_cookie(token)},
+        )
+
+    async def api_auth_logout(self) -> Any:
+        """退出登录并清掉 Cookie；bridge 场景用 body.token。"""
+        body = await _read_body()
+        token = str(body.get("token") or "") or request.cookies.get(AUTH_COOKIE)
+        try:
+            self.plugin.auth_service.logout(token)
+        except Exception:  # noqa: BLE001 - 登出失败也清 Cookie
+            pass
+        return json_response(
+            {"authenticated": False}, headers={"Set-Cookie": _clear_auth_cookie()}
+        )
+
+    # ------------------------------------------------------------------ M4 策略可视化
+    async def api_strategies(self) -> Any:
+        """判定来源分布 / 相似度分桶 / 最近原因链（只读）。"""
+        plugin = self.plugin
+        try:
+            rows = plugin.store.recent_turn_logs(200)
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"strategies read failed: {exc}", status_code=500)
+        data = strategies.summarize_strategies(rows)
+        try:
+            data["override_audit"] = plugin.judge_override.audit(10)
+        except Exception:  # noqa: BLE001
+            data["override_audit"] = []
+        data["expression_enabled"] = bool(
+            getattr(plugin.cfg.expression, "enabled", False)
+        )
+        data["character_enabled"] = bool(
+            getattr(plugin.cfg.character, "enabled", False)
+        )
+        return json_response(data)
+
+    async def api_relation(self) -> Any:
+        """关系张力时间序列（来自 turn_logs.decision_json.relationship）。"""
+        try:
+            limit = parse_limit(request.query.get("limit"))
+        except ValueError as exc:
+            return error_response(str(exc), status_code=400)
+        session = str(request.query.get("session") or "")
+        try:
+            rows = self.plugin.store.recent_turn_logs(200)
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"relation read failed: {exc}", status_code=500)
+        return json_response(
+            {
+                "session": session,
+                "items": strategies.relation_series(
+                    rows, session_id=session, limit=limit
+                ),
+            }
+        )
+
+    async def api_judge_override(self) -> Any:
+        """一次性覆盖下一轮判定（写操作，10 分钟 TTL，用掉即删）。
+
+        路由挂在 AstrBot 插件页面 bridge 下，只有已登录的面板会话能调到；
+        插件层不再区分普通用户/管理员（与既有写路由一致）。
+        """
+        body = await _read_body()
+        session_id = _as_id(body.get("session_id"))
+        action = _as_id(body.get("action")).lower()
+        if not session_id:
+            return error_response("session_id required", status_code=400)
+        if action not in VALID_ACTIONS:
+            return error_response(
+                f"action must be one of {list(VALID_ACTIONS)}", status_code=400
+            )
+        try:
+            entry = self.plugin.judge_override.set(
+                session_id, action, actor="page"
+            )
+        except ValueError as exc:
+            return error_response(str(exc), status_code=400)
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"override failed: {exc}", status_code=500)
+        return json_response(entry)
+
     async def api_health(self) -> Any:
         """健康检查。"""
         plugin = self.plugin
@@ -309,6 +637,7 @@ class PageApi:
                     "items": plugin.lt.stats()["items"] if plugin.lt else 0,
                 },
                 "selfcheck": selfcheck.run(plugin),
+                "extensions": registry.registered_counts(),
             }
         )
 
@@ -322,6 +651,18 @@ ROUTES = (
     ("/{plugin}/turns", "api_turns", ("GET",), "Recent turn decisions"),
     ("/{plugin}/topics", "api_topics", ("GET",), "Recent topics"),
     ("/{plugin}/memories", "api_memories", ("GET",), "Recent long-term memories"),
+    ("/{plugin}/character", "api_character", ("GET",), "Character state (M1)"),
+    ("/{plugin}/capabilities", "api_capabilities", ("GET",), "Platform capabilities (M6)"),
+    ("/{plugin}/character/history", "api_character_history", ("GET",), "Character history for charts"),
+    ("/{plugin}/intents", "api_intents", ("GET",), "Proactive intents (M2)"),
+    ("/{plugin}/intents/ack", "api_intents_ack", ("POST",), "Ack proactive intent"),
+    ("/{plugin}/auth/status", "api_auth_status", ("GET",), "Local account status"),
+    ("/{plugin}/auth/register", "api_auth_register", ("POST",), "Register local account"),
+    ("/{plugin}/auth/login", "api_auth_login", ("POST",), "Login local account"),
+    ("/{plugin}/auth/logout", "api_auth_logout", ("POST",), "Logout local account"),
+    ("/{plugin}/strategies", "api_strategies", ("GET",), "Judge strategy stats (M4)"),
+    ("/{plugin}/relation", "api_relation", ("GET",), "Tension series (M4)"),
+    ("/{plugin}/judge/override", "api_judge_override", ("POST",), "One-shot judge override (M4)"),
     ("/{plugin}/health", "api_health", ("GET",), "Health"),
     ("/{plugin}/selfcheck", "api_selfcheck", ("GET",), "Self check"),
     # 写操作（页面从 bridge 的 apiPost 调用）

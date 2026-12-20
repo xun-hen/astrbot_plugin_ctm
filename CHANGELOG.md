@@ -1,25 +1,455 @@
 # CHANGELOG
 
-## v0.8.6（正式版，市场可装）
+## v0.9.0（正式版，2026-12-20）
 
-把 `v0.8.6-preview.1–.6` 的内容转正发布。
+将 `v0.9.0-preview.1` 至 `v0.9.0-preview.25` 的内容转正（本正式版基于 `preview.25`）。
 
-### 内容
+### 主要能力
 
-- **多图聚合**：真实组件类型归一化（`ComponentType.Image` 枚举/首字母大写导致 `media_count` 恒 0 的根因）、
-  媒体轮独立窗口（20s/上限 60s）、尾部防抖（安静期从最后一条算）、占位文本 `[图片×N]`。
-- **占位文本净化**：占位不再参与字面相似度（不再有「两条占位相同 → 1.00」的空依据判定）；
-  纯图话题标题退化为「图片消息」，历史 `图片 N`/`new` 标题可回填。
-- **记忆**：召回 `usage` 改衰减、情绪显著性相关性门控、短情绪句过滤；长期记忆槽位入 hash、
-  版本类事实稳定槽位、事实 7 天 TTL；指令残句话题启动清理；召回可观测（`lt_recall`）。
-- **市场审查修正**：决策块与长期记忆统一走 `extra_user_content_parts + mark_as_temp()`，
-  **不再改写 `system_prompt`**，provider 缓存前缀保持稳定（全仓无 `req.system_prompt =`）。
-- **更名与图标**：显示名「与你的记忆相伴」，状态页「同行空间」，新 `logo.png`。
-- **自检**：新增可选「功能闭环」项；小聚合窗口给 `[!!]` 并给面板修复指引；聚合可观测「已并 N 条」。
+- **角色状态**：按 persona 维护精力/心情，时段与互动驱动缓慢变化；作息按大致时间 + 浮动缓冲。
+- **主动关怀**：承诺/张力/长期任务生成候选，静默、每日上限、静音、精力门等硬闸门通过后只回原会话。
+- **意图推理**：规则层 + 并行/合并便宜模型 + 融合；驱动人格路由（最小驻留/影子模式）与关系微调。
+- **拟人表达 EVL**：聊天化标点、时间/数量模糊、低概率语气词、受控不完美（默认关）、2–3 条短消息分段发送。
+- **长期记忆与话题**：跨会话抽取/召回、软话题边界、关系状态、异步归档；输入净化（注入块/代码/URL/命令不建话题）。
+- **同行小屋后台**：登录页 + 新手教程 + 服务端账户；概览/长期记忆/话题/决策/角色状态/主动关怀/策略/健康。
+- **策略与平台**：一次性判定纠正、纯 SVG 图表、平台能力探测、拓展注册（候选来源/表达微调）。
+- **设置页**：①–⑬ 分组、高级项折叠、依赖条件显示；`/ctm expression off` 可会话级关闭 EVL 分段。
 
-### 测试
+### 升级说明
 
-- 全量 **235 项 OK**（纯标准库 `skipped=24`）。
+- 数据库 schema v6（`character_history` 等迁移自动执行）；从 `v0.8.6` 可直接升级，升级前建议备份 `ctm.sqlite3`。
+- 预览版新增功能默认开启，可在设置中逐项关闭；关闭 `basic.enabled` 完全停用。
+- 本版不含后续 `refactor/stage01`（preview.26）重构线的改动，该线另行验证。
+
+---
+
+## v0.9.0-preview.25（预览版，未发布市场）
+
+### 重写插件介绍
+
+- 新增 `docs/INTRO.md`：一句话 / 简短版 / 完整介绍，可用于 README、市场卡片与团队说明。
+- 重写 `README.md` 开头：定位为「AstrBot 的对话认知与表达层」，讲清记得住、接得上、
+  有状态、会主动、听得懂、像个人，以及「一个决策点、一次注入、可观测、可关闭、自托管」的差异点。
+- 更新 `metadata.yaml` 的 `short_desc` 与 `desc`（插件卡片与加载日志同步新介绍）。
+- 无运行时代码变更。
+
+---
+
+## v0.9.0-preview.24（预览版，未发布市场）
+
+### P3 · 人格路由 + 关系联动
+
+- 新增 `ctm/intent/persona_router.py`：按文档规则把意图映射到 comfort/playful/serious/daily；
+  最小驻留 2 轮防抖，支持 `persona_shadow` 影子模式（只记录建议不切换）。
+- `on_message`/兜底决策接入路由：替换 `TurnDecision.persona_mode` 后再进入注入与归档。
+- 关系更新（归档阶段）读取本轮 intent 做小幅微调：
+  `mild_pressure / giving_face / testing / bonding / distancing / boundary_setting`，
+  幅度小于情绪/话题驱动；受 `relation_nudge` 开关控制。
+- 设置页「意图推理」新增 persona_router / persona_shadow / min_residence_turns / relation_nudge。
+
+### P4 · 合并调用 A/B + Typing
+
+- `intent.model_mode` 新增 `merged`：意图 JSON 并入话题判定同一次便宜模型调用，
+  返回 `Verdict.intent_data`；若话题判定走启发式未调模型，则回退单独调用意图模型。
+- 合并/并行可通过配置切换做 A/B（下降 >3pp 建议切回 parallel）。
+- Typing 分段发送（preview.21/22）继续生效；`typing_max_chars` 控制单条长度。
+- 测试新增 persona_router / 关系微调 / merged 返回 intent / 模型解析与融合用例。
+
+---
+
+## v0.9.0-preview.23（预览版，未发布市场）
+
+### P2 · 意图模型层 + 融合 + 变异器
+
+- 新增 `ctm/intent/llm_judge.py`：便宜模型并行调用，JSON 解析（含代码块包裹）、
+  枚举闭集过滤、解析失败重试一次、超时/异常回退 None；`IntentJudge` 与话题判定并行。
+- 新增 `ctm/intent/fusion.py`：规则 + 模型四象限融合，行为并集、模型情感、置信度取大。
+- 意图规则高置信（≥0.85）直接返回不调模型；融合置信度低于 `intent.confidence_threshold`
+  时不注入，避免普通闲聊被「意图不明确」打扰。
+- 配置组 ⑤ 增加 `model_mode`（parallel/off）、`provider_id`、`timeout_seconds`。
+- EVL 新增 `Fuzzer`（时间/数量模糊，默认概率 0.35）与 `ImperfectionInjector`
+  （「（敲字）」，默认关；仅亲密>0.7 且非 comfort/serious）。
+- 配置组 ⑨ 增加 `fuzzer_enabled/probability`、`imperfection_enabled/probability/min_intimacy`。
+- 单测新增 `tests/test_intent_llm.py` 与 Fuzzer/Imperfection 用例。
+- 未做：100 条人工标注集评估（等真实对话样本）。
+
+---
+
+## v0.9.0-preview.22（预览版，未发布市场）
+
+### 聊天化标点
+
+- 分句器改为聊天风格：去掉 `。`/`，`/`；`/`、` 与 `？`/`！`，改为换行或空格；
+  长句在逗号处拆行（仍受 `max_fragments` 限制），不再把逗号变成句号。
+- 分段发送同样去掉段尾标点；中文短句直接合并，不再额外加空格。
+- 语气词改为直接贴在句尾（不再需要句号），问句不注入。
+- 新增 `typing_max_chars`（默认 40）：单条消息过长时优先在空格/长度上限处切开。
+- 代码块、行内代码、URL、Markdown 结构行保持原样。
+
+---
+
+## v0.9.0-preview.21（预览版，未发布市场）
+
+### 分段发送（不再一次发一大段）
+
+- 新增 `ctm/evl/typing.py`：按句号/问号/叹号切成最多 3 段，短句合并到约 16 字；
+- 新增 `on_decorating_result` 钩子：纯文本 LLM 结果逐条发送，段间默认停 600ms；
+  平台未实现 `event.send` 或结果含图片/引用时自动回退默认发送；发送失败不重复整段。
+- 配置组 ⑨ 新增 `typing_enabled`（预览默认开）、`typing_max_segments`、`typing_min_chars`、
+  `typing_delay_ms`；`/ctm expression off` 同时关闭分段发送。
+- 与 EVL 分句/语气词配合：长回复从「一大段」变成「2–3 条短消息」。
+
+---
+
+## v0.9.0-preview.20（预览版，未发布市场）
+
+### 少说一点、像人一点
+
+- 意图注入裁剪：去掉「情感指向」等元信息行，回应建议缩短为短句，
+  末尾加一行语气约束「口语、简短；不列点、不总结，除非用户要求」，降低主 LLM 变啰嗦的概率。
+- 规则提示改写为简短指令（如「用户请你帮忙：直接给做法，一两句说清」）。
+- EVL 新增 `Filler`：按模式低概率（默认 0.15）在句尾加「呀/啦/呢」，
+  `comfort/serious` 严格禁用；代码/URL/问句/Markdown 行不动。
+- 配置组 ⑨ 增加 `filler_enabled` / `filler_rate`；`/ctm expression off` 同时关闭分句与语气词。
+
+---
+
+## v0.9.0-preview.19（预览版，未发布市场）
+
+### 意图规则层 + 软约束注入（P0/P1）
+
+- 新增 `ctm/intent/`：`schema.py`（IntentResult / EmotionState / 枚举）、
+  `rules.py`（请求行动/拒绝/不满/致谢/道歉/保守反讽）、`inject.py`（3–5 行 ≤150 字）。
+- 反例优先：`能不能别说了` 判为 `complain` 而非 `request_action`。
+- `TurnDecision` 新增 `intent` 字段（关闭时不出现）；注入追加在话题/关系/记忆/角色之后、
+  裁剪之后，保证 ≤150 字的意图段不被尾部比例裁剪吃掉。
+- 新增配置组 ⑤「意图推理」：enabled / rules_enabled / inject / confidence_threshold，
+  预览版默认开启；未命中规则时不注入、不硬猜。
+- 测试新增 `tests/test_intent.py` 与插件注入集成用例；推理仍为纯规则（模型层 P2）。
+
+---
+
+## v0.9.0-preview.18（预览版，未发布市场）
+
+### 输入净化（P1-1 / P1-2）
+
+- 新增 `perception.non_conversational_reason()`：识别 `<system_reminder>` 注入块、
+  代码围栏、URL-only、shell 命令、内部枚举与过短短句。
+- 入口与兜底判定跳过注入块/代码/URL/命令/枚举；短句仍参与对话，但不会成为话题标题。
+- `title_for` 对非对话内容回退为「未命名对话」；启动时把历史脏标题改名（幂等，不归档不删数据）。
+- 新增 `topic.min_conversational_chars`（默认 2）。
+- 话题表新增「摘要」列；`summary=''` 显示「（轻话题·无摘要）」。
+
+### EVL 分句（P0/P1 先行）
+
+- 新增 `ctm/evl/`：`ExpressionPipeline` + `Fragmenter`（只做标点级分句）。
+- 规则：超过 `min_sentence_length`（默认 24）的句子在顶层逗号/分号/破折号处拆成短句，
+  最多 `max_fragments`（默认 3）段；代码块/行内代码/URL/引用内容不拆；不新增实词。
+- 接入 `on_llm_response`，在归档/长期抽取之前改写；失败时保留原文。
+- 新增配置组 `evl`（预览默认开启），`/ctm expression off|on|status` 可会话级开关。
+
+---
+
+## v0.9.0-preview.17（预览版，未发布市场）
+
+### M5 · 拓展注册机制
+
+- 新增 `ctm/registry.py`：`register_candidate_source` / `register_expression_modifier` /
+  `unregister_all` / `freeze` / `registered_counts`。
+- 候选来源接到主动扫描：与内置候选走同一套闸门；单来源异常只记 WARN，最多 50 条。
+- 表达微调接到 `TurnDecision.expression` 生成后：只接受 segment/soften/emoji_intent/reason。
+- 未注册时行为与 M2/M3 默认一致；接口契约见 `docs/EXTENDING.md`。
+
+### M6 · 平台兼容性声明
+
+- 新增 `ctm/capabilities.py`：从消息链探测文本/图片/文件/引用/媒体条数，不做平台分支；
+  只有 `media_count > 0` 才使用媒体聚合窗口，无媒体不空转。
+- 新增 `GET /capabilities`：最近一条消息的能力快照 + 平台矩阵；`/health` 增加注册表计数。
+- README 增加平台兼容性与拓展章节；新增 `docs/PLATFORMS.md` 巡检步骤。
+- 单测新增 `tests/test_registry.py`、`tests/test_capabilities.py`。
+
+---
+
+## v0.9.0-preview.16（预览版，未发布市场）
+
+### 清理插件描述带来的日志噪音
+
+- `metadata.yaml` 的 `desc` 从 3,800 字的历史变更记录压缩为 10 行功能简介；
+  插件加载时不再把整段旧版本日志刷进面板日志。
+- 版本号与功能列表以 `version` / `CHANGELOG.md` 为准，描述里不再写「当前为 vX」。
+- 说明：日志里的 `Config key order fixed: injection/observability` 是 AstrBot 对
+  设置页分组重排做的一次性顺序归一化（INFO），会自动保存，不是错误。
+
+---
+
+## v0.9.0-preview.15（预览版，未发布市场）
+
+### 重做设置界面（AstrBot 插件配置页）
+
+- `_conf_schema.json` 重排为 ①~⑪ 的编号分组：基础、记忆预算、长期记忆、话题与判定、
+  角色状态、主动关怀、表达编排、关系、注入、存储、可观测性。
+- 每组加一句话说明；每个字段补 `hint`，关键开关加 `obvious_hint`。
+- 58 个高级项标记 `collapsed`，收进「更多配置」，常用项一屏可见。
+- 依赖项加 `condition`：判定参数只在「启用话题判定」时显示，聚合参数只在开启聚合时显示。
+- 补上 `character.sleep_fuzz_minutes` / `proactive.quiet_fuzz_minutes` 的 schema（此前配置里有、界面不显示）。
+- **键名与默认值完全不变**，旧配置直接兼容；仅改呈现。
+
+---
+
+## v0.9.0-preview.14（预览版，未发布市场）
+
+### 作息不固定：大致时段 + 浮动缓冲
+
+- 新增 `character.sleep_fuzz_minutes`（默认 60）：核心睡眠窗口前后各缓冲 60 分钟，
+  缓冲区内按 50% 计睡眠恢复；晚睡半小时不会完全不恢复，也不会把清醒当成深睡。
+- 新增 `proactive.quiet_fuzz_minutes`（默认 30）：静音时段前后各放宽 30 分钟，
+  避免起床时间浮动时过早收到主动消息。
+- `/ctm status` 与自检显示「大致睡眠 23:30-07:00（±60 分钟）」。
+- 后台「小屋状态怎么变」补作息浮动说明；关怀页补静音缓冲说明。
+- 单测新增缓冲边界用例（`fuzzy_sleep_hours` / `in_quiet_hours`）。
+
+---
+
+## v0.9.0-preview.13（预览版，未发布市场）
+
+### P1 / P2 收尾（零依赖图表 + 交互细节）
+
+- **纯 SVG 图表（P2，无第三方库）**：
+  - 角色状态页：24h 精力/心情折线图（含面积与图例）、当前状态雷达（精力/心情/亲密度/张力）。
+  - 策略页：判定来源、相似度分桶横向条形图；关系张力时间改紧凑格式。
+  - 新增 `character_history` 表（schema v6）：每 persona 每分钟采样一次、保留 7 天；
+    接口 `GET /character/history?hours=24&persona_key=`。
+- **列显示设置（P2）**：表格「列」菜单可勾选显示/隐藏列，按表持久化到 localStorage；
+  仍默认自动隐藏整列为 0 的列。
+- **自检降噪（P1）**：概览/健康的自检块可「收起/展开」，并提供「复制」按钮（含等级/标题/详情）。
+- **关怀记录（P1）**：新增待处理/已投递/已接管/跳过统计与状态筛选标签，补触发条件说明。
+- **排版**：表格正文 13px、正文色提亮；图表/雷达/条形图统一暗色细线风格。
+- 看板娘属于 AstrBot 全局浮层，不在插件页面内，未做位置/气泡改动。
+
+---
+
+## v0.9.0-preview.12（预览版，未发布市场）
+
+### 后台 UI/UX 评审落地（P0 + 部分 P1）
+
+- **搜索与分页（P0）**：长期记忆/话题/决策/策略表格顶部新增搜索框与状态筛选；
+  底部改为标准分页器（上一页 / 第 x / y 页 / 下一页），每页 10 条。
+- **长文本（P0）**：内容/标题两行截断 + 悬停完整提示，点击打开详情弹窗（Esc/遮罩关闭）。
+- **防误触（P0）**：一次性判定纠正与「标记接管」改为两步确认（5 秒内再点一次）。
+- **可读性（P1）**：表格字号/对比度提升；相对时间（今天 / 昨天 / 日期）；
+  徽章改为圆点+底色；整列为 0 的列（如决策「丢弃」）自动隐藏。
+- **页面充实（P1）**：角色状态页补「小屋状态怎么变」说明；首页数字放大、时间戳弱化。
+- 未做：ECharts 图表、自定义列显隐、看板娘交互（前者与零依赖约束冲突，后两者待定）。
+
+---
+
+## v0.9.0-preview.11（预览版，未发布市场）
+
+### 后台表格可读性
+
+- 所有表格默认只显示最近 10 条，底部「已显示 10 / N 条」+「显示更多」按钮，避免一屏 50 行。
+- 会话/作用域列改为中文平台标签 + 4 位短后缀：网页聊天 / QQ / 微信 / 大肥鱼 / Telegram 等；
+  悬停可看完整 session（`title`）。
+- 时间改为紧凑格式（当天 HH:mm，跨天 MM-DD HH:mm），状态/动作/结论改为彩色徽章。
+- 窄屏表格保留横向滚动，不再把列挤成一团。
+
+---
+
+## v0.9.0-preview.10（预览版，未发布市场）
+
+### 首页插件介绍 + 后台更丰富、更温馨
+
+- 首页（登录页左侧）在标题下方新增「它能做什么」：长期记忆、话题软边界、角色状态、
+  主动关怀、表达编排、本地自托管 6 项说明，并补一句边界（每轮只注入一次、不跨会话群发）。
+- 后台新增「角色状态」页签：按 persona 展示精力/心情进度条、时段与最近演进原因、关系近况。
+- 后台新增「主动关怀」页签：列出 pending/sent/acked 意图、置信度与来源，pending 可「标记接管」。
+- 概览页加温馨问候卡（按时段问候、当前精力/心情/时段、待回应关怀数）。
+- 样式补暖色（琥珀/玫瑰）渐变与圆角卡片，保持与登录页一致的 Linear 暗色体系。
+- 全流程（注册→摘要→进入→角色→关怀接管→返回→退出）已在无头浏览器与真机接口验证。
+
+---
+
+## v0.9.0-preview.9（预览版，未发布市场）
+
+### 登录后的「同行小屋」后台（页内实现）
+
+- 登录/注册成功后停留在摘要页（不自动跳转），显示 4 项指标与最近长期记忆。
+- 点「进入」在页内打开后台（与登录页同一套 Linear 暗色风格）：
+  - 概览：指标 + 自检结果 + 运行配置
+  - 长期记忆：时间/作用域/类型/状态/内容
+  - 话题 / 决策：最近记录
+  - 策略：来源与相似度分桶、关系张力、最近原因链、一次性判定纠正
+  - 健康：数据库、队列、自检、路径与大小
+- 后台数据全部走 `AstrBotPluginPage` bridge；不依赖 iframe 顶层导航（面板 sandbox 无
+  `allow-same-origin` / 顶层导航权限）。
+- 后台提供「返回摘要」「退出登录」「刷新」；窄屏自动切为顶部横向页签。
+- 修复登录/已登录视图在窄屏需要先滚过品牌区的问题。
+
+---
+
+## v0.9.0-preview.8（预览版，未发布市场）
+
+### 修复：面板内登录页无法读取账户状态
+
+- 根因：登录页在 AstrBot 面板 iframe 里直接 `fetch` 插件扩展 API，绕过了面板鉴权；
+  而官方 bridge 又不透传 `Set-Cookie`。
+- 修复：登录页优先走 `window.AstrBotPluginPage.apiGet/apiPost`；注册/登录响应额外返回
+  `session_token`，前端存 localStorage 并在 `?token=` / `body.token` 里随请求带上；
+  服务端同时兼容 Cookie（独立打开时仍可用）。
+- 错误提示、重复注册识别、登出清理同步适配 bridge 的错误结构。
+- 未改数据库结构；账户/会话数据与 preview.7 兼容。
+
+---
+
+## v0.9.0-preview.7（预览版，未发布市场）
+
+### 登录页：服务端账户，真正可用
+
+- 新增 `ctm/auth.py`：用户名 + 密码注册/登录；PBKDF2-HMAC-SHA256（20 万次）+ 随机盐，
+  常数时间校验；连续失败 8 次锁 15 分钟。
+- 新增迁移 `005_auth.sql`（`local_accounts` / `auth_sessions`），`SCHEMA_VERSION` 4→5；
+  单实例单所有者账户（`id=1`），账户与会话跨浏览器、跨手机可用。
+- 会话：随机 token 放 HttpOnly + SameSite=Lax Cookie（30 天），库里只存 SHA-256，
+  登出即删、过期自动清理。
+- 新增 API：`GET /auth/status`、`POST /auth/register`、`POST /auth/login`、`POST /auth/logout`；
+  登录页首屏按服务端状态选择「新手教程 / 登录 / 已登录」，不再使用 localStorage 演示账户。
+- 登录/注册成功自动跳转「同行空间」状态页；已登录卡片提供进入与退出。
+- 新增管理员命令 `/ctm reset-auth confirm`：忘记密码时删除账户与会话（不动记忆数据）。
+- 移除「演示模式」「GitHub / AstrBot 面板」占位按钮与本地明文/哈希账户逻辑。
+- 新增 `tests/test_auth.py`（哈希、注册、登录、过期、防爆破、单账户）；全量 327 项。
+
+---
+
+## v0.9.0-preview.6（预览版，未发布市场）
+
+
+### 登录页：首次进入引导创建本地账户
+
+- 第一次打开（本地没有账户）自动进入 3 步新手教程：欢迎与能力介绍 → 创建账户 → 完成；
+  之后打开直接进入登录页，可通过「跟着教程创建账户」重新进入。
+- 创建账户只需要**用户名 + 密码 + 确认密码**，不绑定邮箱、不发送验证码、没有「申请内测」入口。
+- 账户只保存在浏览器 `localStorage`（用户名 + SHA-256 哈希，明文密码不落盘）；
+  登录时本地校验，演示环境无网络请求，真实鉴权仍由 AstrBot 面板负责。
+- 教程可「稍后再说」，本会话不再重复弹；字段校验、密码显隐、错误抖动、完成态检查标记齐全。
+- 同步更新文案与页脚：去除邮箱/内测表述，改为「本地账户 · 无需邮箱」。
+
+---
+
+## v0.9.0-preview.5（预览版，未发布市场）
+
+
+### 新增登录页（插件页面）
+
+- `pages/login/`：登录页 + 样式 + 交互，AstrBot 会按 `pages/<name>/index.html` 自动发现，
+  无需改 metadata、无需构建、无外部 CDN / 字体 / 图片。
+- 视觉按 Linear 设计规范落地：近黑分层背景、低饱和紫/薄荷渐变、1px 描边、精确字距、
+  克制的 aurora 与星座动效；桌面双栏、≤1024 单栏、≤560 手机布局。
+- 交互：字段校验与错误态、密码显隐、记住登录、提交 loading/成功态、SSO 与"忘记密码"
+  均为演示反馈（不发送任何网络请求，真实鉴权由 AstrBot 面板负责）。
+- 无障碍：label/aria-invalid/aria-live、键盘焦点环、`prefers-reduced-motion` 降级。
+
+---
+
+## v0.9.0-preview.4（预览版，未发布市场）
+
+
+### M4 策略可视化
+
+按 `docs/ROADMAP.md` §8 实现，页面「同行空间」新增只读「策略」分区。
+
+- 新增 `ctm/strategies.py`：判定来源/结论分布、相似度分桶、最近原因链（含 character/expression 快照）、
+  张力时间序列（`decision_json.relationship`）。
+- 新增 `GET /strategies`、`GET /relation`；`GET /character` 沿用 M1。
+- 新增唯一写接口 `POST /judge/override`：`{session_id, action}`，10 分钟 TTL、用掉即删、
+  并发只生效一次（`Store.take_meta` 原子消费）、写审计（最近 20 条）；
+  只覆盖下一轮判定，不跳过 `auto` 冷却，不做人格锁定。
+- `decision_json` 增加 `relationship` 快照，供 `/relation` 与审计使用。
+
+### 2026-12-08 问题报告修复
+
+- **召回可观测（问题 3）**：新增 `INFO_RECALL`（短期）与扩展 `INFO_LONGTERM_RECALL`
+  （hits / 注入 id / score / usage / cut / explored / query_sha），回答"这一轮到底召回了什么"。
+- **注入同质化（问题 1）**：长期记忆增加字符 2-gram 近重复过滤（Overlap ≥ 0.82）、
+  usage 负反馈（反复注入轻微降权）、以及"全部入选者都被用过时换入一条未使用候选"的探索位。
+- **版本事实冲突（问题 2）**：同槽位只召回 `updated_at` 最新的一条；抽取提示词收紧
+  `slot_key`（版本/模型/配置值等可替换属性必须给稳定槽位）。
+- **proactive 串通道（问题 4.1）**：新增 `proactive.allowed_platforms` 平台白名单；
+  自发送日志带 `session_id`/`platform`，拒绝非法 session，不再回退到"首个可用通道"。
+- **标题回填（问题 5）**：补回归测试锁定幂等（第二次启动不再重写）。
+- 新增测试 `tests/test_recall_bugfix.py`、`tests/test_strategies.py`；全量 317 项。
+
+---
+
+## v0.9.0-preview.3（预览版，未发布市场）
+
+
+### M3 表达编排钩子
+
+按 `docs/ROADMAP.md` §7 实现：只输出「表达意图」，不内置 TTS / 表情包 / 分段发送。
+
+- `TurnDecision` 增加 `expression: dict | None`（`segment` / `soften` / `emoji_intent` / `reason`）；
+  关闭时保持 `None`，`to_dict()` 不输出该字段。
+- 新增 `ctm/expression.py`：由 persona 模式 + 角色状态推导——`comfort` → 软化并建议分段、
+  `playful` → 允许表情意图、`serious` → 收敛；精力低（<0.4）建议分段、心情低（<0.4）建议软化。
+- 通过 `event.set_extra("ctm_expression", …)` 暴露；宿主插件可注册
+  `on_ctm_expression(expression, decision)` 接管实际表达，单个宿主异常只记 `WARN_EXPRESSION`。
+- 新增配置组 `expression`（默认开启，可关闭）。
+
+### 默认策略调整（按用户要求）
+
+- `character.enabled`、`proactive.enabled`、`expression.enabled` 默认改为 **开启**；
+  仍可在面板关闭，关闭时行为与旧版一致。
+- `character.energy_decay_per_hour` 由 `0.06` 调慢到 **`0.02`**：空闲时每小时只掉约 2% 精力，
+  睡眠恢复与深夜惩罚不变。
+- 新增 `tests/test_expression.py`（映射、开关、宿主回调容错）；全量单测从 283 增至 297。
+
+---
+
+## v0.9.0-preview.2（预览版，未发布市场）
+
+
+### M2 主动行为钩子（默认关闭）
+
+按 `docs/ROADMAP.md` §6 实现。**默认关闭**，关闭时不建表、不扫描、不发送，行为与 v0.8.6 一致。
+
+- 新增 `ctm/proactive.py`：`ProactiveIntent` + 候选收集（张力 / 未完成承诺 / 长期任务）+
+  9 道闸门（启用 → 静音时段 → 会话 48h 有活动 → 静默 ≥8h → 两次主动间隔 → 每日上限 →
+  精力门 → 置信度门 → 去重）+ 模板组装 + 可选润色（失败回退模板）。
+- 新增迁移 `004_proactive.sql`（`proactive_intents`，`dedupe_key` 唯一），`SCHEMA_VERSION` 3→4；
+  意图 30 天后清理，`plugin_meta` 记每会话 `last_sent_at`。
+- 投递顺序：意图先落库（审计 + 去重依据）→ 宿主插件 `on_ctm_proactive_intent(intent)` 接管（`acked`）
+  → 否则 `self_send=true` 时由 CTM `context.send_message` 只发回原会话（失败重试 1 次后 `skipped`）。
+  宿主回调抛异常只记 WARN，降级为「只落库」，不影响主链路。
+- 后台扫描任务（默认 10 分钟一次，`proactive.scan_interval_minutes`），随插件卸载限时取消。
+- 新增只读路由 `GET /character`、`GET /intents` 与写路由 `POST /intents/ack`；
+  新增命令 `/ctm intents`；`/ctm doctor` 在启用时追加可选「主动行为」项。
+- 新增 `LogCode.PROACTIVE_*`；测试覆盖闸门矩阵、去重与 reload、宿主异常降级、
+  `self_send=false` 时不调用平台发送、24 小时模拟不超每日上限。
+
+## v0.9.0-preview.1（预览版，未发布市场）
+
+### M1 角色状态层（默认关闭）
+
+按 `docs/ROADMAP.md` §5 实现。**默认关闭**，关闭时不注入、不写 `decision_json`，与 v0.8.6 一致。
+
+- 新增 `ctm/character.py`：`CharacterState`（`persona_key` 主键）+ 纯函数 `advance()`（清醒衰减 /
+  睡眠恢复 / 心情回归基线 / clamp）与 `apply_turn()`（深夜扣精力、负情绪压心情、长消息轻微降精力），
+  `time_context`（深夜/清晨/午休/下午/晚上 + 距上次交互）**派生不落库**。
+- 新增迁移 `003_character_state.sql`（`character_state`），`SCHEMA_VERSION` 2→3；只增表不改旧表。
+- 新增配置组 `character`（默认 `enabled=false`）：衰减/恢复速率、心情基线、睡眠时段、
+  深夜惩罚、注入段上限 `max_inject_chars=60`。
+- 注入：`on_llm_request` 追加独立临时内容块「角色此刻」，与长期记忆共用预算；
+  预算不足整段丢弃（优先级最低：长期记忆先装）。
+- `turn_logs.decision_json` 增加 `character: {energy, mood, time_context, reasons, persona_key}`。
+- 新增命令 `/ctm character`、只读路由 `GET /character`；`/ctm doctor` 启用时追加可选「角色状态」项。
+- 新增测试 `tests/test_character.py`（演进数学 / clamp / 跨天睡眠 / persona 隔离 / 迁移 2→4 /
+  budget drop）与 `tests/test_injection_snapshot.py`（新开关关闭时注入逐字节不变）。
+
+---
+
+## v0.8.7-preview.1（预览版，未发布市场）
+
+以 `v0.8.6` 正式版为基线开启下一轮预览。本版只同步版本号与文档，代码与 0.8.6 相同。
 
 ---
 
@@ -253,7 +683,7 @@
 
 ### 说明
 
-- 本版**不含**多图聚合修复：那条修正在 `preview` 分支继续开发（下一版 `v0.8.6-preview.1`）。
+- 本版**不含**多图聚合修复：那条修正在 `preview` 分支继续开发（下一版 `v0.8.6`）。
 
 ---
 
