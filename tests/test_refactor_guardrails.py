@@ -55,6 +55,59 @@ class HeuristicGuardrailTest(unittest.TestCase):
             self.assertEqual(result.__dict__, case["result"], case["msg"])
 
 
+class MigrationGuardrailTest(unittest.TestCase):
+    def test_v5_database_upgrades_to_v6_preserving_data(self) -> None:
+        import sqlite3
+        import tempfile
+
+        from astrbot_plugin_ctm.ctm.store import SCHEMA_VERSION, Store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "old.db"
+            conn = sqlite3.connect(db_path)
+            for name in (
+                "001_init.sql",
+                "002_plugin_meta.sql",
+                "003_character_state.sql",
+                "004_proactive.sql",
+                "005_auth.sql",
+            ):
+                sql = (ROOT / "ctm" / "sql" / name).read_text(encoding="utf-8")
+                conn.executescript(sql)
+            conn.execute("PRAGMA user_version=5")
+            conn.execute(
+                "INSERT INTO sessions(session_id, user_id, created_at, updated_at) "
+                "VALUES ('webchat:Friend:u1','u1',1.0,1.0)"
+            )
+            conn.execute(
+                "INSERT INTO topics(session_id,title,summary,status,created_at,last_active_at) "
+                "VALUES ('webchat:Friend:u1','旧话题','旧摘要','active',1.0,1.0)"
+            )
+            conn.commit()
+            conn.close()
+
+            store = Store(db_path)
+            store.init()
+            try:
+                conn = store._require()  # noqa: SLF001
+                version = conn.execute("PRAGMA user_version").fetchone()[0]
+                self.assertEqual(version, SCHEMA_VERSION)
+                tables = {
+                    row[0]
+                    for row in conn.execute(
+                        "SELECT name FROM sqlite_master WHERE type='table'"
+                    )
+                }
+                self.assertIn("character_history", tables)
+                self.assertIn("auth_sessions", tables)
+                title = conn.execute(
+                    "SELECT title FROM topics WHERE session_id='webchat:Friend:u1'"
+                ).fetchone()[0]
+                self.assertEqual(title, "旧话题")
+            finally:
+                store.close()
+
+
 class ParamGuardrailTest(unittest.TestCase):
     def test_parse_int_in_range(self) -> None:
         from astrbot_plugin_ctm.ctm.params import as_id, parse_int_in_range
