@@ -202,7 +202,7 @@ class PageApi:
 
     def _proactive_overview(self, plugin: Any) -> dict[str, Any]:
         """概览用：主动行为开关与待处理意图数。"""
-        if plugin._proactive is None:  # noqa: SLF001
+        if not plugin.proactive_available:
             return {"enabled": False, "pending": 0}
         try:
             pending = len(
@@ -434,7 +434,7 @@ class PageApi:
     async def api_intents(self) -> Any:
         """最近的主动意图（M2）。"""
         plugin = self.plugin
-        if plugin._proactive is None:  # noqa: SLF001
+        if not plugin.proactive_available:
             return json_response({"items": [], "enabled": False})
         try:
             limit = parse_limit(request.query.get("limit"))
@@ -466,7 +466,7 @@ class PageApi:
     async def api_intents_ack(self) -> Any:
         """把一条主动意图标为已接管（写操作，供宿主/页面确认）。"""
         plugin = self.plugin
-        if plugin._proactive is None:  # noqa: SLF001
+        if not plugin.proactive_available:
             return error_response("proactive disabled", status_code=400)
         body = await _read_body()
         intent_id = _as_id(body.get("id"))
@@ -628,7 +628,7 @@ class PageApi:
         return json_response(
             {
                 "db": plugin.store.health(),
-                "archive_queue": plugin.archiver._queue.qsize(),  # noqa: SLF001
+                "archive_queue": plugin.archive_queue_size(),
                 "aggregation_active": len(plugin.aggregation.active_rounds()),
                 "longterm": {
                     "enabled": plugin.lt is not None,
