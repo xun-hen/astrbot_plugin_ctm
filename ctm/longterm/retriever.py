@@ -189,27 +189,11 @@ class Retriever:
             score = max(0.0, score - REPETITION_PENALTY * repetition)
         return score
 
-    def select(
-        self,
-        rows: list[dict[str, Any]],
-        *,
-        query: str,
-        now: float | None = None,
-    ) -> RecallResult:
-        """排序、去重并按 Token 预算装箱。
-
-        Args:
-            rows: 候选记忆行。
-            query: 当前用户消息。
-            now: 当前 Unix 秒；None 时取系统时间。
-
-        Returns:
-            渲染好的召回结果。
-        """
-        now = time.time() if now is None else now
-        query_tokens = tokenize(query)
+    def _collapse_slots(
+        self, rows: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """同槽位冲突只保留 updated_at 最新的一条（其余记 slot_conflict）。"""
         dropped: list[dict[str, Any]] = []
-
         # 1) 同槽位冲突取最新（2026-12-08 报告问题 2）：同一 (kind, slot_key)
         #    只保留 updated_at 最新的一条，其余不进候选并记 slot_conflict。
         by_slot: dict[tuple[str, str], dict[str, Any]] = {}
@@ -232,6 +216,31 @@ class Retriever:
             by_slot[key] = newer
             dropped.append(_drop(older, "slot_conflict"))
         merged_rows.extend(by_slot.values())
+
+        return merged_rows, dropped
+
+    def select(
+        self,
+        rows: list[dict[str, Any]],
+        *,
+        query: str,
+        now: float | None = None,
+    ) -> RecallResult:
+        """排序、去重并按 Token 预算装箱。
+
+        Args:
+            rows: 候选记忆行。
+            query: 当前用户消息。
+            now: 当前 Unix 秒；None 时取系统时间。
+
+        Returns:
+            渲染好的召回结果。
+        """
+        now = time.time() if now is None else now
+        query_tokens = tokenize(query)
+        dropped: list[dict[str, Any]] = []
+
+        merged_rows, dropped = self._collapse_slots(rows)
 
         # 2) 打分排序；usage 负反馈在 score() 里。
         scored = [

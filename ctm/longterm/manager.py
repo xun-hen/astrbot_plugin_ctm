@@ -520,6 +520,89 @@ class LongTermMemory:
         events.append(now)
         return True
 
+    def _try_update_slot(
+        self,
+        scope_type: str,
+        scope_id: str,
+        kind: str,
+        slot: str,
+        content: str,
+        confidence: float,
+    ) -> bool:
+        """同槽位存在时按旧规则更新；返回是否命中并处理。"""
+        if slot:
+            slot_row = self.store.find_by_slot(
+                scope_type, scope_id, kind, slot
+            )
+            if slot_row is not None:
+                if confidence >= float(slot_row["confidence"]) - 0.1:
+                    self.store.update(
+                        str(slot_row["id"]),
+                        content=content,
+                        confidence=max(confidence, float(slot_row["confidence"])),
+                        evidence_count=int(slot_row["evidence_count"]) + 1,
+                        dedupe_hash=_dedupe_hash(
+                            scope_type,
+                            scope_id,
+                            kind,
+                            slot,
+                            content,
+                        ),
+                    )
+                    self.store.audit(
+                        memory_id=str(slot_row["id"]),
+                        scope_type=scope_type,
+                        scope_id=scope_id,
+                        action="update",
+                        detail=json.dumps({"content": content}, ensure_ascii=False),
+                    )
+                return True
+
+        return False
+
+    def _try_merge_similar(
+        self,
+        scope_type: str,
+        scope_id: str,
+        kind: str,
+        content: str,
+        confidence: float,
+        importance: float,
+    ) -> bool:
+        """同义条目合并；返回是否命中并处理。"""
+        # 同义条目合并（问题 5）：精确 hash 与槽位都没命中时，再找一条高度重合的
+        # 现有条目（如「已装 v0.4.2 + meme_manager 5.2.5」与「助手环境已装 v0.4.2
+        # 与 meme_manager 5.2.5」），合并证据而不是另起一行。
+        similar = self._find_similar_row(scope_type, scope_id, kind, content)
+        if similar is not None:
+            updates: dict[str, Any] = {
+                "evidence_count": int(similar["evidence_count"]) + 1,
+                "confidence": min(
+                    1.0, max(float(similar["confidence"]), confidence) + 0.03
+                ),
+                "importance": max(float(similar["importance"]), importance),
+            }
+            # 合并时若内容不同，用**新证据覆盖旧值**（问题 5）；但更简略的新内容
+            # 若无新增「值」则不覆盖，避免丢细节（复核 P2）。
+            old_content = str(similar.get("content") or "")
+            overwrote = _should_overwrite(old_content, content)
+            if overwrote:
+                updates["content"] = content
+            self.store.update(str(similar["id"]), **updates)
+            self.store.audit(
+                memory_id=str(similar["id"]),
+                scope_type=scope_type,
+                scope_id=scope_id,
+                action="merge",
+                detail=json.dumps(
+                    {"content": content, "overwrote": overwrote},
+                    ensure_ascii=False,
+                ),
+            )
+            return True
+
+        return False
+
     def _apply_candidate(
         self,
         job: dict[str, Any],
@@ -574,63 +657,18 @@ class LongTermMemory:
                 )
             return
 
-        if slot:
-            slot_row = self.store.find_by_slot(
-                scope_type, scope_id, candidate.kind, slot
-            )
-            if slot_row is not None:
-                if confidence >= float(slot_row["confidence"]) - 0.1:
-                    self.store.update(
-                        str(slot_row["id"]),
-                        content=content,
-                        confidence=max(confidence, float(slot_row["confidence"])),
-                        evidence_count=int(slot_row["evidence_count"]) + 1,
-                        dedupe_hash=_dedupe_hash(
-                            scope_type,
-                            scope_id,
-                            candidate.kind,
-                            slot,
-                            content,
-                        ),
-                    )
-                    self.store.audit(
-                        memory_id=str(slot_row["id"]),
-                        scope_type=scope_type,
-                        scope_id=scope_id,
-                        action="update",
-                        detail=json.dumps({"content": content}, ensure_ascii=False),
-                    )
-                return
-
-        # 同义条目合并（问题 5）：精确 hash 与槽位都没命中时，再找一条高度重合的
-        # 现有条目（如「已装 v0.4.2 + meme_manager 5.2.5」与「助手环境已装 v0.4.2
-        # 与 meme_manager 5.2.5」），合并证据而不是另起一行。
-        similar = self._find_similar_row(scope_type, scope_id, candidate.kind, content)
-        if similar is not None:
-            updates: dict[str, Any] = {
-                "evidence_count": int(similar["evidence_count"]) + 1,
-                "confidence": min(
-                    1.0, max(float(similar["confidence"]), confidence) + 0.03
-                ),
-                "importance": max(float(similar["importance"]), candidate.importance),
-            }
-            # 合并时若内容不同，用**新证据覆盖旧值**（问题 5）；但更简略的新内容
-            # 若无新增「值」则不覆盖，避免丢细节（复核 P2）。
-            old_content = str(similar.get("content") or "")
-            overwrote = _should_overwrite(old_content, content)
-            if overwrote:
-                updates["content"] = content
-            self.store.update(str(similar["id"]), **updates)
-            self.store.audit(
-                memory_id=str(similar["id"]),
-                scope_type=scope_type,
-                scope_id=scope_id,
-                action="merge",
-                detail=json.dumps(
-                    {"content": content, "overwrote": overwrote},
-                    ensure_ascii=False,
-                ),
-            )
+        if slot and self._try_update_slot(
+            scope_type, scope_id, candidate.kind, slot, content, confidence
+        ):
+            return
+        if self._try_merge_similar(
+            scope_type,
+            scope_id,
+            candidate.kind,
+            content,
+            confidence,
+            candidate.importance,
+        ):
             return
 
         now = time.time()
