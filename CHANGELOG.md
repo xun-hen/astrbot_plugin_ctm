@@ -1,5 +1,31 @@
 # CHANGELOG
 
+## v0.9.0-preview.28（阶段3重构预览版，未发布市场）
+
+### R4 · 事件流水线继续拆分
+
+- `on_message` 抽出 `_finalize_turn`（话题/情绪/角色/表达落状态 + DECISION_EXTRA）与 `_record_turn_metrics`（计数器与召回/决策日志）；`on_message` 约 305 → 207 行。
+
+### R5 · 启动与存储阻塞继续治理
+
+- 插件启动的 `Store.init`、脏标题回填、popped 迁移、指令残句清理、话题栈裁剪、`LongTermStore.init` 改用 `asyncio.to_thread`；SQLite schema/事务/WAL/锁不变。
+
+### R8-B · ActivePluginSlot
+
+- 新增 `ctm/runtime.py` 的 `ActivePluginSlot`；`_ACTIVE_PLUGIN_SLOT` 成为主存储，`main._ACTIVE_PLUGIN` 继续作为外部兼容镜像同步更新，`active_plugin()` 返回值与 R8-A 语义不变。
+
+### R10 · 登录页前端小步
+
+- 纯 SVG 图表（line/radar/bar/legend）从 `pages/login/app.js` 拆到 `pages/login/charts.js`，通过 `window.CtmCharts` 注入；`index.html` 保持先 charts.js 后 app.js。
+- `app.js` 1740 → 1557 行；Node 语法检查通过。
+
+### 其他
+
+- 统一 `character.py` / `proactive.py` 重复的 `HH:MM` 解析到 `ctm/timeutil.py`。
+- 测试：纯标准库 `441 tests OK (skipped=37)`；AstrBot 本地运行时全量通过。
+
+---
+
 ## v0.9.0-preview.27（阶段2重构预览版，未发布市场）
 
 ### R3 · 插件门面解耦
