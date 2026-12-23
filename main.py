@@ -932,6 +932,30 @@ class CtmPlugin(Star):
         decision = self._apply_persona_route(
             session_id, decision, intent_payload
         )
+        decision = await self._finalize_turn(
+            event,
+            signal,
+            session_id,
+            state,
+            decision,
+            old_topic,
+            switched,
+            backtrack_old,
+        )
+        self._record_turn_metrics(decision, signal, session_id, switched)
+
+    async def _finalize_turn(
+        self,
+        event: AstrMessageEvent,
+        signal: Any,
+        session_id: str,
+        state: Any,
+        decision: TurnDecision,
+        old_topic: Any,
+        switched: bool,
+        backtrack_old: int | None,
+    ) -> TurnDecision:
+        """R4：落话题/情绪/角色/表达状态并挂载 decision 事件 extra。"""
         # 软切与硬切都要归档旧话题：之前硬切把 old_topic_id 置空，导致
         # `auto` 模式是细节丢失最严重的一条路（见诊断报告 3.2）。
         archive_old_topic = None
@@ -941,7 +965,7 @@ class CtmPlugin(Star):
             in (TopicAction.SOFT_BOUNDARY, TopicAction.HARD_SWITCH)
         ):
             archive_old_topic = old_topic.topic_id
-        if modes.should_persist_state(self.cfg.topic.mode, debug):
+        if modes.should_persist_state(self.cfg.topic.mode, self.cfg.topic.debug_mode):
             self._apply_topic_action(signal, state, decision, force_hard=False)
             # 若本轮是回溯弹栈，被弹下的话题也要留摘要（否则内容全丢）。
             self._pending_old_topic[session_id] = (
@@ -969,6 +993,16 @@ class CtmPlugin(Star):
                 error=str(exc),
             )
         event.set_extra(DECISION_EXTRA, decision)
+        return decision
+
+    def _record_turn_metrics(
+        self,
+        decision: TurnDecision,
+        signal: Any,
+        session_id: str,
+        switched: bool,
+    ) -> None:
+        """R4：累计决策诊断计数并输出召回/决策日志。"""
         self.diag.turns += 1
         self.diag.decisions += 1
         # 功能闭环：证明这些能力"真的产出过"，而不是只有接线（自检的可选闭环项用）。
