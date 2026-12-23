@@ -2217,6 +2217,59 @@ class CtmPlugin(Star):
         return f"已删除 {deleted} 条记忆。" if deleted else "没有找到匹配记忆。"
 
     # ------------------------------------------------------------------ 内部
+    # ------------------------------------------------------------------ 命令/页面只读门面（R3）
+    def is_topic_disabled(self, session_id: str) -> bool:
+        """本会话是否被 `/ctm topic off` 关闭话题判定。"""
+        return session_id in self._topic_disabled
+
+    def set_topic_disabled(self, session_id: str, disabled: bool) -> None:
+        """设置本会话话题判定开关；`off` 保留有界集合语义。"""
+        if disabled:
+            bounded_add(self._topic_disabled, session_id)
+        else:
+            self._topic_disabled.discard(session_id)
+
+    def is_expression_disabled(self, session_id: str) -> bool:
+        """本会话是否被 `/ctm expression off` 关闭 EVL。"""
+        return session_id in self._evl_disabled
+
+    def set_expression_disabled(self, session_id: str, disabled: bool) -> None:
+        """设置本会话 EVL 开关。"""
+        if disabled:
+            bounded_add(self._evl_disabled, session_id)
+        else:
+            self._evl_disabled.discard(session_id)
+
+    async def persona_key_for(self, session_id: str) -> str:
+        """供命令层读取当前会话 persona key。"""
+        return await self._persona_key_for(session_id)
+
+    def load_character_state(self, persona_key: str) -> Any:
+        """供命令层读取已落库的角色状态。"""
+        return self._load_character_state(persona_key)
+
+    @property
+    def proactive_available(self) -> bool:
+        """主动行为管理器是否已装配（不暴露管理器内部）。"""
+        return getattr(self, "_proactive", None) is not None
+
+    @property
+    def handler_binding(self) -> dict[str, Any]:
+        """handler 绑定自检快照（只读副本）。"""
+        return dict(getattr(self, "_handler_binding", None) or {})
+
+    @property
+    def plugin_set_state(self) -> str:
+        return str(getattr(self, "_plugin_set_state", "unknown") or "unknown")
+
+    @property
+    def started_at(self) -> float:
+        return float(getattr(self, "_started_at", 0.0) or 0.0)
+
+    def archive_queue_size(self) -> int:
+        """归档队列长度（供 `/ctm health` 与页面健康检查读取）。"""
+        return self.archiver.queue_size()
+
     def _resolve_db_path(self) -> Path:
         """把配置里的 db_path 解析成绝对路径（相对路径基于插件数据目录）。"""
         raw = Path(self.cfg.db_path)

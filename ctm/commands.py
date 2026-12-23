@@ -127,7 +127,7 @@ class CtmCommands:
         action = args[0] if args else "status"
         if action == "status":
             state = plugin.topic_sm.load(session_id)
-            disabled = session_id in plugin._topic_disabled  # noqa: SLF001
+            disabled = plugin.is_topic_disabled(session_id)
             return "\n".join(
                 [
                     f"模式：{plugin.cfg.topic.mode}"
@@ -150,9 +150,9 @@ class CtmCommands:
             return "已忘记当前话题，下一条消息将重新建档。"
         if action in {"off", "on"}:
             if action == "off":
-                bounded_add(plugin._topic_disabled, session_id)  # noqa: SLF001
+                plugin.set_topic_disabled(session_id, True)
                 return "本会话已关闭自动话题判定（长期记忆不受影响）。"
-            plugin._topic_disabled.discard(session_id)  # noqa: SLF001
+            plugin.set_topic_disabled(session_id, False)
             return "本会话已恢复自动话题判定。"
         return "用法：/ctm topic status|new [标题]|forget|off|on"
 
@@ -302,21 +302,17 @@ class CtmCommands:
         plugin = self._plugin
         session_id = str(getattr(event, "unified_msg_origin", ""))
         action = (args[0] if args else "status").lower()
-        disabled = getattr(plugin, "_evl_disabled", None)
-        if disabled is None:
-            disabled = set()
-            plugin._evl_disabled = disabled
         if action == "off":
-            bounded_add(disabled, session_id)
+            plugin.set_expression_disabled(session_id, True)
             return "本会话已关闭表达变异（分句），回复将保持原始文本。"
         if action == "on":
-            disabled.discard(session_id)
+            plugin.set_expression_disabled(session_id, False)
             return "本会话已开启表达变异（分句）。"
         if action == "status":
             enabled = bool(getattr(plugin.cfg, "evl", None) and plugin.cfg.evl.enabled)
             return (
                 f"表达变异（分句）：全局{'开' if enabled else '关'}，"
-                f"本会话{'已关闭' if session_id in disabled else '开启'}"
+                f"本会话{'已关闭' if plugin.is_expression_disabled(session_id) else '开启'}"
             )
         return "用法：/ctm expression off|on|status"
 
@@ -327,9 +323,9 @@ class CtmCommands:
         if not cfg.enabled:
             return "角色状态未启用（character.enabled=false）。"
         session_id = str(getattr(event, "unified_msg_origin", ""))
-        persona_key = await plugin._persona_key_for(session_id)  # noqa: SLF001
+        persona_key = await plugin.persona_key_for(session_id)
         now = time.time()
-        state = plugin._load_character_state(persona_key)  # noqa: SLF001
+        state = plugin.load_character_state(persona_key)
         if state is None:
             state = character_mod.initial(persona_key, now, cfg)
         state = character_mod.advance(state, now, cfg)
@@ -354,7 +350,7 @@ class CtmCommands:
     async def intents(self, event: Any, args: list[str]) -> str:
         """`/ctm intents`：查看最近的主动意图与投递状态（M2）。"""
         plugin = self._plugin
-        if getattr(plugin, "_proactive", None) is None:
+        if not plugin.proactive_available:
             return "主动行为未启用（proactive.enabled=false）。"
         limit = _int_arg(args, 10)
         rows = plugin.store.list_proactive_intents(limit=limit)
@@ -503,14 +499,14 @@ class CtmCommands:
         plugin = self._plugin
         store_health = plugin.store.health()
         diag = plugin.diag.as_dict()
-        binding = getattr(plugin, "_handler_binding", None) or {}
+        binding = plugin.handler_binding
         lines = [
             f"store: {'ok' if store_health.get('ok') else 'error'} "
             f"{store_health.get('path', '')}",
-            f"archive queue: {plugin.archiver._queue.qsize()}",  # noqa: SLF001
+            f"archive queue: {plugin.archive_queue_size()}",
             f"longterm: {'ok' if plugin.lt is not None else 'off'}",
             f"handlers: {describe_binding(binding)}",
-            f"plugin_set: {getattr(plugin, '_plugin_set_state', 'unknown')}",
+            f"plugin_set: {plugin.plugin_set_state}",
             f"入口: entries={diag['entries']} decisions={diag['decisions']} "
             f"skips={diag['skips']} no_decision={diag['no_decision']} "
             f"llm_requests={diag['llm_requests']}",
