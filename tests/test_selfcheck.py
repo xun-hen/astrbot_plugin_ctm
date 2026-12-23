@@ -86,6 +86,25 @@ class _Plugin:
         self._started_at = time.time() - uptime
         self._topic_disabled: set[str] = set()
 
+    @property
+    def plugin_set_state(self) -> str:
+        return self._plugin_set_state
+
+    @property
+    def handler_binding(self) -> dict:
+        return self._handler_binding or {}
+
+    @property
+    def proactive_available(self) -> bool:
+        return getattr(self, "_proactive", None) is not None
+
+    @property
+    def started_at(self) -> float:
+        return self._started_at
+
+    def is_topic_disabled(self, session_id: str) -> bool:
+        return session_id in self._topic_disabled
+
 
 def _by_id(result: dict) -> dict[str, dict]:
     return {item["id"]: item for item in result["items"]}
