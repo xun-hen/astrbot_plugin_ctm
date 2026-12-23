@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## v0.9.0-preview.27（阶段2重构预览版，未发布市场）
+
+### R3 · 插件门面解耦
+
+- 命令层：`topic off/on`、`expression off/on`、角色状态读取、主动行为状态、健康检查改用 `CtmPlugin` 只读门面；新增 `_set_topic_disabled` 语义对应的 `set_topic_disabled` 等公开方法。
+- 页面 API：主动行为检查改用 `proactive_available`，归档队列长度改用 `archive_queue_size`。
+- 自检：改用 `plugin_set_state` / `handler_binding` / `proactive_available` / `is_topic_disabled` / `started_at`，保留缺省兜底。
+
+### R6 · 长期记忆拆分
+
+- 召回 `select` 抽出同槽位冲突处理 `_collapse_slots`。
+- 记忆写入 `_apply_candidate` 抽出 `_try_update_slot`、`_try_merge_similar`，保留槽位覆盖/同义合并/审计语义。
+
+### R4 · 事件流水线
+
+- `on_message` 抽出 `_prepare_turn_judgement`、`_resolve_turn_intent`；保持话题判定、并行意图任务、override 消费与合并模式兜底的原有顺序。
+
+### R5 · 认证阻塞治理（小步）
+
+- 登录/注册/状态/退出改由 `asyncio.to_thread` 调用；`AuthService` 公开方法加可重入锁串行化，PBKDF2 哈希不再阻塞事件循环。
+- 存储访问进一步线程化、SQLite schema/事务/锁模型不变。
+
+### 未在本轮（另案评审）
+
+- R8-B `ActivePluginSlot`（外部兼容性未确认）。
+- R10 前端页面拆分。
+- 其余同步 SQLite 访问的全面线程化。
+
+---
+
 ## v0.9.0-preview.26（重构预览版，未发布市场）
 
 在 `v0.9.0-preview.25` 文档基础上，加入阶段 0+1 与 R8-A 行为保持重构；`preview` 分支保持非重构的 `v0.9.0-preview.25`。
