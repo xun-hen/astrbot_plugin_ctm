@@ -643,6 +643,99 @@ class CtmPlugin(Star):
         return decision
 
     # ------------------------------------------------------------------ 消息入口
+    async def _prepare_turn_judgement(
+        self,
+        signal: Any,
+        state: Any,
+        session_id: str,
+        recent_list: list[str],
+        last_assistant: str,
+    ) -> tuple[Any, bool, bool, Any, bool, Any]:
+        """R4：启动并行意图任务并等待话题判定（保持原调用顺序）。"""
+        verdict = None
+        intent_cfg = getattr(self.cfg, "intent", None)
+        intent_enabled = bool(intent_cfg and intent_cfg.enabled)
+        merged_mode = bool(
+            intent_enabled
+            and intent_cfg.model_mode == "merged"
+            and self.topic_judge is not None
+        )
+        rule_result = self._intent_rule(signal.text) if intent_enabled else None
+        high_rule = bool(
+            rule_result is not None and rule_result.confidence >= 0.85
+        )
+        with_intent = bool(merged_mode and not high_rule)
+        intent_task = None
+        if intent_enabled and not merged_mode:
+            intent_task = asyncio.create_task(
+                self._intent_for(
+                    signal.text,
+                    session_id=session_id,
+                    recent=recent_list,
+                    last_assistant=last_assistant,
+                )
+            )
+        if self.topic_judge is not None:
+            try:
+                verdict = await self.topic_judge.judge(
+                    session_id=session_id,
+                    message=signal.text,
+                    state=state,
+                    recent=recent_list,
+                    last_assistant=last_assistant,
+                    with_intent=with_intent,
+                )
+            except Exception:  # noqa: BLE001
+                verdict = None
+        return (
+            verdict,
+            intent_enabled,
+            merged_mode,
+            rule_result,
+            high_rule,
+            intent_task,
+        )
+
+    async def _resolve_turn_intent(
+        self,
+        signal: Any,
+        session_id: str,
+        recent_list: list[str],
+        last_assistant: str,
+        intent_enabled: bool,
+        merged_mode: bool,
+        rule_result: Any,
+        high_rule: bool,
+        intent_task: Any,
+        verdict: Any,
+    ) -> dict[str, Any] | None:
+        """R4：取并行意图结果，或合并模式回退单独模型并融合。"""
+        intent_payload = None
+        if intent_task is not None:
+            try:
+                intent_payload = await intent_task
+            except Exception:  # noqa: BLE001
+                intent_payload = None
+        elif intent_enabled and merged_mode:
+            model_result = None
+            if not high_rule:
+                raw_intent = (
+                    getattr(verdict, "intent_data", None)
+                    if verdict is not None
+                    else None
+                )
+                if isinstance(raw_intent, dict):
+                    model_result = parse_intent(json.dumps(raw_intent))
+                if model_result is None:
+                    model_result = await self._intent_model(
+                        signal.text,
+                        session_id=session_id,
+                        recent=recent_list,
+                        last_assistant=last_assistant,
+                    )
+            intent_payload = self._intent_payload(rule_result, model_result)
+        return intent_payload
+
     async def on_message(self, event: AstrMessageEvent) -> None:
         """处理一条消息：感知 → 召回 → 决策 → 挂到事件上。
 
@@ -760,41 +853,20 @@ class CtmPlugin(Star):
         relationship = self.relationship.load(session_id)
         candidates = self.memory.recall_candidates(signal, state)
         old_topic = state.focus()
-        verdict = None
-        intent_cfg = getattr(self.cfg, "intent", None)
-        intent_enabled = bool(intent_cfg and intent_cfg.enabled)
-        merged_mode = bool(
-            intent_enabled
-            and intent_cfg.model_mode == "merged"
-            and self.topic_judge is not None
+        (
+            verdict,
+            intent_enabled,
+            merged_mode,
+            rule_result,
+            high_rule,
+            intent_task,
+        ) = await self._prepare_turn_judgement(
+            signal,
+            state,
+            session_id,
+            recent_list,
+            self._last_assistant.get(session_id, ""),
         )
-        rule_result = self._intent_rule(signal.text) if intent_enabled else None
-        high_rule = bool(
-            rule_result is not None and rule_result.confidence >= 0.85
-        )
-        with_intent = bool(merged_mode and not high_rule)
-        intent_task = None
-        if intent_enabled and not merged_mode:
-            intent_task = asyncio.create_task(
-                self._intent_for(
-                    signal.text,
-                    session_id=session_id,
-                    recent=recent_list,
-                    last_assistant=self._last_assistant.get(session_id, ""),
-                )
-            )
-        if self.topic_judge is not None:
-            try:
-                verdict = await self.topic_judge.judge(
-                    session_id=session_id,
-                    message=signal.text,
-                    state=state,
-                    recent=recent_list,
-                    last_assistant=self._last_assistant.get(session_id, ""),
-                    with_intent=with_intent,
-                )
-            except Exception:  # noqa: BLE001
-                verdict = None
         debug = self.cfg.topic.debug_mode
         switched = False
         # M4 一次性判定纠正：take() 原子消费，只影响本轮；auto 不会跳过冷却。
@@ -815,30 +887,18 @@ class CtmPlugin(Star):
                     session_id=session_id,
                     action=overridden_action.value,
                 )
-        intent_payload = None
-        if intent_task is not None:
-            try:
-                intent_payload = await intent_task
-            except Exception:  # noqa: BLE001
-                intent_payload = None
-        elif intent_enabled and merged_mode:
-            model_result = None
-            if not high_rule:
-                raw_intent = (
-                    getattr(verdict, "intent_data", None)
-                    if verdict is not None
-                    else None
-                )
-                if isinstance(raw_intent, dict):
-                    model_result = parse_intent(json.dumps(raw_intent))
-                if model_result is None:
-                    model_result = await self._intent_model(
-                        signal.text,
-                        session_id=session_id,
-                        recent=recent_list,
-                        last_assistant=self._last_assistant.get(session_id, ""),
-                    )
-            intent_payload = self._intent_payload(rule_result, model_result)
+        intent_payload = await self._resolve_turn_intent(
+            signal,
+            session_id,
+            recent_list,
+            self._last_assistant.get(session_id, ""),
+            intent_enabled,
+            merged_mode,
+            rule_result,
+            high_rule,
+            intent_task,
+            verdict,
+        )
         try:
             decision = self.cognition.decide(
                 signal,
