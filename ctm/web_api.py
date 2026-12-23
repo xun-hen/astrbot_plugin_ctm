@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any
@@ -487,7 +488,9 @@ class PageApi:
         """
         token = str(request.query.get("token") or "") or request.cookies.get(AUTH_COOKIE)
         try:
-            data = self.plugin.auth_service.status(token)
+            data = await asyncio.to_thread(
+                self.plugin.auth_service.status, token
+            )
         except Exception as exc:  # noqa: BLE001
             return error_response(f"auth status failed: {exc}", status_code=500)
         headers = None
@@ -499,7 +502,8 @@ class PageApi:
         """创建唯一账户（用户名 + 密码，无邮箱），成功后直接建立会话。"""
         body = await _read_body()
         try:
-            token, account = self.plugin.auth_service.register(
+            token, account = await asyncio.to_thread(
+                self.plugin.auth_service.register,
                 str(body.get("username") or ""),
                 str(body.get("password") or ""),
             )
@@ -523,7 +527,8 @@ class PageApi:
         """用户名/密码登录，成功后写入会话 Cookie。"""
         body = await _read_body()
         try:
-            token, account = self.plugin.auth_service.login(
+            token, account = await asyncio.to_thread(
+                self.plugin.auth_service.login,
                 str(body.get("username") or ""),
                 str(body.get("password") or ""),
                 client_key=str(request.client_host or ""),
@@ -549,7 +554,7 @@ class PageApi:
         body = await _read_body()
         token = str(body.get("token") or "") or request.cookies.get(AUTH_COOKIE)
         try:
-            self.plugin.auth_service.logout(token)
+            await asyncio.to_thread(self.plugin.auth_service.logout, token)
         except Exception:  # noqa: BLE001 - 登出失败也清 Cookie
             pass
         return json_response(
