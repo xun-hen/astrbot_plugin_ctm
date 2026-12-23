@@ -387,16 +387,16 @@ class CtmPlugin(Star):
             )
             return
         try:
-            self.store.init()
+            await asyncio.to_thread(self.store.init)
         except Exception as exc:  # noqa: BLE001
             logger.error(f"[{PLUGIN_NAME}] 数据库初始化失败：{exc}")
             return
         try:
-            self._backfill_dirty_titles()
+            await asyncio.to_thread(self._backfill_dirty_titles)
         except Exception as exc:  # noqa: BLE001 - 回填失败不能拖垮启动
             logger.warning(f"[{PLUGIN_NAME}] 历史脏标题回填失败：{exc}")
         try:
-            migrated = self.store.migrate_popped_topics()
+            migrated = await asyncio.to_thread(self.store.migrate_popped_topics)
         except Exception as exc:  # noqa: BLE001 - 迁移失败不能拖垮启动
             logger.warning(f"[{PLUGIN_NAME}] popped 话题迁移失败：{exc}")
         else:
@@ -416,7 +416,7 @@ class CtmPlugin(Star):
                 "（含媒体的轮次会自动用 media_window，不受这里影响）。"
             )
         try:
-            cleaned = self.store.cleanup_command_topics()
+            cleaned = await asyncio.to_thread(self.store.cleanup_command_topics)
         except Exception as exc:  # noqa: BLE001 - 清理失败不能拖垮启动
             logger.warning(f"[{PLUGIN_NAME}] 指令残句话题清理失败：{exc}")
         else:
@@ -425,7 +425,9 @@ class CtmPlugin(Star):
                     f"[{PLUGIN_NAME}] 已归档 {cleaned} 条指令残句话题（ctm/doctor 之类）"
                 )
         try:
-            pruned = self.store.prune_topic_stacks(TOPIC_STACK_LIMIT)
+            pruned = await asyncio.to_thread(
+                self.store.prune_topic_stacks, TOPIC_STACK_LIMIT
+            )
         except Exception as exc:  # noqa: BLE001 - 裁剪失败不能拖垮启动
             logger.warning(f"[{PLUGIN_NAME}] 话题栈裁剪失败：{exc}")
         else:
@@ -441,7 +443,7 @@ class CtmPlugin(Star):
         if self.cfg.longterm.enabled:
             try:
                 self._lt_store = LongTermStore(self._resolve_db_path())
-                self._lt_store.init()
+                await asyncio.to_thread(self._lt_store.init)
                 self.lt = LongTermMemory(
                     self._lt_store,
                     self.cfg.longterm,
