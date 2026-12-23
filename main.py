@@ -63,6 +63,7 @@ from .ctm.perception import (
 )
 from .ctm.proactive import ProactiveManager
 from .ctm.relationship import RelationshipManager
+from .ctm.runtime import default_active_plugin_slot
 from .ctm.store import Store
 from .ctm.topic_judge import TopicJudge
 from .ctm.topic_state import TOPIC_STACK_LIMIT, TopicStateMachine
@@ -79,24 +80,27 @@ EXPRESSION_EXTRA = "ctm_expression"
 #: 当前活跃实例。**只给页面 API 用**（重载后路由还指着旧对象，会看到陈旧状态）。
 #: 注意：handler 仍然是类方法，不依赖这个指针（v0.4.0 的坑）。
 _ACTIVE_PLUGIN: "CtmPlugin | None" = None
+#: R8-B：槽位是主存储；`_ACTIVE_PLUGIN` 仅作为外部兼容镜像同步更新。
+_ACTIVE_PLUGIN_SLOT = default_active_plugin_slot
 
 
 def active_plugin() -> "CtmPlugin | None":
     """返回当前活跃实例；供页面路由在每次请求时解析。"""
-    return _ACTIVE_PLUGIN
+    return _ACTIVE_PLUGIN_SLOT.get()
 
 
 def _set_active_plugin(plugin: "CtmPlugin | None") -> None:
-    """唯一写入入口：设为当前活跃实例（保持“最后构造者生效”语义）。"""
+    """唯一写入入口：同步槽位与兼容镜像（保持“最后构造者生效”语义）。"""
     global _ACTIVE_PLUGIN
+    _ACTIVE_PLUGIN_SLOT.activate(plugin)
     _ACTIVE_PLUGIN = plugin
 
 
 def _clear_active_plugin(plugin: "CtmPlugin") -> None:
     """唯一清理入口：仅当当前活跃实例就是它时才清空，避免旧实例误清新实例。"""
     global _ACTIVE_PLUGIN
-    if _ACTIVE_PLUGIN is plugin:
-        _ACTIVE_PLUGIN = None
+    _ACTIVE_PLUGIN_SLOT.deactivate(plugin)
+    _ACTIVE_PLUGIN = _ACTIVE_PLUGIN_SLOT.get()
 #: 归档摘要用的会话轮次窗口（太长的旧话题只保留最近这些轮，避免摘要 prompt 爆掉）
 TRANSCRIPT_MAX_TURNS = 60
 TRANSCRIPT_MAX_CHARS = 12000
