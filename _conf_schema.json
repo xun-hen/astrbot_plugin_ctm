@@ -154,6 +154,12 @@
             "default": 0.72,
             "hint": "低于该置信度先记为候选，再次出现才转正（抗幻觉）。"
           },
+          "event_promote_threshold": {
+            "description": "事件记忆转正阈值",
+            "type": "float",
+            "default": 0.55,
+            "hint": "一次经历就值得记住：event 类使用更低阈值直接转正，不再等第二次出现。"
+          },
           "provider_id": {
             "description": "抽取模型提供商 ID",
             "type": "string",

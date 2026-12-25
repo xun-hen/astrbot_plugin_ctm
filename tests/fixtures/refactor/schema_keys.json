@@ -49,6 +49,7 @@
   "longterm.enabled",
   "longterm.extract.confidence_threshold",
   "longterm.extract.enabled",
+  "longterm.extract.event_promote_threshold",
   "longterm.extract.every_n_turns",
   "longterm.extract.max_calls_per_hour",
   "longterm.extract.max_candidates",

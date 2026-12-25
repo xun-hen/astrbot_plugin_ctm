@@ -225,6 +225,7 @@ class Retriever:
         *,
         query: str,
         now: float | None = None,
+        review_mode: bool = False,
     ) -> RecallResult:
         """排序、去重并按 Token 预算装箱。
 
@@ -247,6 +248,15 @@ class Retriever:
             (self.score(row, query_tokens=query_tokens, now=now), row)
             for row in merged_rows
         ]
+        if review_mode:
+            # 年度总结/回顾类问题：把事件记忆从“旧闻”里拉回来，避免只剩画像与固定偏好。
+            scored = [
+                (
+                    max(score, 0.50) if row.get("kind") == "event" else score,
+                    row,
+                )
+                for score, row in scored
+            ]
         scored.sort(key=lambda pair: pair[0], reverse=True)
         hits = len(scored)
 

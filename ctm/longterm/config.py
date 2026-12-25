@@ -70,6 +70,7 @@ class LongTermConfig:
     extract_max_calls_per_hour: int = 30
     extract_confidence_threshold: float = 0.55
     extract_promote_threshold: float = 0.72
+    extract_event_promote_threshold: float = 0.55
     extract_provider_id: str = ""
     extract_max_candidates: int = 5
     recall_enabled: bool = True
@@ -133,6 +134,12 @@ class LongTermConfig:
             extract_promote_threshold=_as_float(
                 extract.get("promote_threshold"),
                 base.extract_promote_threshold,
+                0.0,
+                1.0,
+            ),
+            extract_event_promote_threshold=_as_float(
+                extract.get("event_promote_threshold"),
+                base.extract_event_promote_threshold,
                 0.0,
                 1.0,
             ),

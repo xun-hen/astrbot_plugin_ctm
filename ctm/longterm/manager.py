@@ -33,6 +33,12 @@ from .retriever import Retriever, estimate_tokens
 from .store import LongTermStore
 
 QUEUE_MAXSIZE = 256
+#: 回顾/年度总结类问题：提高事件记忆权重，避免只召回固定画像/偏好。
+_REVIEW_QUERY_RE = re.compile(
+    r"年度总结|年终|今年|这一年|一年来|一年|回顾|回忆|印象深|去年|总结一下|年度|"
+    r"year[\s-]?end|year in review|anniversary",
+    re.I,
+)
 EXTRACT_TIMEOUT_SECONDS = 30.0
 RECALL_CANDIDATE_LIMIT = 200
 VALID_KINDS = ("profile", "preference", "event", "task", "fact")
@@ -354,7 +360,12 @@ class LongTermMemory:
             cfg = replace(cfg, recall_max_tokens=max(0, int(max_tokens)))
         if cfg.recall_max_tokens <= 0:
             return None
-        result = Retriever(cfg).select(rows, query=query, now=now)
+        result = Retriever(cfg).select(
+            rows,
+            query=query,
+            now=now,
+            review_mode=bool(_REVIEW_QUERY_RE.search(query or "")),
+        )
         if result.empty:
             self.last_recall = {
                 "hits": result.hits,
@@ -603,6 +614,49 @@ class LongTermMemory:
 
         return False
 
+    def _promote_threshold(self, kind: str) -> float:
+        """事件记忆一次经历就值得记住：使用更低的转正阈值。"""
+        base = float(self.cfg.extract_promote_threshold)
+        if kind == "event":
+            return min(
+                base,
+                float(
+                    getattr(
+                        self.cfg, "extract_event_promote_threshold", 0.55
+                    )
+                ),
+            )
+        return base
+
+    def promote_candidate_events(self) -> int:
+        """把历史上因阈值过高卡在 candidate 的事件记忆转正（幂等）。"""
+        promoted = 0
+        try:
+            threshold = self._promote_threshold("event")
+            rows = self.store.list_by_kind(
+                "event", statuses=("candidate",), limit=2000
+            )
+        except Exception:  # noqa: BLE001
+            return 0
+        for row in rows:
+            try:
+                if float(row.get("confidence") or 0.0) < threshold:
+                    continue
+                if not self.store.promote_event_candidate(str(row["id"])):
+                    continue
+                self.store.audit(
+                    memory_id=str(row["id"]),
+                    scope_type=str(row.get("scope_type") or ""),
+                    scope_id=str(row.get("scope_id") or ""),
+                    action="promote",
+                    actor="migration",
+                    detail="event candidate promoted by lower threshold",
+                )
+                promoted += 1
+            except Exception:  # noqa: BLE001
+                continue
+        return promoted
+
     def _apply_candidate(
         self,
         job: dict[str, Any],
@@ -617,9 +671,10 @@ class LongTermMemory:
         confidence = candidate.confidence
         if confidence < self.cfg.extract_confidence_threshold:
             return
+        promote_threshold = self._promote_threshold(candidate.kind)
         status = (
             "active"
-            if confidence >= self.cfg.extract_promote_threshold
+            if confidence >= promote_threshold
             else "candidate"
         )
         # 没有显式 slot_key 的 `key=value` 事实，用键名做兜底槽位（问题 2/5）：
@@ -633,8 +688,11 @@ class LongTermMemory:
             new_confidence = min(1.0, max(existing["confidence"], confidence) + 0.03)
             new_status = existing["status"]
             if new_status == "candidate" and (
-                new_confidence >= self.cfg.extract_promote_threshold
-                or int(existing["evidence_count"]) + 1 >= 2
+                new_confidence >= promote_threshold
+                or (
+                    candidate.kind != "event"
+                    and int(existing["evidence_count"]) + 1 >= 2
+                )
             ):
                 new_status = "active"
             updates: dict[str, Any] = {
@@ -814,7 +872,11 @@ class LongTermMemory:
             recall_max_items=max(1, min(limit, 50)),
             recall_max_tokens=4000,
         )
-        return Retriever(cfg).select(rows, query=query).rows
+        return Retriever(cfg).select(
+            rows,
+            query=query,
+            review_mode=bool(_REVIEW_QUERY_RE.search(query or "")),
+        ).rows
 
     def save(
         self,

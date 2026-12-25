@@ -63,6 +63,7 @@
     "enabled": true,
     "extract_confidence_threshold": 0.55,
     "extract_enabled": true,
+    "extract_event_promote_threshold": 0.55,
     "extract_every_n_turns": 2,
     "extract_max_calls_per_hour": 30,
     "extract_max_candidates": 5,

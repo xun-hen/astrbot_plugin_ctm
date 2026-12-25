@@ -167,6 +167,18 @@ class LongTermStore:
             conn.commit()
         return bool(cursor.rowcount)
 
+    def promote_event_candidate(self, item_id: str) -> bool:
+        """把候选 event 转正；保留原 updated_at（事件发生时间不能被改成今天）。"""
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute(
+                "UPDATE lt_memories SET status = 'active' "
+                "WHERE id = ? AND kind = 'event' AND status = 'candidate'",
+                (item_id,),
+            )
+            conn.commit()
+        return bool(cursor.rowcount)
+
     def find_by_slot(
         self,
         scope_type: str,

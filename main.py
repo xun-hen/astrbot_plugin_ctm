@@ -454,6 +454,11 @@ class CtmPlugin(Star):
                     self._get_provider,
                 )
                 await self.lt.start()
+                promoted = self.lt.promote_candidate_events()
+                if promoted:
+                    logger.info(
+                        f"[{PLUGIN_NAME}] 已转正 {promoted} 条事件记忆（candidate→active）"
+                    )
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"[{PLUGIN_NAME}] 长期记忆初始化失败：{exc}")
                 self.lt = None
