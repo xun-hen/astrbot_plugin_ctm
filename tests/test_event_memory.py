@@ -106,6 +106,8 @@ class EventMemoryTest(unittest.TestCase):
     def test_review_query_matches(self) -> None:
         self.assertTrue(_REVIEW_QUERY_RE.search("帮我写一份年度总结，今年印象深的事"))
         self.assertTrue(_REVIEW_QUERY_RE.search("回顾一下这一年"))
+        self.assertTrue(_REVIEW_QUERY_RE.search("你的长期记忆里都有些什么"))
+        self.assertTrue(_REVIEW_QUERY_RE.search("具体发生过什么事"))
         self.assertFalse(_REVIEW_QUERY_RE.search("明天吃什么"))
         self.assertTrue(_REVIEW_QUERY_RE.search("year-end review"))
 

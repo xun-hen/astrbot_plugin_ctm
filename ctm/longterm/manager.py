@@ -36,6 +36,7 @@ QUEUE_MAXSIZE = 256
 #: 回顾/年度总结类问题：提高事件记忆权重，避免只召回固定画像/偏好。
 _REVIEW_QUERY_RE = re.compile(
     r"年度总结|年终|今年|这一年|一年来|一年|回顾|回忆|印象深|去年|总结一下|年度|"
+    r"长期记忆|记忆里|你记得|记得什么|记得哪些|发生过什么|有什么记忆|存档|往事|"
     r"year[\s-]?end|year in review|anniversary",
     re.I,
 )
