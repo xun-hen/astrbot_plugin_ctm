@@ -321,8 +321,36 @@ class LongTermMemory:
                 timeout=self.cfg.recall_timeout_ms / 1000.0,
             )
         except asyncio.TimeoutError:
+            self.last_recall = {
+                "degraded": True,
+                "reason": "timeout",
+                "strategy": "empty",
+                "hits": 0,
+                "injected": 0,
+                "ids": [],
+                "scores": [],
+                "usage": [],
+                "cut": 0,
+                "dropped": [],
+                "explored": False,
+                "rows": [],
+            }
             return None
-        except Exception:  # noqa: BLE001 - 召回绝不影响回复
+        except Exception as exc:  # noqa: BLE001 - 召回绝不影响回复
+            self.last_recall = {
+                "degraded": True,
+                "reason": f"{type(exc).__name__}: {exc}"[:200],
+                "strategy": "empty",
+                "hits": 0,
+                "injected": 0,
+                "ids": [],
+                "scores": [],
+                "usage": [],
+                "cut": 0,
+                "dropped": [],
+                "explored": False,
+                "rows": [],
+            }
             return None
 
     def _build_recall_text(
@@ -377,6 +405,8 @@ class LongTermMemory:
                 "cut": 0,
                 "dropped": result.dropped[:10],
                 "explored": False,
+                "degraded": False,
+                "rows": [],
             }
             return None
         self.last_recall = {
@@ -388,6 +418,21 @@ class LongTermMemory:
             "cut": 1 if result.dropped else 0,
             "dropped": result.dropped[:10],
             "explored": bool(result.explored),
+            "degraded": False,
+            "rows": [
+                {
+                    "id": str(row.get("id") or ""),
+                    "kind": str(row.get("kind") or ""),
+                    "content": str(row.get("content") or ""),
+                    "score": float(score or 0.0),
+                    "slot_key": str(row.get("slot_key") or ""),
+                    "importance": float(row.get("importance") or 0.0),
+                    "updated_at": float(row.get("updated_at") or 0.0),
+                    "use_count": int(row.get("use_count") or 0),
+                    "scope_type": str(row.get("scope_type") or ""),
+                }
+                for row, score in zip(result.rows, result.scores)
+            ],
         }
         self.store.touch([str(row["id"]) for row in result.rows])
         return result.text

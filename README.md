@@ -1,4 +1,4 @@
-# 与你的记忆相伴（Cognitive Turn Manager）
+﻿# 与你的记忆相伴（Cognitive Turn Manager）
 
 **会记住、接得住、像个人的 AstrBot 对话认知与表达层。**
 
@@ -20,7 +20,7 @@ CTM 给 AstrBot 加上一层「对话认知与表达层」——不抢主模型�
 - **可观测**：在「同行小屋」后台、`/ctm status` 与 `/ctm why` 看清注入了什么、丢了什么、为什么这样判定；支持一次性纠正与记忆管理。
 - **可关闭、自托管**：模块各有开关，关掉回到旧行为；SQLite 数据在本地，账户无需邮箱，零第三方依赖。
 
-> 重构预览线：`v0.9.0-preview.29`（`refactor/stage3` 分支）；`preview` 分支：`v0.9.0-preview.25`；市场稳定版：`v0.9.0`（`main` 分支）。
+> 重构预览线：`v0.9.0-preview.31`（`refactor/stage3` 分支）；`preview` 分支：`v0.9.0-preview.25`；市场稳定版：`v0.9.0`（`main` 分支）。
 > 更完整的产品介绍见 [docs/INTRO.md](docs/INTRO.md)。
 
 ## 能力
@@ -62,7 +62,7 @@ CTM 给 AstrBot 加上一层「对话认知与表达层」——不抢主模型�
 
 要求 AstrBot `>= 4.26`，Python 3.10+。
 
-### 预览版（v0.9.0-preview.29）安装
+### 预览版（v0.9.0-preview.31）安装
 
 > 市场版 `v0.8.6` 已把 preview.1–.6 的内容转正。后续修复继续在 **`preview` 分支** 迭代
 > （未发布市场），需要尝鲜按下面的方式装；从市场或裸仓库地址装到的就是 `v0.8.6`。
@@ -86,7 +86,7 @@ https://github.com/xun-hen/astrbot_plugin_ctm/archive/refs/heads/preview.zip
   装到的是**市场稳定版 `v0.8.6`**。
 - 不要用 `POST /api/v1/plugins/{id}/update` 升级预览版：不带 `download_url` 时它拉默认分支 `main`，
   等于把已装的预览版降回稳定版。
-- 预览版用 semver 预发布号：`v0.9.0-preview.29` **低于**将来的 `v0.9.0`、**高于**市场版 `v0.8.6`。
+- 预览版用 semver 预发布号：`v0.9.0-preview.31` **低于**将来的 `v0.9.0`、**高于**市场版 `v0.8.6`。
   所以装预览版不会被市场 `0.8.6` 覆盖升级，将来正式版也能正常提示升级。
 - 本预览版在市场版基础上新增角色状态层、主动行为钩子、表达编排钩子与策略可视化（前三组 v0.9.0-preview.3 起默认开启，可在面板关闭）；
   完整改动见 `CHANGELOG.md` 顶部。

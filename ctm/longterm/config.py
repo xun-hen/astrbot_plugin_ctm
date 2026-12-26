@@ -82,6 +82,9 @@ class LongTermConfig:
     recall_half_life_days: float = 30.0
     recall_inject_profile: bool = True
     recall_include_group_scope: bool = True
+    allow_agentic: bool = False
+    agentic_budget_tokens: int = 400
+    agentic_max_rounds: int = 2
     w_lexical: float = 0.45
     w_importance: float = 0.35
     w_recency: float = 0.20
@@ -182,6 +185,21 @@ class LongTermConfig:
             ),
             recall_include_group_scope=_as_bool(
                 recall.get("include_group_scope"), base.recall_include_group_scope
+            ),
+            allow_agentic=_as_bool(
+                recall.get("allow_agentic"), base.allow_agentic
+            ),
+            agentic_budget_tokens=_as_int(
+                recall.get("agentic_budget_tokens"),
+                base.agentic_budget_tokens,
+                100,
+                4000,
+            ),
+            agentic_max_rounds=_as_int(
+                recall.get("agentic_max_rounds"),
+                base.agentic_max_rounds,
+                1,
+                5,
             ),
             w_lexical=_as_float(recall.get("w_lexical"), base.w_lexical, 0.0, 1.0),
             w_importance=_as_float(

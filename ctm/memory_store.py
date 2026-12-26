@@ -49,9 +49,12 @@ class MemoryStore:
         """
         self._store = store
         self._cfg = cfg
+        #: 最近一次短期召回的异常（供 memory.recall 标记 degraded）。
+        self.last_error = ""
 
     def recall_candidates(self, signal: Any, state: Any) -> list[RecallItem]:
         """召回本轮候选并按分数降序返回。"""
+        self.last_error = ""
         try:
             session_id = str(getattr(signal, "session_id", ""))
             topic_text = str(getattr(state, "current_topic", "") or "")
@@ -65,7 +68,8 @@ class MemoryStore:
                 ],
                 limit=max(1, self._cfg.summary_limit + self._cfg.assertion_limit + self._cfg.episode_limit) * 4,
             )
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            self.last_error = str(exc)[:200]
             return []
 
         now = time.time()

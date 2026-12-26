@@ -224,6 +224,27 @@
             "type": "bool",
             "default": true
           },
+          "allow_agentic": {
+            "description": "启用 agentic 分页召回",
+            "type": "bool",
+            "default": false,
+            "hint": "可选：按预算分页检索长期记忆；关闭时走原单轮召回。",
+            "collapsed": true
+          },
+          "agentic_budget_tokens": {
+            "description": "agentic Token 预算",
+            "type": "int",
+            "default": 400,
+            "hint": "每轮消耗累计，耗尽时返回已有证据与 next_cursor。",
+            "collapsed": true
+          },
+          "agentic_max_rounds": {
+            "description": "agentic 最大轮次",
+            "type": "int",
+            "default": 2,
+            "hint": "1–5 轮；allow_agentic=false 时不生效。",
+            "collapsed": true
+          },
           "w_lexical": {
             "description": "词面相关权重",
             "type": "float",

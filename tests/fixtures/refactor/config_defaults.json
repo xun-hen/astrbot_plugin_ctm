@@ -59,6 +59,9 @@
     "timeout_seconds": 3.0
   },
   "longterm": {
+    "agentic_budget_tokens": 400,
+    "agentic_max_rounds": 2,
+    "allow_agentic": false,
     "block_sensitive": true,
     "enabled": true,
     "extract_confidence_threshold": 0.55,

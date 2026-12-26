@@ -24,6 +24,7 @@ USAGE = """CTM 管理命令：
 /ctm memory pin <id>     置顶（提高重要度）
 /ctm longterm list       列出长期记忆
 /ctm longterm delete <id> 删除长期记忆
+/ctm forget <id前缀>     撤销误写入的长期记忆（别名 longterm delete）
 /ctm stale list           列出疑似过期的配置/版本类事实
 /ctm stale mark <id前缀>  把一条过期事实标为 stale（不再注入）
 /ctm character           查看本会话 persona 的角色状态（M1）
@@ -72,6 +73,8 @@ class CtmCommands:
             return await self.memory(event, args)
         if command == "longterm":
             return await self.longterm(event, args)
+        if command == "forget":
+            return await self.forget(event, args)
         if command == "stale":
             return await self.stale(event, args)
         if command == "character":
@@ -241,17 +244,40 @@ class CtmCommands:
             )
             for row in rows:
                 if str(row["id"]).startswith(prefix):
-                    deleted = plugin.lt.forget(
-                        session_id=session_id,
-                        platform_id=platform_id,
-                        sender_id=sender_id,
-                        group_id=group_id,
-                        is_group=is_group,
-                        memory_id=str(row["id"]),
+                    result = plugin.memory_caller.revoke_longterm(
+                        event, str(row["id"])
                     )
-                    return "已删除。" if deleted else "未找到该记忆。"
+                    return "已删除。" if result.ok else "未找到该记忆。"
             return "未找到该记忆。"
         return "用法：/ctm longterm list|delete <id前缀>"
+
+    async def forget(self, event: Any, args: list[str]) -> str:
+        """`/ctm forget <id前缀>`：撤销误写入的长期记忆（memory.revoke 入口）。"""
+        plugin = self._plugin
+        if plugin.lt is None:
+            return "长期记忆未启用。"
+        if not args:
+            return "用法：/ctm forget <id前缀>"
+        prefix = str(args[0]).strip()
+        if not prefix:
+            return "用法：/ctm forget <id前缀>"
+        try:
+            rows = plugin.lt.list_items(
+                platform_id=_platform_id(event),
+                sender_id=_sender_id(event),
+                group_id=str(getattr(event, "get_group_id", lambda: "")() or ""),
+                is_group=bool(getattr(event, "get_group_id", lambda: "")() or ""),
+                limit=200,
+            )
+        except Exception:  # noqa: BLE001
+            rows = []
+        for row in rows:
+            if str(row.get("id", "")).startswith(prefix):
+                result = plugin.memory_caller.revoke_longterm(
+                    event, str(row.get("id", ""))
+                )
+                return "已撤销。" if result.ok else "撤销失败。"
+        return "未找到该记忆。"
 
     async def stale(self, event: Any, args: list[str]) -> str:
         """`/ctm stale ...`：列出 / 标记疑似过期的长期记忆事实。"""
@@ -467,6 +493,42 @@ class CtmCommands:
         )
         if decision.get("reason"):
             lines.append(f"决策摘要：{decision.get('reason')}")
+        mem = decision.get("memory_diag")
+        lt_recall = decision.get("lt_recall")
+        if isinstance(mem, dict) or isinstance(lt_recall, dict):
+            mem = mem if isinstance(mem, dict) else {}
+            consumed = decision.get("memory_consumed_tokens")
+            if consumed is None:
+                consumed = mem.get("consumed_tokens")
+                if consumed is None and isinstance(lt_recall, dict):
+                    consumed = lt_recall.get("tokens")
+            lines.append(f"记忆消耗：{int(consumed or 0)} tokens")
+            if mem.get("degraded"):
+                reasons = mem.get("degraded_reasons") or []
+                if not reasons and isinstance(lt_recall, dict) and lt_recall.get("degraded"):
+                    reasons = [
+                        f"longterm:{lt_recall.get('degraded_reason') or lt_recall.get('reason') or 'unknown'}"
+                    ]
+                lines.append(
+                    "记忆召回：降级（策略=empty）"
+                    + (f" 原因：{'；'.join(str(r) for r in reasons)}" if reasons else "")
+                )
+            conflicts = mem.get("conflict_flags") or []
+            if conflicts:
+                lines.append(f"记忆冲突：{len(conflicts)} 处")
+                for flag in conflicts[:3]:
+                    if isinstance(flag, dict):
+                        lines.append(
+                            f"  - {flag.get('reason', '')}：{str(flag.get('detail', ''))[:80]}"
+                        )
+            rounds = mem.get("agentic_rounds") or []
+            if rounds:
+                lines.append("agentic 轮次：")
+                for item in rounds:
+                    if isinstance(item, dict):
+                        lines.append(
+                            f"  - 第 {item.get('round', '?')} 轮：{item.get('consumed_tokens', 0)} tokens，游标 {item.get('cursor', '') or '无'}"
+                        )
         return "\n".join(lines)
 
     async def purge(self, event: Any, args: list[str]) -> str:

@@ -1,5 +1,35 @@
 # CHANGELOG
 
+## v0.9.0-preview.31（本地预览版，不推送 GitHub）
+
+### 记忆模块化（按现有两路记忆落地）
+
+- 新增 `ctm/shared/types.py`、`ctm/memory/`（recall / write / agentic / logs / store 门面）、
+  `ctm/core/memory_caller.py`；memory 对外只导出 `recall / write / revoke`，不 import core。
+- 短期/长期召回经 `MemoryCaller`；长期写入改为 `memory.write`（反讽/角色扮演跳过抽取）；
+  新增 `/ctm forget <id前缀>`；`memory_search / memory_save / memory_forget` 工具改走 caller。
+- 四笔功能债：召回 `degraded` 可见（memory_diag/`/ctm why`）、冲突 `conflict_flags` 可见、
+  写入 `revoke`、`TurnDecision.memory_consumed_tokens` 预算回写（agentic 每轮累计）。
+- 新增可选 `longterm.recall.allow_agentic`（默认关）+ 预算/轮次/游标；`allow_agentic=False` 行为不变。
+- 全量 468 tests OK（新增 `tests/test_memory_modules.py` 20 项）；说明见 `docs/MEMORY_MODULES.md`。
+
+---
+
+## v0.9.0-preview.30（预览版，未发布市场）
+
+### 读取历史记录回填长期记忆
+
+- 新增 `ctm/longterm/backfill.py`：遍历 `topics.summary`（CTM 保存的全部历史摘要），
+  用当前抽取器逐条生成长期记忆；按会话 `sessions.user_id` 还原 user/group 作用域。
+- 回填的事件以原话题 `last_active_at` 作为 `updated_at`，不会全部变成“刚刚”。
+- 已处理的 topic 记在 `plugin_meta`（`longterm_backfill_topics_v1`），重复运行幂等、不重复调模型；
+  失败的 topic 不标记，下次可重试；受 `extract_max_candidates` 与敏感信息过滤约束。
+- 新增页面 API：`POST /longterm/backfill`（启动，body 可带 `limit`）与
+  `GET /longterm/backfill/status`（进度统计），后台任务执行不阻塞聊天。
+- 新增 `tests/test_event_memory.py::BackfillTest`；测试总数 448。
+
+---
+
 ## v0.9.0-preview.29（预览版，未发布市场）
 
 ### 长期记忆：事件记忆不再沉底
