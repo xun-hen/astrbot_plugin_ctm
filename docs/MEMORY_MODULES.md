@@ -67,9 +67,8 @@ ctm/memory/store/__init__.py     兼容门面，暂导出既有 Store / LongTerm
 
 ## 测试
 
-新增 `tests/test_memory_modules.py`（20 个用例）：模块边界（memory 不导 core、core 仅 caller 导 memory、只导出三入口）、
-短期/长期统一响应、超时/异常 degraded、冲突标记不消解、反讽/角色扮演不写入、撤销、预算消耗与 agentic 游标/轮次累计、
-`/ctm why` 可见性。全量 468 tests OK（改动前 448）。
+本次重构的合成假件测试只用于本地验收，已从仓库移除（不保留一堆 `_Fake` / `_SearchLong` 之类测试代码）。
+清理后现有全量测试 441 tests OK；模块边界、降级、冲突、撤销、预算和游标路径已在本地验收过。
 
 ## 已明确没做/留作下一阶段
 

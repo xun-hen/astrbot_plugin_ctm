@@ -11,7 +11,7 @@
 - 四笔功能债：召回 `degraded` 可见（memory_diag/`/ctm why`）、冲突 `conflict_flags` 可见、
   写入 `revoke`、`TurnDecision.memory_consumed_tokens` 预算回写（agentic 每轮累计）。
 - 新增可选 `longterm.recall.allow_agentic`（默认关）+ 预算/轮次/游标；`allow_agentic=False` 行为不变。
-- 全量 468 tests OK（新增 `tests/test_memory_modules.py` 20 项）；说明见 `docs/MEMORY_MODULES.md`。
+- 说明见 `docs/MEMORY_MODULES.md`；本地验收用的合成测试已清理，不把临时假件留在仓库。
 
 ---
 
@@ -26,7 +26,7 @@
   失败的 topic 不标记，下次可重试；受 `extract_max_candidates` 与敏感信息过滤约束。
 - 新增页面 API：`POST /longterm/backfill`（启动，body 可带 `limit`）与
   `GET /longterm/backfill/status`（进度统计），后台任务执行不阻塞聊天。
-- 新增 `tests/test_event_memory.py::BackfillTest`；测试总数 448。
+- 历史回填路径已本地验收（临时合成测试已清理）。
 
 ---
 
@@ -41,7 +41,7 @@
 - 启动时把历史 `candidate` 事件（置信度 ≥ 阈值）自动转正，**保留原 updated_at**（事件时间不被改成今天）。
 - 年度总结/回忆类查询（年度总结、今年、回顾、回忆、印象深、去年等）启用 review recall：
   给 `event` 记忆保底分 0.50，避免被画像/偏好挤出；`memory_search` 工具同样生效。
-- 新增 `tests/test_event_memory.py`；配置快照同步新增键。
+- 配置快照同步新增键。
 
 ---
 
