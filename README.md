@@ -20,7 +20,7 @@ CTM 给 AstrBot 加上一层「对话认知与表达层」——不抢主模型�
 - **可观测**：在「同行小屋」后台、`/ctm status` 与 `/ctm why` 看清注入了什么、丢了什么、为什么这样判定；支持一次性纠正与记忆管理。
 - **可关闭、自托管**：模块各有开关，关掉回到旧行为；SQLite 数据在本地，账户无需邮箱，零第三方依赖。
 
-> 重构预览线：`v0.9.0-preview.31`（`refactor/stage3` 分支）；`preview` 分支：`v0.9.0-preview.25`；市场稳定版：`v0.9.0`（`main` 分支）。
+> 重构预览线：`v0.9.0-preview.31`（`refactor/stage01` 分支）；`preview` 分支：`v0.9.0-preview.25`；市场稳定版：`v0.9.0`（`main` 分支）。
 > 更完整的产品介绍见 [docs/INTRO.md](docs/INTRO.md)。
 
 ## 能力

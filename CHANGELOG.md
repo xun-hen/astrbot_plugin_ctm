@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## v0.9.0-preview.31（本地预览版，不推送 GitHub）
+## v0.9.0-preview.31（预览版，未发布市场）
 
 ### 记忆模块化（按现有两路记忆落地）
 
@@ -12,21 +12,6 @@
   写入 `revoke`、`TurnDecision.memory_consumed_tokens` 预算回写（agentic 每轮累计）。
 - 新增可选 `longterm.recall.allow_agentic`（默认关）+ 预算/轮次/游标；`allow_agentic=False` 行为不变。
 - 说明见 `docs/MEMORY_MODULES.md`；本地验收用的合成测试已清理，不把临时假件留在仓库。
-
----
-
-## v0.9.0-preview.30（预览版，未发布市场）
-
-### 读取历史记录回填长期记忆
-
-- 新增 `ctm/longterm/backfill.py`：遍历 `topics.summary`（CTM 保存的全部历史摘要），
-  用当前抽取器逐条生成长期记忆；按会话 `sessions.user_id` 还原 user/group 作用域。
-- 回填的事件以原话题 `last_active_at` 作为 `updated_at`，不会全部变成“刚刚”。
-- 已处理的 topic 记在 `plugin_meta`（`longterm_backfill_topics_v1`），重复运行幂等、不重复调模型；
-  失败的 topic 不标记，下次可重试；受 `extract_max_candidates` 与敏感信息过滤约束。
-- 新增页面 API：`POST /longterm/backfill`（启动，body 可带 `limit`）与
-  `GET /longterm/backfill/status`（进度统计），后台任务执行不阻塞聊天。
-- 历史回填路径已本地验收（临时合成测试已清理）。
 
 ---
 

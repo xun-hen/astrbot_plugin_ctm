@@ -1,6 +1,6 @@
 # 记忆模块化重构（实现记录）
 
-> 2026-12-26 · 本分支 `private/preview.31`（不推送 GitHub）· 基线 `private/preview.30`。
+> 2026-12-26 · 分支 `refactor/stage01` · 基线 `v0.9.0-preview.29`。
 
 ## 先说审计结论
 
@@ -75,4 +75,4 @@ ctm/memory/store/__init__.py     兼容门面，暂导出既有 Store / LongTerm
 - 原 `ctm/memory_store.py`、`ctm/longterm/*` 仍保留在旧路径作为实现/兼容层；没有把 Storage 文件物理搬进 `memory/store/`。
 - 短期归档写入（summary/assertion/episode）仍走 `Archiver → MemoryStore.save_*`，没有纳入 `memory.write`。
 - 没有 BM25/vector/graph/RRF/Reranker 可搬；没有 `use_new_recall_path` 双路径开关（旧路径已是同一套后端，回滚靠 git）。
-- `refactor/stage*` 做的是其他模块的行为保持重构；本分支基于 `private/preview.30`，不要直接覆盖它。
+- 本分支基于 `v0.9.0-preview.29`，请勿把本地私有分支的内容直接覆盖到公开分支。
