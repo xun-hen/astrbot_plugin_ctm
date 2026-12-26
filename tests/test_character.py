@@ -1,4 +1,4 @@
-"""M1 角色状态层单测：演进数学、persona 隔离、迁移、注入段（纯标准库优先）。"""
+﻿"""M1 角色状态层单测：演进数学、persona 隔离、迁移、注入段（纯标准库优先）。"""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT.parent))
 
 from astrbot_plugin_ctm.config import CharacterConfig, load_config  # noqa: E402
 from astrbot_plugin_ctm.ctm import character as ch  # noqa: E402
-from astrbot_plugin_ctm.ctm.store import Store  # noqa: E402
+from astrbot_plugin_ctm.ctm.store import SCHEMA_VERSION, Store  # noqa: E402
 
 TZ = ZoneInfo("Asia/Shanghai")
 
@@ -270,7 +270,7 @@ class MigrationTest(unittest.TestCase):
             store = Store(path)
             store.init()
             version = store._require().execute("PRAGMA user_version").fetchone()[0]  # noqa: SLF001
-            self.assertEqual(version, 6)
+            self.assertEqual(version, SCHEMA_VERSION)
             names = {
                 row[0]
                 for row in store._require()  # noqa: SLF001
@@ -295,7 +295,7 @@ class MigrationTest(unittest.TestCase):
             store.init()
             store.init()
             version = store._require().execute("PRAGMA user_version").fetchone()[0]  # noqa: SLF001
-            self.assertEqual(version, 6)
+            self.assertEqual(version, SCHEMA_VERSION)
             store.close()
         finally:
             tmp.cleanup()

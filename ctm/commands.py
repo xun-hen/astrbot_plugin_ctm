@@ -75,6 +75,8 @@ class CtmCommands:
             return await self.longterm(event, args)
         if command == "forget":
             return await self.forget(event, args)
+        if command == "persona":
+            return await self.persona(event, args)
         if command == "stale":
             return await self.stale(event, args)
         if command == "character":
@@ -278,6 +280,89 @@ class CtmCommands:
                 )
                 return "已撤销。" if result.ok else "撤销失败。"
         return "未找到该记忆。"
+
+    async def persona(self, event: Any, args: list[str]) -> str:
+        """`/ctm persona status|diff|log|revert|anchor ...`：查看、审计与回滚人格状态。"""
+        plugin = self._plugin
+        cfg = getattr(getattr(plugin, "cfg", None), "persona", None)
+        if cfg is None or not cfg.enabled:
+            return "人格状态层未开启（persona.enabled=false）。"
+        caller = getattr(plugin, "persona_caller", None)
+        if caller is None:
+            return "人格状态层不可用。"
+        session_id = str(getattr(event, "unified_msg_origin", "") or "")
+        key = await caller.persona_key_for(session_id)
+        action = args[0] if args else "status"
+        if action == "status":
+            snap = caller.snapshot(key)
+            state = snap.get("state") or {}
+            return (
+                f"persona={key} v={state.get('version', 0)} drift={snap.get('drift', 0)}\n"
+                f"L={state.get('L', {})}\nM={state.get('M', {})}\nS={state.get('S', {})}"
+            )
+        if action == "diff":
+            snap = caller.snapshot(key)
+            diff = snap.get("diff") or {}
+            if not diff:
+                return "当前 L 与锚点一致。"
+            return "\n".join(
+                f"{dim}: {item.get('value')} (anchor {item.get('anchor')}, delta {item.get('delta'):+})"
+                for dim, item in diff.items()
+            )
+        if action == "log":
+            layer = ""
+            since = 0.0
+            i = 1
+            while i < len(args):
+                if args[i] == "--layer" and i + 1 < len(args):
+                    layer = args[i + 1].upper()
+                    i += 2
+                    continue
+                if args[i] == "--since" and i + 1 < len(args):
+                    value = args[i + 1].lower()
+                    try:
+                        if value.endswith("d"):
+                            since = time.time() - float(value[:-1]) * 86400
+                        else:
+                            since = time.time() - float(value) * 3600
+                    except ValueError:
+                        pass
+                    i += 2
+                    continue
+                i += 1
+            rows = plugin.store.list_persona_changes(
+                key, layer=layer, since=since, limit=20
+            )
+            if not rows:
+                return "（无变更日志）"
+            return "\n".join(
+                f"{str(row.get('change_id'))[:8]} {row.get('layer')}.{row.get('field')} "
+                f"{row.get('old_value')}→{row.get('new_value')} ({row.get('reason')})"
+                for row in rows
+            )
+        if action == "revert":
+            if len(args) < 2:
+                return "用法：/ctm persona revert <change_id>"
+            ok = caller.revoke(key, args[1])
+            return "已回滚。" if ok else "回滚失败：找不到该变更或不是 L 层。"
+        if action == "anchor":
+            from .persona.state import build_anchor
+            from .persona.store import load_state, save_state
+
+            if len(args) < 2 or args[1] == "show":
+                state = load_state(plugin.store, key, cfg)
+                return f"anchor={state.anchor}"
+            if args[1] == "reset":
+                if len(args) < 3 or args[2] != "confirm":
+                    return "重置锚点需要确认：/ctm persona anchor reset confirm"
+                state = load_state(plugin.store, key, cfg)
+                state.anchor = build_anchor(cfg)
+                state.L = dict(state.anchor)
+                state.version = int(state.version or 0) + 1
+                save_state(plugin.store, state)
+                return "锚点与 L 已重置。"
+            return "用法：/ctm persona anchor show|reset confirm"
+        return "用法：/ctm persona status|diff|log [--layer L] [--since 7d]|revert <id>|anchor show|reset confirm"
 
     async def stale(self, event: Any, args: list[str]) -> str:
         """`/ctm stale ...`：列出 / 标记疑似过期的长期记忆事实。"""
@@ -529,6 +614,28 @@ class CtmCommands:
                         lines.append(
                             f"  - 第 {item.get('round', '?')} 轮：{item.get('consumed_tokens', 0)} tokens，游标 {item.get('cursor', '') or '无'}"
                         )
+        persona = decision.get("persona_diag")
+        if isinstance(persona, dict) or decision.get("persona_consumed_tokens"):
+            p = persona if isinstance(persona, dict) else {}
+            lines.append(
+                f"[persona] native_persona_available={p.get('native_persona_available', False)} "
+                f"id={p.get('native_persona_id', '') or '-'}"
+            )
+            render = p.get("render") if isinstance(p.get("render"), dict) else {}
+            if render:
+                lines.append(
+                    f"  rendered={render.get('rendered', False)} tokens={render.get('tokens', 0)}/{render.get('max_tokens', 0)}"
+                )
+            lines.append(f"  turn_source: {decision.get('turn_source') or 'user_turn'}")
+            lines.append(f"  scheduled_turn: {bool(decision.get('scheduled_turn'))}")
+            observe = p.get("observe") if isinstance(p.get("observe"), dict) else {}
+            if observe:
+                lines.append(
+                    f"  signals: {observe.get('signals', 0)} rejected={observe.get('rejected', {})} drift={observe.get('drift', 0)}"
+                )
+            consume = int(decision.get("persona_consumed_tokens") or 0)
+            if consume:
+                lines.append(f"  persona_consumed_tokens: {consume}")
         return "\n".join(lines)
 
     async def purge(self, event: Any, args: list[str]) -> str:

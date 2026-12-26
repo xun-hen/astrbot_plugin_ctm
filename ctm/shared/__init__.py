@@ -2,6 +2,9 @@
 
 from .types import (
     ConflictFlag,
+    EvolutionDecision,
+    PersonaSignal,
+    PersonaState,
     RecallCandidate,
     RecallRequest,
     RecallResponse,

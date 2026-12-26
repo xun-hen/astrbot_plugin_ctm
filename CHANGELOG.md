@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## v0.9.0-preview.32（本地预览版，未发布）
+
+### 人格状态增强系统（第一版落地）
+
+- 新增 `ctm/persona/`（state/extract/evolve/render/store/log）与 `ctm/core/persona_caller.py`；
+  L/M/S 状态存 `plugin_meta`，新增迁移 `007_persona.sql` 建 `persona_changes`（schema v7）。
+- L 层白名单特质 + 锚点；规则信号抽取（语气/简洁/直接/幽默/正式/主动/耐心），
+  roleplay/反讽/诱导/引用被过滤；L 准入四条件（独立来源/跨会话/正反比/时间跨度）+ 速率/锚点约束。
+- `persona.enabled=true` 时对话轮在 character 之后注入 L/M/S 状态增量（临时内容块，不改 system_prompt），
+  回写 `TurnDecision.persona_consumed_tokens`；`/ctm why` 显示人格段与 `native_persona_available`。
+- proactive：发送前可经 `render_scene` 生成场景片段并交给润色；新增 `last_proactive_sent:{session}` 标记，
+  `on_message` 首条回复识别为 `proactive_followup`；归档 `relation_nudge` 跳过 followup。
+- 新增 `/ctm persona status|diff|log|revert|anchor show|reset confirm`；默认 `persona.enabled=false`。
+- 全量 441 tests OK（本次没有往仓库留下合成测试代码；本地验收脚本不进仓库）。
+
+---
+
 ## v0.9.0-preview.31（预览版，未发布市场）
 
 ### 记忆模块化（按现有两路记忆落地）

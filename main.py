@@ -50,6 +50,7 @@ from .ctm.bounded import bounded_add, bounded_put
 from .ctm.cognition import Cognition, TurnDecision
 from .ctm.commands import CtmCommands
 from .ctm.core.memory_caller import MEMORY_DIAG_EXTRA, MemoryCaller
+from .ctm.core.persona_caller import PERSONA_DIAG_EXTRA, PersonaCaller
 from .ctm.enums import TopicAction
 from .ctm.injection import InjectionBuilder
 from .ctm.longterm.manager import LongTermMemory
@@ -153,6 +154,7 @@ class CtmPlugin(Star):
         self.memory = MemoryStore(self.store, self.cfg.memory)
         #: core 访问 memory 的唯一入口（short/long recall、write、revoke）。
         self.memory_caller = MemoryCaller(self)
+        self.persona_caller = PersonaCaller(self)
         self.relationship = RelationshipManager(self.store, self.cfg.relationship)
         self.evl = ExpressionPipeline(self.cfg.evl)
         #: 当前会话临时关闭 EVL（`/ctm expression off`）。
@@ -850,6 +852,15 @@ class CtmPlugin(Star):
         # 纯图/纯文件消息没有文本：补占位文本，让话题判定、标题、摘要都拿得到输入。
         signal = with_media_placeholder(event, signal)
         session_id = signal.session_id
+        turn_source = "user_turn"
+        scheduled_turn = False
+        if self.cfg.persona.enabled:
+            try:
+                if self._consume_proactive_followup(session_id):
+                    turn_source = "proactive_followup"
+                    scheduled_turn = True
+            except Exception:  # noqa: BLE001
+                pass
         recent = self._recent.get(session_id)
         if recent is None:
             recent = deque(maxlen=max(1, self.cfg.topic.judge_history_turns) + 1)
@@ -986,7 +997,15 @@ class CtmPlugin(Star):
             decision,
             memory_consumed_tokens=short_tokens,
             memory_diag=diag_now if isinstance(diag_now, dict) else None,
+            turn_source=turn_source,
+            scheduled_turn=scheduled_turn,
         )
+        if self.cfg.persona.enabled:
+            await self._observe_persona(event, signal, session_id, decision, turn_source)
+            decision = replace(
+                decision,
+                persona_diag=event.get_extra(PERSONA_DIAG_EXTRA),
+            )
         decision = await self._finalize_turn(
             event,
             signal,
@@ -1137,6 +1156,14 @@ class CtmPlugin(Star):
             remaining = await self._inject_character(
                 event, req, session_id, remaining
             )
+        if self.cfg.persona.enabled and inject_ctm:
+            remaining = await self._inject_persona(
+                event, req, decision, session_id, remaining
+            )
+            if isinstance(decision, TurnDecision):
+                refreshed = event.get_extra(DECISION_EXTRA)
+                if isinstance(refreshed, TurnDecision):
+                    decision = refreshed
         if not inject_ctm:
             self._skip(
                 "inject_off",
@@ -1924,6 +1951,57 @@ class CtmPlugin(Star):
         except Exception as exc:  # noqa: BLE001
             log_event(LogCode.STORE_ERROR, error=f"character_save:{exc}")
 
+    # ------------------------------------------------------------------ 人格状态层（L/M/S）
+    def _consume_proactive_followup(self, session_id: str) -> bool:
+        """消费主动消息标记：窗口内且只标第一条用户回复。"""
+        cfg = self.cfg.persona
+        try:
+            marker = self.store.take_meta(f"last_proactive_sent:{session_id}")
+        except Exception:  # noqa: BLE001
+            return False
+        if not isinstance(marker, dict):
+            return False
+        try:
+            sent_at = float(marker.get("sent_at") or 0.0)
+        except (TypeError, ValueError):
+            return False
+        window = max(1, int(cfg.proactive_followup_window_minutes or 30)) * 60.0
+        return bool(sent_at and time.time() - sent_at <= window)
+
+    async def _observe_persona(
+        self,
+        event: AstrMessageEvent,
+        signal: Any,
+        session_id: str,
+        decision: TurnDecision,
+        turn_source: str,
+    ) -> None:
+        """规则抽取人格信号并更新 L 层；诊断合并进 PERSONA_DIAG_EXTRA。"""
+        try:
+            key = await self.persona_caller.persona_key_for(session_id)
+            diag = await self.persona_caller.observe_turn(
+                session_id,
+                key,
+                str(getattr(signal, "text", "") or ""),
+                turn_id=decision.turn_id,
+                turn_source=turn_source,
+                intent=decision.intent,
+            )
+            if not isinstance(diag, dict):
+                return
+            try:
+                existing = event.get_extra(PERSONA_DIAG_EXTRA)
+            except Exception:  # noqa: BLE001
+                existing = None
+            merged = dict(existing) if isinstance(existing, dict) else {}
+            merged["observe"] = diag
+            merged["turn_source"] = turn_source
+            merged["scheduled_turn"] = bool(decision.scheduled_turn)
+            event.set_extra(PERSONA_DIAG_EXTRA, merged)
+            self.diag.mark("persona")
+        except Exception:  # noqa: BLE001 - 人格观察失败不影响回复
+            pass
+
     async def _apply_character(
         self,
         event: AstrMessageEvent,
@@ -1991,6 +2069,68 @@ class CtmPlugin(Star):
         self._save_character_state(state)
         self.diag.mark("character_inject")
         return int(remaining) - cost
+
+    async def _inject_persona(
+        self,
+        event: AstrMessageEvent,
+        req: ProviderRequest,
+        decision: Any,
+        session_id: str,
+        remaining: int,
+    ) -> int:
+        """注入 L/M/S 状态增量；放在裁剪后追加，走临时内容块。"""
+        cfg = self.cfg.persona
+        try:
+            key = await self.persona_caller.persona_key_for(session_id)
+            info = await self.persona_caller.native_info(session_id)
+            state = self.persona_caller.load_state(key)
+            relationship = self.relationship.load(session_id)
+            character = self._load_character_state(key)
+            budget = min(int(cfg.inject_max_tokens or 120), int(remaining))
+            if budget <= 0:
+                return int(remaining)
+            text, tokens = self.persona_caller.render_dialogue(
+                state,
+                relationship=relationship,
+                character=character,
+                native_persona_available=bool(info.get("native_persona_available")),
+                max_tokens=budget,
+            )
+            if tokens > int(remaining):
+                self._skip("persona_budget", session_id=session_id, tokens=tokens)
+                return int(remaining)
+            if not self._attach_temp_part(req, text, session_id, "persona"):
+                return int(remaining)
+            try:
+                existing = event.get_extra(PERSONA_DIAG_EXTRA)
+            except Exception:  # noqa: BLE001
+                existing = None
+            merged = dict(existing) if isinstance(existing, dict) else {}
+            merged.update(
+                {
+                    "native_persona_available": bool(info.get("native_persona_available")),
+                    "native_persona_id": str(info.get("native_persona_id") or ""),
+                    "render": {
+                        "rendered": True,
+                        "tokens": tokens,
+                        "max_tokens": budget,
+                    },
+                    "L": {k: round(float(v), 4) for k, v in state.L.items()},
+                }
+            )
+            event.set_extra(PERSONA_DIAG_EXTRA, merged)
+            if isinstance(decision, TurnDecision):
+                decision = replace(
+                    decision,
+                    persona_consumed_tokens=int(decision.persona_consumed_tokens or 0)
+                    + int(tokens),
+                    persona_diag=merged,
+                )
+                event.set_extra(DECISION_EXTRA, decision)
+            self.diag.mark("persona_inject")
+            return int(remaining) - int(tokens)
+        except Exception:  # noqa: BLE001 - 人格注入失败不影响回复
+            return int(remaining)
 
     # ------------------------------------------------------------------ 表达编排（M3）
     async def _apply_expression(
@@ -2094,6 +2234,7 @@ class CtmPlugin(Star):
                 persona_getter=self._persona_key_for,
                 character_getter=self._character_for_gate,
                 polish=self._polish_proactive,
+                scene_renderer=self._proactive_scene,
                 log=self._proactive_log,
             )
             self._proactive_task = asyncio.create_task(self._proactive_loop())
@@ -2213,6 +2354,26 @@ class CtmPlugin(Star):
         """主动行为的精力门：读不到状态按满精力处理。"""
         return self._load_character_state(persona_key)
 
+    async def _proactive_scene(self, session_id: str, intent: Any) -> str:
+        """主动消息发送前的人格场景片段；未开启时返回空串（行为不变）。"""
+        cfg = self.cfg.persona
+        if not cfg.enabled or not cfg.proactive_scene_render_enabled:
+            return ""
+        try:
+            text, tokens, info = await self.persona_caller.render_scene(
+                session_id, intent, max_tokens=cfg.proactive_scene_max_tokens
+            )
+            log_event(
+                LogCode.PERSONA,
+                session_id=session_id,
+                scene="proactive",
+                tokens=tokens,
+                native_persona_available=bool(info.get("native_persona_available")),
+            )
+            return text
+        except Exception:  # noqa: BLE001 - 场景渲染失败回退模板
+            return ""
+
     async def _polish_proactive(self, session_id: str, text: str) -> str | None:
         """可选润色：用配置的模型把模板改顺，失败由管理器回退模板。"""
         provider = await self._resolve_provider(
@@ -2262,6 +2423,12 @@ class CtmPlugin(Star):
             memory_diag = None
         if isinstance(memory_diag, dict):
             payload["memory_diag"] = memory_diag
+        try:
+            persona_diag = event.get_extra(PERSONA_DIAG_EXTRA)
+        except Exception:  # noqa: BLE001
+            persona_diag = None
+        if isinstance(persona_diag, dict):
+            payload["persona_diag"] = persona_diag
         try:
             snapshot = event.get_extra(CHARACTER_EXTRA)
         except Exception:  # noqa: BLE001

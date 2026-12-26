@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, Sequence
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 SCHEMA_DIR = Path(__file__).with_name("sql")
 #: 按版本号升序的迁移脚本；migrate() 只执行比当前 user_version 新的那些。
 MIGRATIONS = (
@@ -23,6 +23,7 @@ MIGRATIONS = (
     (4, "004_proactive.sql"),
     (5, "005_auth.sql"),
     (6, "006_character_history.sql"),
+    (7, "007_persona.sql"),
 )
 
 
@@ -1266,6 +1267,87 @@ class Store:
             return int(cursor.rowcount or 0)
 
     # ------------------------------------------------------------------ internals
+    def insert_persona_change(
+        self,
+        *,
+        change_id: str,
+        persona_key: str,
+        timestamp: float,
+        layer: str,
+        field: str,
+        old_value: Any,
+        new_value: Any,
+        evidence_ids: Sequence[str] = (),
+        source_diversity: Any = None,
+        turn_source: str = "",
+        reason: str = "",
+    ) -> None:
+        """追加一条人格 L/M/S 变更日志。"""
+        with self._lock:
+            conn = self._require()
+            conn.execute(
+                """
+                INSERT OR IGNORE INTO persona_changes(
+                  change_id, persona_key, timestamp, layer, field,
+                  old_value, new_value, evidence_ids, source_diversity,
+                  turn_source, reason
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(change_id),
+                    str(persona_key),
+                    float(timestamp),
+                    str(layer),
+                    str(field),
+                    json.dumps(old_value, ensure_ascii=False),
+                    json.dumps(new_value, ensure_ascii=False),
+                    json.dumps(list(evidence_ids), ensure_ascii=False),
+                    json.dumps(source_diversity, ensure_ascii=False),
+                    str(turn_source),
+                    str(reason),
+                ),
+            )
+            conn.commit()
+
+    def list_persona_changes(
+        self,
+        persona_key: str = "",
+        *,
+        layer: str = "",
+        since: float = 0.0,
+        limit: int = 50,
+    ) -> list[dict[str, Any]]:
+        """列出人格变更（新到旧）；limit 夹到 1..500。"""
+        clauses: list[str] = []
+        params: list[Any] = []
+        if persona_key:
+            clauses.append("persona_key = ?")
+            params.append(str(persona_key))
+        if layer:
+            clauses.append("layer = ?")
+            params.append(str(layer))
+        if since:
+            clauses.append("timestamp >= ?")
+            params.append(float(since))
+        where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
+        sql = (
+            "SELECT * FROM persona_changes " + where
+            + " ORDER BY timestamp DESC LIMIT ?"
+        )
+        params.append(max(1, min(int(limit), 500)))
+        with self._lock:
+            rows = self._require().execute(sql, tuple(params)).fetchall()
+        return [self._row_to_dict(row) for row in rows]
+
+    def get_persona_change(self, change_id: str) -> dict[str, Any] | None:
+        """按 change_id 取一条人格变更。"""
+        with self._lock:
+            row = self._require().execute(
+                "SELECT * FROM persona_changes WHERE change_id = ?",
+                (str(change_id),),
+            ).fetchone()
+        return self._row_to_dict(row) if row is not None else None
+
     def _row_to_dict(self, row: sqlite3.Row) -> dict[str, Any]:
         """把 Row 转成 dict。"""
         return dict(row)

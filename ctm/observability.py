@@ -44,6 +44,8 @@ class LogCode(str, Enum):
     RECALL = "INFO_RECALL"
     #: 角色状态层（M1）：状态演进/注入（INFO，默认关闭时不出现）。
     CHARACTER = "INFO_CHARACTER"
+    PERSONA = "INFO_PERSONA"
+    PROACTIVE_SCENE = "WARN_PROACTIVE_SCENE"
     #: 表达编排（M3）：宿主回调异常只 WARN，不影响主链路。
     EXPRESSION = "WARN_EXPRESSION"
     #: 一次性判定纠正（M4）：设置/使用/过期（审计与日志同源）。

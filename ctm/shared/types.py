@@ -80,6 +80,83 @@ class RecallResponse:
     agentic_rounds: list[dict[str, Any]] = field(default_factory=list)
 
 
+@dataclass
+class PersonaState:
+    """L/M/S 人格状态快照；L 只允许白名单维度，锚点是边界不是身份。"""
+
+    persona_key: str = "default"
+    L: dict[str, float] = field(default_factory=dict)
+    M: dict[str, Any] = field(default_factory=dict)
+    S: dict[str, Any] = field(default_factory=dict)
+    anchor: dict[str, float] = field(default_factory=dict)
+    updated_at: float = 0.0
+    version: int = 1
+    candidates: list[dict[str, Any]] = field(default_factory=list)
+    turns_since_L: int = 0
+    last_L_change_at: float = 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "persona_key": self.persona_key,
+            "L": dict(self.L),
+            "M": dict(self.M),
+            "S": dict(self.S),
+            "anchor": dict(self.anchor),
+            "updated_at": self.updated_at,
+            "version": self.version,
+            "candidates": list(self.candidates),
+            "turns_since_L": self.turns_since_L,
+            "last_L_change_at": self.last_L_change_at,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "PersonaState":
+        if not isinstance(data, dict):
+            return cls()
+        return cls(
+            persona_key=str(data.get("persona_key") or "default"),
+            L=dict(data.get("L") or {}),
+            M=dict(data.get("M") or {}),
+            S=dict(data.get("S") or {}),
+            anchor=dict(data.get("anchor") or {}),
+            updated_at=float(data.get("updated_at") or 0.0),
+            version=int(data.get("version") or 1),
+            candidates=list(data.get("candidates") or []),
+            turns_since_L=int(data.get("turns_since_L") or 0),
+            last_L_change_at=float(data.get("last_L_change_at") or 0.0),
+        )
+
+
+@dataclass(frozen=True)
+class PersonaSignal:
+    signal_id: str
+    persona_key: str
+    source: str
+    kind: str
+    target_layer: str
+    trait_dim: str | None
+    direction: float
+    strength: float
+    evidence_text: str
+    is_roleplay: bool = False
+    is_irony: bool = False
+    session_id: str = ""
+    turn_id: str = ""
+    timestamp: float = 0.0
+
+
+@dataclass
+class EvolutionDecision:
+    applied: bool
+    layer: str
+    field: str
+    old_value: Any = None
+    new_value: Any = None
+    reason: str = ""
+    evidence_ids: list[str] = field(default_factory=list)
+    change_id: str = ""
+
+
 @dataclass(frozen=True)
 class WriteEvent:
     """一轮写入事件；is_roleplay/is_irony 由 core 填，memory 据此拦截误写入。"""

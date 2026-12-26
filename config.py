@@ -383,6 +383,43 @@ class EvlConfig:
 
 
 @dataclass(frozen=True)
+class PersonaConfig:
+    """人格动态状态层（默认关闭，保持 preview.31 行为不变）。"""
+
+    enabled: bool = False
+    persona_key_default: str = "default"
+    inject_max_tokens: int = 120
+    seed_prompt: str = "你正在通过对话逐渐形成自己的表达方式。目前还没有固定风格，请自然地回应用户。"
+    native_anchor_hint: dict[str, float] = field(default_factory=dict)
+    observe_only: bool = False
+    rule_layer_enabled: bool = True
+    async_llm_enabled: bool = True
+    async_interval_turns: int = 10
+    inducement_detection: bool = True
+    L_min_independent_sources: int = 3
+    L_min_session_spread: int = 2
+    L_min_positive_ratio: float = 2.0
+    L_min_time_span_days: int = 3
+    correction_weight_multiplier: float = 1.5
+    L_rate_limit_turns: int = 20
+    L_cooldown_hours: int = 24
+    L_max_delta_per_change: float = 0.1
+    anchor_max_drift_per_dim: float = 0.4
+    anchor_default_value: float = 0.5
+    M_max_delta_per_turn: float = 0.1
+    S_half_life_turns: int = 4
+    proactive_followup_S_weight: float = 0.3
+    proactive_followup_S_half_life_turns: int = 2
+    proactive_scene_render_enabled: bool = True
+    proactive_scene_max_tokens: int = 60
+    proactive_followup_window_minutes: int = 30
+    proactive_followup_advance_relation: bool = False
+    drift_alert_enabled: bool = True
+    drift_alert_interval_days: int = 7
+    drift_alert_threshold: float = 1.2
+
+
+@dataclass(frozen=True)
 class Config:
     """插件配置总根（对应 `_conf_schema.json` 的根对象）。
 
@@ -419,6 +456,7 @@ class Config:
     expression: ExpressionConfig = field(default_factory=ExpressionConfig)
     evl: EvlConfig = field(default_factory=EvlConfig)
     intent: IntentConfig = field(default_factory=IntentConfig)
+    persona: PersonaConfig = field(default_factory=PersonaConfig)
 
 
 def _group(raw: dict[str, Any], name: str) -> dict[str, Any]:
@@ -1021,6 +1059,63 @@ def _load_observability_config(observability_raw, defaults):
             ),
         )
 
+def _load_persona(raw: dict[str, Any]) -> PersonaConfig:
+    """解析 persona 分组（嵌套键按 v1.1 文档；缺省全部回退默认）。"""
+    d = PersonaConfig()
+    extract = _group(raw, "extract")
+    evolve = _group(raw, "evolve")
+    proactive = _group(raw, "proactive")
+    drift = _group(raw, "drift_alert")
+    anchor_raw = raw.get("native_anchor_hint")
+    anchor: dict[str, float] = {}
+    if isinstance(anchor_raw, str):
+        try:
+            import json as _json
+
+            anchor_raw = _json.loads(anchor_raw or "{}")
+        except (ValueError, TypeError):
+            anchor_raw = {}
+    if isinstance(anchor_raw, dict):
+        for key, value in anchor_raw.items():
+            try:
+                anchor[str(key)] = max(0.0, min(1.0, float(value)))
+            except (TypeError, ValueError):
+                continue
+    return PersonaConfig(
+        enabled=_bool(raw, "enabled", d.enabled),
+        persona_key_default=_str(raw, "persona_key_default", d.persona_key_default) or d.persona_key_default,
+        inject_max_tokens=_int(raw, "inject_max_tokens", d.inject_max_tokens, 20, 600),
+        seed_prompt=_str(raw, "seed_prompt", d.seed_prompt) or d.seed_prompt,
+        native_anchor_hint=anchor,
+        observe_only=_bool(raw, "observe_only", d.observe_only),
+        rule_layer_enabled=_bool(extract, "rule_layer_enabled", d.rule_layer_enabled),
+        async_llm_enabled=_bool(extract, "async_llm_enabled", d.async_llm_enabled),
+        async_interval_turns=_int(extract, "async_interval_turns", d.async_interval_turns, 1, 100),
+        inducement_detection=_bool(extract, "inducement_detection", d.inducement_detection),
+        L_min_independent_sources=_int(evolve, "L_min_independent_sources", d.L_min_independent_sources, 1, 20),
+        L_min_session_spread=_int(evolve, "L_min_session_spread", d.L_min_session_spread, 1, 20),
+        L_min_positive_ratio=_float(evolve, "L_min_positive_ratio", d.L_min_positive_ratio, 0.0, 20.0),
+        L_min_time_span_days=_int(evolve, "L_min_time_span_days", d.L_min_time_span_days, 0, 365),
+        correction_weight_multiplier=_float(evolve, "correction_weight_multiplier", d.correction_weight_multiplier, 0.0, 10.0),
+        L_rate_limit_turns=_int(evolve, "L_rate_limit_turns", d.L_rate_limit_turns, 1, 1000),
+        L_cooldown_hours=_int(evolve, "L_cooldown_hours", d.L_cooldown_hours, 0, 720),
+        L_max_delta_per_change=_float(evolve, "L_max_delta_per_change", d.L_max_delta_per_change, 0.0, 1.0),
+        anchor_max_drift_per_dim=_float(evolve, "anchor_max_drift_per_dim", d.anchor_max_drift_per_dim, 0.0, 1.0),
+        anchor_default_value=_float(evolve, "anchor_default_value", d.anchor_default_value, 0.0, 1.0),
+        M_max_delta_per_turn=_float(evolve, "M_max_delta_per_turn", d.M_max_delta_per_turn, 0.0, 1.0),
+        S_half_life_turns=_int(evolve, "S_half_life_turns", d.S_half_life_turns, 1, 20),
+        proactive_followup_S_weight=_float(evolve, "proactive_followup_S_weight", d.proactive_followup_S_weight, 0.0, 1.0),
+        proactive_followup_S_half_life_turns=_int(evolve, "proactive_followup_S_half_life_turns", d.proactive_followup_S_half_life_turns, 1, 20),
+        proactive_scene_render_enabled=_bool(proactive, "scene_render_enabled", d.proactive_scene_render_enabled),
+        proactive_scene_max_tokens=_int(proactive, "scene_max_tokens", d.proactive_scene_max_tokens, 10, 400),
+        proactive_followup_window_minutes=_int(proactive, "followup_window_minutes", d.proactive_followup_window_minutes, 1, 240),
+        proactive_followup_advance_relation=_bool(proactive, "followup_advance_relation", d.proactive_followup_advance_relation),
+        drift_alert_enabled=_bool(drift, "enabled", d.drift_alert_enabled),
+        drift_alert_interval_days=_int(drift, "interval_days", d.drift_alert_interval_days, 1, 90),
+        drift_alert_threshold=_float(drift, "threshold", d.drift_alert_threshold, 0.0, 10.0),
+    )
+
+
 def load_config(raw: dict[str, Any] | None) -> Config:
     """把 AstrBot 传入的原始配置解析成 `Config`。
 
@@ -1091,6 +1186,7 @@ def load_config(raw: dict[str, Any] | None) -> Config:
         expression=_load_expression(_group(raw, "expression")),
         evl=_load_evl(evl_raw),
         intent=_load_intent(intent_raw),
+        persona=_load_persona(_group(raw, "persona")),
     )
     # 仅当两项都还是旧默认值时自动升级到 30/15；面板里改过任一项就不动。
     new_defaults = TopicConfig()

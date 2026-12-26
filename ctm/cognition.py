@@ -46,6 +46,12 @@ class TurnDecision:
     memory_consumed_tokens: int = 0
     #: 记忆结构化诊断（degraded / conflict_flags / agentic_rounds）。
     memory_diag: dict[str, Any] | None = None
+    #: 人格状态层（L/M/S）消耗与诊断；关闭时不输出这些字段。
+    persona_consumed_tokens: int = 0
+    persona_diag: dict[str, Any] | None = None
+    #: 本轮来源：user_turn / proactive_followup；scheduled_turn 标识跟进定时消息。
+    turn_source: str = ""
+    scheduled_turn: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         """导出为可 JSON 序列化的字典（expression 关闭时不出现）。"""
@@ -82,6 +88,14 @@ class TurnDecision:
             payload["memory_consumed_tokens"] = self.memory_consumed_tokens
         if self.memory_diag is not None:
             payload["memory_diag"] = self.memory_diag
+        if self.persona_consumed_tokens:
+            payload["persona_consumed_tokens"] = self.persona_consumed_tokens
+        if self.persona_diag is not None:
+            payload["persona_diag"] = self.persona_diag
+        if self.turn_source:
+            payload["turn_source"] = self.turn_source
+        if self.scheduled_turn:
+            payload["scheduled_turn"] = self.scheduled_turn
         return payload
 
 

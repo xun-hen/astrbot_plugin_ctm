@@ -332,14 +332,17 @@ class Archiver:
             emotion_score=job.emotional_salience,
         )
         intent = None
-        if getattr(self._cfg.intent, "enabled", False) and getattr(
-            self._cfg.intent, "relation_nudge", True
+        try:
+            payload = json.loads(job.decision_json or "{}")
+        except (ValueError, TypeError):
+            payload = {}
+        if (
+            isinstance(payload, dict)
+            and payload.get("turn_source") != "proactive_followup"
+            and getattr(self._cfg.intent, "enabled", False)
+            and getattr(self._cfg.intent, "relation_nudge", True)
         ):
-            try:
-                payload = json.loads(job.decision_json or "{}")
-                intent = payload.get("intent") if isinstance(payload, dict) else None
-            except (ValueError, TypeError):
-                intent = None
+            intent = payload.get("intent") if isinstance(payload, dict) else None
         self._relationship.update_after_turn(
             signal, None, job.response_text, intent=intent
         )

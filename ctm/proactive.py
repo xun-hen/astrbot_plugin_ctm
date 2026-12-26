@@ -156,6 +156,7 @@ class ProactiveManager:
         persona_getter: Callable[[str], Awaitable[str]] | None = None,
         character_getter: Callable[[str], Any] | None = None,
         polish: Callable[[str, str], Awaitable[str | None]] | None = None,
+        scene_renderer: Callable[[str, Any], Awaitable[str]] | None = None,
         log: Callable[..., None] | None = None,
     ) -> None:
         """初始化。
@@ -181,6 +182,7 @@ class ProactiveManager:
         self._persona_getter = persona_getter
         self._character_getter = character_getter
         self._polish = polish
+        self._scene_renderer = scene_renderer
         self._log = log or (lambda *args, **kwargs: None)
 
     # ------------------------------------------------------------------ 扫描
@@ -447,7 +449,7 @@ class ProactiveManager:
                 return STATUS_PENDING
             if handled:
                 self._store.update_proactive_status(intent.id, STATUS_ACKED)
-                self._store.set_meta(self._last_sent_key(intent.session_id), now)
+                self._mark_sent(intent, now)
                 return STATUS_ACKED
         if not self._cfg.self_send:
             return STATUS_PENDING
@@ -468,19 +470,42 @@ class ProactiveManager:
                 self._store.update_proactive_status(
                     intent.id, STATUS_SENT, sent_at=now
                 )
-                self._store.set_meta(self._last_sent_key(intent.session_id), now)
+                self._mark_sent(intent, now)
                 return STATUS_SENT
         self._store.update_proactive_status(intent.id, STATUS_SKIPPED)
         self._log("WARN_PROACTIVE_SEND", session_id=intent.session_id, error="gave_up")
         return STATUS_SKIPPED
 
+    def _mark_sent(self, intent: ProactiveIntent, now: float) -> None:
+        """记发送标记，供 on_message 判断是否 proactive_followup（只消费一次）。"""
+        try:
+            self._store.set_meta(
+                f"last_proactive_sent:{intent.session_id}",
+                {"sent_at": float(now), "intent_id": str(intent.id)},
+            )
+            self._store.set_meta(self._last_sent_key(intent.session_id), now)
+        except Exception:  # noqa: BLE001
+            pass
+
     async def _compose(self, intent: ProactiveIntent) -> str:
-        """模板组装；配置了润色模型时尝试一次，失败回退模板。"""
+        """模板组装；场景人格片段作为临时提示传给润色，失败回退模板。"""
         template = compose_message(intent)
+        scene = ""
+        if self._scene_renderer is not None:
+            try:
+                scene = str(await self._scene_renderer(intent.session_id, intent) or "")
+            except Exception as exc:  # noqa: BLE001 - 场景渲染失败不阻断，回退模板
+                self._log(
+                    "WARN_PROACTIVE_SCENE",
+                    session_id=intent.session_id,
+                    error=str(exc),
+                )
+                scene = ""
         if self._polish is None or not self._cfg.polish_provider_id:
             return template
+        prompt = f"{scene}\n\n{template}" if scene else template
         try:
-            polished = await self._polish(intent.session_id, template)
+            polished = await self._polish(intent.session_id, prompt)
         except Exception as exc:  # noqa: BLE001 - 润色失败回退模板
             self._log(
                 "WARN_PROACTIVE_POLISH",
