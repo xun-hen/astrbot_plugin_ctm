@@ -1,10 +1,32 @@
 # CHANGELOG
 
+## v0.9.1（正式版，2026-12-26）
+
+将已稳定测试的 `v0.9.0-preview.31` 转正（**不含** preview.32 的人格实验层，也不含私人的 preview.30 回填提交）。
+
+### 自 v0.9.0 以来
+
+- **长期记忆修复**：一次性事件记忆使用更低转正阈值（0.55），启动回填历史候选事件；
+  年度总结/回顾/长期记忆类提问启用回顾召回，事件记忆不再被固定画像挤出。
+- **记忆模块化**：`ctm/memory/`（recall/write/agentic/logs/store 门面）+ `ctm/shared/types.py` +
+  `ctm/core/memory_caller.py`；四笔功能债：`degraded` 可见、`conflict_flags` 冲突标记、
+  `memory.revoke()`/`/ctm forget`、`memory_consumed_tokens` 预算回写。
+- **行为保持重构**：阶段 0–3 + R8-A/R8-B/R9/R10（配置解析、模型 IO、话题启发式 golden、
+  参数归一化、活跃插件槽、启动存储异步化、登录页 SVG 图表拆分）。
+- **输入净化**：注入块/代码/URL/命令/枚举不建话题，历史脏标题自动清理。
+- 同步预览.25 介绍文档与 `docs/INTRO.md`。
+
+### 升级说明
+
+- 数据库 schema v6；从 `v0.9.0` 可直接升级，升级前建议备份 `ctm.sqlite3`。
+- 全量 441 tests OK；真机 AstrBot 4.30.4 已部署验证。
+- 本版**不包含** preview.30 的私人回填功能与 preview.32 的人格状态层；它们保留在本地私有分支。
+
+---
+
 ## v0.9.0（正式版，2026-12-20）
 
 将 `v0.9.0-preview.1` 至 `v0.9.0-preview.25` 的内容转正（本正式版基于 `preview.25`）。
-
-### 主要能力
 
 - **角色状态**：按 persona 维护精力/心情，时段与互动驱动缓慢变化；作息按大致时间 + 浮动缓冲。
 - **主动关怀**：承诺/张力/长期任务生成候选，静默、每日上限、静音、精力门等硬闸门通过后只回原会话。
@@ -13,13 +35,108 @@
 - **长期记忆与话题**：跨会话抽取/召回、软话题边界、关系状态、异步归档；输入净化（注入块/代码/URL/命令不建话题）。
 - **同行小屋后台**：登录页 + 新手教程 + 服务端账户；概览/长期记忆/话题/决策/角色状态/主动关怀/策略/健康。
 - **策略与平台**：一次性判定纠正、纯 SVG 图表、平台能力探测、拓展注册（候选来源/表达微调）。
-- **设置页**：①–⑬ 分组、高级项折叠、依赖条件显示；`/ctm expression off` 可会话级关闭 EVL 分段。
 
-### 升级说明
+---
 
-- 数据库 schema v6（`character_history` 等迁移自动执行）；从 `v0.8.6` 可直接升级，升级前建议备份 `ctm.sqlite3`。
-- 预览版新增功能默认开启，可在设置中逐项关闭；关闭 `basic.enabled` 完全停用。
-- 本版不含后续 `refactor/stage01`（preview.26）重构线的改动，该线另行验证。
+## v0.9.0-preview.31（预览版，未发布市场）
+
+### 记忆模块化（按现有两路记忆落地）
+
+- 新增 `ctm/shared/types.py`、`ctm/memory/`（recall / write / agentic / logs / store 门面）、
+  `ctm/core/memory_caller.py`；memory 对外只导出 `recall / write / revoke`，不 import core。
+- 短期/长期召回经 `MemoryCaller`；长期写入改为 `memory.write`（反讽/角色扮演跳过抽取）；
+  新增 `/ctm forget <id前缀>`；`memory_search / memory_save / memory_forget` 工具改走 caller。
+- 四笔功能债：召回 `degraded` 可见（memory_diag/`/ctm why`）、冲突 `conflict_flags` 可见、
+  写入 `revoke`、`TurnDecision.memory_consumed_tokens` 预算回写（agentic 每轮累计）。
+- 新增可选 `longterm.recall.allow_agentic`（默认关）+ 预算/轮次/游标；`allow_agentic=False` 行为不变。
+- 说明见 `docs/MEMORY_MODULES.md`；本地验收用的合成测试已清理，不把临时假件留在仓库。
+
+---
+
+## v0.9.0-preview.29（预览版，未发布市场）
+
+### 长期记忆：事件记忆不再沉底
+
+- 抽取提示强调「有意义的一次性经历」也要记为 `event`（考试/旅行/礼物/冲突/约定/成就等），
+  不再因为只发生一次就被当成闲聊跳过；用户 prompt 带上当前日期，便于把“昨天/下周”写成具体日期。
+- 新增 `longterm.extract.event_promote_threshold`（默认 0.55）：`event` 候选使用比通用
+  `promote_threshold`（0.72）更低的转正阈值，一次经历也能直接进入 `active`，不再等第二次出现。
+- 启动时把历史 `candidate` 事件（置信度 ≥ 阈值）自动转正，**保留原 updated_at**（事件时间不被改成今天）。
+- 年度总结/回忆类查询（年度总结、今年、回顾、回忆、印象深、去年等）启用 review recall：
+  给 `event` 记忆保底分 0.50，避免被画像/偏好挤出；`memory_search` 工具同样生效。
+- 配置快照同步新增键。
+
+---
+
+## v0.9.0-preview.28（阶段3重构预览版，未发布市场）
+
+### R4 · 事件流水线继续拆分
+
+- `on_message` 抽出 `_finalize_turn`（话题/情绪/角色/表达落状态 + DECISION_EXTRA）与 `_record_turn_metrics`（计数器与召回/决策日志）；`on_message` 约 305 → 207 行。
+
+### R5 · 启动与存储阻塞继续治理
+
+- 插件启动的 `Store.init`、脏标题回填、popped 迁移、指令残句清理、话题栈裁剪、`LongTermStore.init` 改用 `asyncio.to_thread`；SQLite schema/事务/WAL/锁不变。
+
+### R8-B · ActivePluginSlot
+
+- 新增 `ctm/runtime.py` 的 `ActivePluginSlot`；`_ACTIVE_PLUGIN_SLOT` 成为主存储，`main._ACTIVE_PLUGIN` 继续作为外部兼容镜像同步更新，`active_plugin()` 返回值与 R8-A 语义不变。
+
+### R10 · 登录页前端小步
+
+- 纯 SVG 图表（line/radar/bar/legend）从 `pages/login/app.js` 拆到 `pages/login/charts.js`，通过 `window.CtmCharts` 注入；`index.html` 保持先 charts.js 后 app.js。
+- `app.js` 1740 → 1557 行；Node 语法检查通过。
+
+### 其他
+
+- 统一 `character.py` / `proactive.py` 重复的 `HH:MM` 解析到 `ctm/timeutil.py`。
+- 测试：纯标准库 `441 tests OK (skipped=37)`；AstrBot 本地运行时全量通过。
+
+---
+
+## v0.9.0-preview.27（阶段2重构预览版，未发布市场）
+
+### R3 · 插件门面解耦
+
+- 命令层：`topic off/on`、`expression off/on`、角色状态读取、主动行为状态、健康检查改用 `CtmPlugin` 只读门面；新增 `_set_topic_disabled` 语义对应的 `set_topic_disabled` 等公开方法。
+- 页面 API：主动行为检查改用 `proactive_available`，归档队列长度改用 `archive_queue_size`。
+- 自检：改用 `plugin_set_state` / `handler_binding` / `proactive_available` / `is_topic_disabled` / `started_at`，保留缺省兜底。
+
+### R6 · 长期记忆拆分
+
+- 召回 `select` 抽出同槽位冲突处理 `_collapse_slots`。
+- 记忆写入 `_apply_candidate` 抽出 `_try_update_slot`、`_try_merge_similar`，保留槽位覆盖/同义合并/审计语义。
+
+### R4 · 事件流水线
+
+- `on_message` 抽出 `_prepare_turn_judgement`、`_resolve_turn_intent`；保持话题判定、并行意图任务、override 消费与合并模式兜底的原有顺序。
+
+### R5 · 认证阻塞治理（小步）
+
+- 登录/注册/状态/退出改由 `asyncio.to_thread` 调用；`AuthService` 公开方法加可重入锁串行化，PBKDF2 哈希不再阻塞事件循环。
+- 存储访问进一步线程化、SQLite schema/事务/锁模型不变。
+
+### 未在本轮（另案评审）
+
+- R8-B `ActivePluginSlot`（外部兼容性未确认）。
+- R10 前端页面拆分。
+- 其余同步 SQLite 访问的全面线程化。
+
+---
+
+## v0.9.0-preview.26（重构预览版，未发布市场）
+
+在 `v0.9.0-preview.25` 文档基础上，加入阶段 0+1 与 R8-A 行为保持重构；`preview` 分支保持非重构的 `v0.9.0-preview.25`。
+
+### 阶段 0+1 重构
+
+- R0：配置默认值、schema 叶子键、话题启发式 golden 快照；v5→v6 迁移夹具；延迟基线脚本。
+- R1：`load_config` 拆分六组解析助手（387 → 91 行），默认值/夹取/键名不变。
+- R2：统一模型调用（超时/异常）与 JSON 提取，保留 prompt、重试、失败降级语义。
+- R7：拆分话题启发式结果构造与标记检测，12 例 golden 快照。
+- R9：统一整数范围解析与 id 归一化，保留 strict/宽松旧语义。
+- R8-A：`_set_active_plugin` / `_clear_active_plugin` 成为 `_ACTIVE_PLUGIN` 唯一写入口；保留 `active_plugin()`、页面 provider、`reload` 与“最后构造者生效”语义。
+- 测试：纯标准库 `439 tests OK (skipped=37)`；AstrBot 本地运行时 439 tests OK；真机 AstrBot 4.30.3 全量通过（重构前基线验证）。
 
 ---
 

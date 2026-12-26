@@ -33,6 +33,13 @@ from .retriever import Retriever, estimate_tokens
 from .store import LongTermStore
 
 QUEUE_MAXSIZE = 256
+#: 回顾/年度总结类问题：提高事件记忆权重，避免只召回固定画像/偏好。
+_REVIEW_QUERY_RE = re.compile(
+    r"年度总结|年终|今年|这一年|一年来|一年|回顾|回忆|印象深|去年|总结一下|年度|"
+    r"长期记忆|记忆里|你记得|记得什么|记得哪些|发生过什么|有什么记忆|存档|往事|"
+    r"year[\s-]?end|year in review|anniversary",
+    re.I,
+)
 EXTRACT_TIMEOUT_SECONDS = 30.0
 RECALL_CANDIDATE_LIMIT = 200
 VALID_KINDS = ("profile", "preference", "event", "task", "fact")
@@ -314,8 +321,36 @@ class LongTermMemory:
                 timeout=self.cfg.recall_timeout_ms / 1000.0,
             )
         except asyncio.TimeoutError:
+            self.last_recall = {
+                "degraded": True,
+                "reason": "timeout",
+                "strategy": "empty",
+                "hits": 0,
+                "injected": 0,
+                "ids": [],
+                "scores": [],
+                "usage": [],
+                "cut": 0,
+                "dropped": [],
+                "explored": False,
+                "rows": [],
+            }
             return None
-        except Exception:  # noqa: BLE001 - 召回绝不影响回复
+        except Exception as exc:  # noqa: BLE001 - 召回绝不影响回复
+            self.last_recall = {
+                "degraded": True,
+                "reason": f"{type(exc).__name__}: {exc}"[:200],
+                "strategy": "empty",
+                "hits": 0,
+                "injected": 0,
+                "ids": [],
+                "scores": [],
+                "usage": [],
+                "cut": 0,
+                "dropped": [],
+                "explored": False,
+                "rows": [],
+            }
             return None
 
     def _build_recall_text(
@@ -354,7 +389,12 @@ class LongTermMemory:
             cfg = replace(cfg, recall_max_tokens=max(0, int(max_tokens)))
         if cfg.recall_max_tokens <= 0:
             return None
-        result = Retriever(cfg).select(rows, query=query, now=now)
+        result = Retriever(cfg).select(
+            rows,
+            query=query,
+            now=now,
+            review_mode=bool(_REVIEW_QUERY_RE.search(query or "")),
+        )
         if result.empty:
             self.last_recall = {
                 "hits": result.hits,
@@ -365,6 +405,8 @@ class LongTermMemory:
                 "cut": 0,
                 "dropped": result.dropped[:10],
                 "explored": False,
+                "degraded": False,
+                "rows": [],
             }
             return None
         self.last_recall = {
@@ -376,6 +418,21 @@ class LongTermMemory:
             "cut": 1 if result.dropped else 0,
             "dropped": result.dropped[:10],
             "explored": bool(result.explored),
+            "degraded": False,
+            "rows": [
+                {
+                    "id": str(row.get("id") or ""),
+                    "kind": str(row.get("kind") or ""),
+                    "content": str(row.get("content") or ""),
+                    "score": float(score or 0.0),
+                    "slot_key": str(row.get("slot_key") or ""),
+                    "importance": float(row.get("importance") or 0.0),
+                    "updated_at": float(row.get("updated_at") or 0.0),
+                    "use_count": int(row.get("use_count") or 0),
+                    "scope_type": str(row.get("scope_type") or ""),
+                }
+                for row, score in zip(result.rows, result.scores)
+            ],
         }
         self.store.touch([str(row["id"]) for row in result.rows])
         return result.text
@@ -520,6 +577,132 @@ class LongTermMemory:
         events.append(now)
         return True
 
+    def _try_update_slot(
+        self,
+        scope_type: str,
+        scope_id: str,
+        kind: str,
+        slot: str,
+        content: str,
+        confidence: float,
+    ) -> bool:
+        """同槽位存在时按旧规则更新；返回是否命中并处理。"""
+        if slot:
+            slot_row = self.store.find_by_slot(
+                scope_type, scope_id, kind, slot
+            )
+            if slot_row is not None:
+                if confidence >= float(slot_row["confidence"]) - 0.1:
+                    self.store.update(
+                        str(slot_row["id"]),
+                        content=content,
+                        confidence=max(confidence, float(slot_row["confidence"])),
+                        evidence_count=int(slot_row["evidence_count"]) + 1,
+                        dedupe_hash=_dedupe_hash(
+                            scope_type,
+                            scope_id,
+                            kind,
+                            slot,
+                            content,
+                        ),
+                    )
+                    self.store.audit(
+                        memory_id=str(slot_row["id"]),
+                        scope_type=scope_type,
+                        scope_id=scope_id,
+                        action="update",
+                        detail=json.dumps({"content": content}, ensure_ascii=False),
+                    )
+                return True
+
+        return False
+
+    def _try_merge_similar(
+        self,
+        scope_type: str,
+        scope_id: str,
+        kind: str,
+        content: str,
+        confidence: float,
+        importance: float,
+    ) -> bool:
+        """同义条目合并；返回是否命中并处理。"""
+        # 同义条目合并（问题 5）：精确 hash 与槽位都没命中时，再找一条高度重合的
+        # 现有条目（如「已装 v0.4.2 + meme_manager 5.2.5」与「助手环境已装 v0.4.2
+        # 与 meme_manager 5.2.5」），合并证据而不是另起一行。
+        similar = self._find_similar_row(scope_type, scope_id, kind, content)
+        if similar is not None:
+            updates: dict[str, Any] = {
+                "evidence_count": int(similar["evidence_count"]) + 1,
+                "confidence": min(
+                    1.0, max(float(similar["confidence"]), confidence) + 0.03
+                ),
+                "importance": max(float(similar["importance"]), importance),
+            }
+            # 合并时若内容不同，用**新证据覆盖旧值**（问题 5）；但更简略的新内容
+            # 若无新增「值」则不覆盖，避免丢细节（复核 P2）。
+            old_content = str(similar.get("content") or "")
+            overwrote = _should_overwrite(old_content, content)
+            if overwrote:
+                updates["content"] = content
+            self.store.update(str(similar["id"]), **updates)
+            self.store.audit(
+                memory_id=str(similar["id"]),
+                scope_type=scope_type,
+                scope_id=scope_id,
+                action="merge",
+                detail=json.dumps(
+                    {"content": content, "overwrote": overwrote},
+                    ensure_ascii=False,
+                ),
+            )
+            return True
+
+        return False
+
+    def _promote_threshold(self, kind: str) -> float:
+        """事件记忆一次经历就值得记住：使用更低的转正阈值。"""
+        base = float(self.cfg.extract_promote_threshold)
+        if kind == "event":
+            return min(
+                base,
+                float(
+                    getattr(
+                        self.cfg, "extract_event_promote_threshold", 0.55
+                    )
+                ),
+            )
+        return base
+
+    def promote_candidate_events(self) -> int:
+        """把历史上因阈值过高卡在 candidate 的事件记忆转正（幂等）。"""
+        promoted = 0
+        try:
+            threshold = self._promote_threshold("event")
+            rows = self.store.list_by_kind(
+                "event", statuses=("candidate",), limit=2000
+            )
+        except Exception:  # noqa: BLE001
+            return 0
+        for row in rows:
+            try:
+                if float(row.get("confidence") or 0.0) < threshold:
+                    continue
+                if not self.store.promote_event_candidate(str(row["id"])):
+                    continue
+                self.store.audit(
+                    memory_id=str(row["id"]),
+                    scope_type=str(row.get("scope_type") or ""),
+                    scope_id=str(row.get("scope_id") or ""),
+                    action="promote",
+                    actor="migration",
+                    detail="event candidate promoted by lower threshold",
+                )
+                promoted += 1
+            except Exception:  # noqa: BLE001
+                continue
+        return promoted
+
     def _apply_candidate(
         self,
         job: dict[str, Any],
@@ -534,9 +717,10 @@ class LongTermMemory:
         confidence = candidate.confidence
         if confidence < self.cfg.extract_confidence_threshold:
             return
+        promote_threshold = self._promote_threshold(candidate.kind)
         status = (
             "active"
-            if confidence >= self.cfg.extract_promote_threshold
+            if confidence >= promote_threshold
             else "candidate"
         )
         # 没有显式 slot_key 的 `key=value` 事实，用键名做兜底槽位（问题 2/5）：
@@ -550,8 +734,11 @@ class LongTermMemory:
             new_confidence = min(1.0, max(existing["confidence"], confidence) + 0.03)
             new_status = existing["status"]
             if new_status == "candidate" and (
-                new_confidence >= self.cfg.extract_promote_threshold
-                or int(existing["evidence_count"]) + 1 >= 2
+                new_confidence >= promote_threshold
+                or (
+                    candidate.kind != "event"
+                    and int(existing["evidence_count"]) + 1 >= 2
+                )
             ):
                 new_status = "active"
             updates: dict[str, Any] = {
@@ -574,63 +761,18 @@ class LongTermMemory:
                 )
             return
 
-        if slot:
-            slot_row = self.store.find_by_slot(
-                scope_type, scope_id, candidate.kind, slot
-            )
-            if slot_row is not None:
-                if confidence >= float(slot_row["confidence"]) - 0.1:
-                    self.store.update(
-                        str(slot_row["id"]),
-                        content=content,
-                        confidence=max(confidence, float(slot_row["confidence"])),
-                        evidence_count=int(slot_row["evidence_count"]) + 1,
-                        dedupe_hash=_dedupe_hash(
-                            scope_type,
-                            scope_id,
-                            candidate.kind,
-                            slot,
-                            content,
-                        ),
-                    )
-                    self.store.audit(
-                        memory_id=str(slot_row["id"]),
-                        scope_type=scope_type,
-                        scope_id=scope_id,
-                        action="update",
-                        detail=json.dumps({"content": content}, ensure_ascii=False),
-                    )
-                return
-
-        # 同义条目合并（问题 5）：精确 hash 与槽位都没命中时，再找一条高度重合的
-        # 现有条目（如「已装 v0.4.2 + meme_manager 5.2.5」与「助手环境已装 v0.4.2
-        # 与 meme_manager 5.2.5」），合并证据而不是另起一行。
-        similar = self._find_similar_row(scope_type, scope_id, candidate.kind, content)
-        if similar is not None:
-            updates: dict[str, Any] = {
-                "evidence_count": int(similar["evidence_count"]) + 1,
-                "confidence": min(
-                    1.0, max(float(similar["confidence"]), confidence) + 0.03
-                ),
-                "importance": max(float(similar["importance"]), candidate.importance),
-            }
-            # 合并时若内容不同，用**新证据覆盖旧值**（问题 5）；但更简略的新内容
-            # 若无新增「值」则不覆盖，避免丢细节（复核 P2）。
-            old_content = str(similar.get("content") or "")
-            overwrote = _should_overwrite(old_content, content)
-            if overwrote:
-                updates["content"] = content
-            self.store.update(str(similar["id"]), **updates)
-            self.store.audit(
-                memory_id=str(similar["id"]),
-                scope_type=scope_type,
-                scope_id=scope_id,
-                action="merge",
-                detail=json.dumps(
-                    {"content": content, "overwrote": overwrote},
-                    ensure_ascii=False,
-                ),
-            )
+        if slot and self._try_update_slot(
+            scope_type, scope_id, candidate.kind, slot, content, confidence
+        ):
+            return
+        if self._try_merge_similar(
+            scope_type,
+            scope_id,
+            candidate.kind,
+            content,
+            confidence,
+            candidate.importance,
+        ):
             return
 
         now = time.time()
@@ -776,7 +918,11 @@ class LongTermMemory:
             recall_max_items=max(1, min(limit, 50)),
             recall_max_tokens=4000,
         )
-        return Retriever(cfg).select(rows, query=query).rows
+        return Retriever(cfg).select(
+            rows,
+            query=query,
+            review_mode=bool(_REVIEW_QUERY_RE.search(query or "")),
+        ).rows
 
     def save(
         self,

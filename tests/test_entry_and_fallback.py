@@ -26,6 +26,11 @@ try:  # noqa: SIM105
 except Exception:  # noqa: BLE001
     HAS_ASTRBOT = False
 
+try:
+    from .active_plugin_fixture import ActivePluginIsolationMixin
+except ImportError:
+    from active_plugin_fixture import ActivePluginIsolationMixin
+
 
 class _FakeContext:
     conversation_manager = None
@@ -112,7 +117,7 @@ class _StubJudge:
 
 
 @unittest.skipUnless(HAS_ASTRBOT, "AstrBot runtime not installed")
-class EntryObservabilityTest(unittest.IsolatedAsyncioTestCase):
+class EntryObservabilityTest(ActivePluginIsolationMixin, unittest.IsolatedAsyncioTestCase):
     def _config(self, *, enabled=True, mode="hint", db_path="", topic=None):
         topic_cfg = {
             "mode": mode,

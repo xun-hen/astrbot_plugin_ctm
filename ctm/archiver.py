@@ -110,6 +110,10 @@ class Archiver:
                 pass
             self._worker = None
 
+    def queue_size(self) -> int:
+        """当前归档队列长度（供命令/页面健康检查读取）。"""
+        return self._queue.qsize()
+
     async def enqueue(self, job: ArchiveJob) -> bool:
         """入队（非阻塞）；队列满或已关闭返回 False。"""
         if self._closing:

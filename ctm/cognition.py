@@ -42,6 +42,10 @@ class TurnDecision:
     expression: dict[str, Any] | None = None
     #: 意图推理结果（规则/模型）；关闭时为 None，`to_dict()` 不输出该字段。
     intent: dict[str, Any] | None = None
+    #: 记忆预算账本：短期装箱 + 长期实际注入 + agentic 每轮累计（token 估算）。
+    memory_consumed_tokens: int = 0
+    #: 记忆结构化诊断（degraded / conflict_flags / agentic_rounds）。
+    memory_diag: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """导出为可 JSON 序列化的字典（expression 关闭时不出现）。"""
@@ -74,6 +78,10 @@ class TurnDecision:
             payload["expression"] = self.expression
         if self.intent is not None:
             payload["intent"] = self.intent
+        if self.memory_consumed_tokens:
+            payload["memory_consumed_tokens"] = self.memory_consumed_tokens
+        if self.memory_diag is not None:
+            payload["memory_diag"] = self.memory_diag
         return payload
 
 

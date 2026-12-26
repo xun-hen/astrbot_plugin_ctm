@@ -1,0 +1,265 @@
+"""core 调 memory 的唯一入口：构造请求、写预算、透传诊断与撤销。"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from ..enums import MemoryType
+from ..memory import recall as memory_recall
+from ..memory import revoke as memory_revoke
+from ..memory import write as memory_write
+from ..memory.logs import diag_for, merge_diag
+from ..memory_store import RecallItem
+from ..shared.types import (
+    RecallRequest,
+    RecallResponse,
+    RevokeRequest,
+    RevokeResult,
+    WriteEvent,
+    WriteResult,
+)
+
+MEMORY_DIAG_EXTRA = "ctm_memory_diag"
+_ROLEPLAY_RE = re.compile(
+    r"角色扮演|扮演|来演|你演|假装你是|假设你是|当我的.*(?:女友|男友|老婆|老公|妹妹|姐姐)",
+    re.I,
+)
+
+
+@dataclass
+class ShortRecallOutcome:
+    items: list[RecallItem]
+    response: RecallResponse
+
+    def diag(self) -> dict[str, Any]:
+        return diag_for(self.response)
+
+
+@dataclass
+class LongRecallOutcome:
+    text: str
+    tokens: int
+    response: RecallResponse
+
+    def diag(self) -> dict[str, Any]:
+        return diag_for(self.response)
+
+
+class MemoryCaller:
+    """记忆模块和插件运行态之间唯一接线点（不把 core 对象传进 memory）。"""
+
+    def __init__(self, plugin: Any) -> None:
+        self._plugin = plugin
+
+    def _short_backend(self) -> Any:
+        return getattr(self._plugin, "memory", None)
+
+    def _long_backend(self) -> Any:
+        return getattr(self._plugin, "lt", None)
+
+    async def recall_short(self, signal: Any, state: Any) -> ShortRecallOutcome:
+        cfg = getattr(getattr(self._plugin, "cfg", None), "memory", None)
+        budget = int(getattr(cfg, "injection_budget_tokens", 0) or 0)
+        request = RecallRequest(
+            channel="short",
+            session_id=str(getattr(signal, "session_id", "") or ""),
+            query=str(getattr(signal, "text", "") or ""),
+            topic_text=str(getattr(state, "current_topic", "") or ""),
+            emotion_score=float(getattr(signal, "emotion_score", 0.0) or 0.0),
+            max_tokens=budget,
+        )
+        response = await memory_recall(
+            request, short_backend=self._short_backend()
+        )
+        items: list[RecallItem] = []
+        for candidate in response.candidates:
+            meta = candidate.metadata or {}
+            try:
+                memory_type = MemoryType(str(meta.get("memory_type") or candidate.kind))
+            except ValueError:
+                continue
+            try:
+                memory_id = int(meta.get("memory_id") or candidate.id)
+            except (TypeError, ValueError):
+                continue
+            items.append(
+                RecallItem(
+                    memory_id=memory_id,
+                    memory_type=memory_type,
+                    content=candidate.content,
+                    score=candidate.score,
+                    relevance=float(meta.get("relevance") or 0.0),
+                    salience=float(meta.get("salience") or 0.0),
+                    recency=float(meta.get("recency") or 0.0),
+                    usage=float(meta.get("usage") or 0.0),
+                    reason=str(meta.get("reason") or ""),
+                )
+            )
+        return ShortRecallOutcome(items=items, response=response)
+
+    async def recall_long(
+        self,
+        event: Any,
+        req: Any,
+        *,
+        max_tokens: int | None = None,
+    ) -> LongRecallOutcome:
+        query = str(
+            getattr(req, "prompt", "") or getattr(event, "message_str", "") or ""
+        ).strip()
+        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        lt_cfg = getattr(
+            getattr(self._plugin, "cfg", None), "longterm", None
+        )
+        allow_agentic = bool(getattr(lt_cfg, "allow_agentic", False))
+        agentic_budget = int(
+            getattr(lt_cfg, "agentic_budget_tokens", 400) or 400
+        )
+        if max_tokens is not None:
+            agentic_budget = min(agentic_budget, max(1, int(max_tokens)))
+        request = RecallRequest(
+            channel="long",
+            session_id=str(getattr(event, "unified_msg_origin", "") or ""),
+            platform_id=str(getattr(event, "get_platform_id", lambda: "")() or ""),
+            sender_id=str(getattr(event, "get_sender_id", lambda: "")() or ""),
+            group_id=group_id,
+            is_group=bool(group_id),
+            query=query,
+            max_tokens=max_tokens,
+            allow_agentic=allow_agentic,
+            agentic_budget=agentic_budget,
+            agentic_max_rounds=int(
+                getattr(lt_cfg, "agentic_max_rounds", 2) or 2
+            ),
+        )
+        response = await memory_recall(
+            request,
+            long_backend=self._long_backend(),
+        )
+        text = response.text or ""
+        tokens = int(response.consumed_tokens or 0) if text else 0
+        return LongRecallOutcome(text=text, tokens=tokens, response=response)
+
+    def record_diag(
+        self, event: Any, channel: str, response: RecallResponse
+    ) -> dict[str, Any]:
+        try:
+            existing = event.get_extra(MEMORY_DIAG_EXTRA)
+        except Exception:  # noqa: BLE001
+            existing = None
+        merged = merge_diag(existing, channel, response)
+        try:
+            event.set_extra(MEMORY_DIAG_EXTRA, merged)
+        except Exception:  # noqa: BLE001
+            pass
+        return merged
+
+    def _flags(self, event: Any, user_text: str) -> tuple[bool, bool]:
+        try:
+            decision = event.get_extra("ctm_decision")
+        except Exception:  # noqa: BLE001
+            decision = None
+        intent = getattr(decision, "intent", None) if decision is not None else None
+        acts: list[str] = []
+        if isinstance(intent, dict):
+            acts = [str(a) for a in intent.get("dialogue_acts") or []]
+        is_irony = "irony" in acts
+        is_roleplay = bool(_ROLEPLAY_RE.search(user_text or ""))
+        return is_roleplay, is_irony
+
+    def write_longterm(
+        self, event: Any, response_text: str, *, decision: Any = None
+    ) -> WriteResult:
+        user_text = str(getattr(event, "message_str", "") or "")
+        is_roleplay, is_irony = self._flags(event, user_text)
+        if decision is not None:
+            intent = getattr(decision, "intent", None)
+            if isinstance(intent, dict):
+                acts = [str(a) for a in intent.get("dialogue_acts") or []]
+                if "irony" in acts:
+                    is_irony = True
+        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        write_event = WriteEvent(
+            session_id=str(getattr(event, "unified_msg_origin", "") or ""),
+            platform_id=str(getattr(event, "get_platform_id", lambda: "")() or ""),
+            sender_id=str(getattr(event, "get_sender_id", lambda: "")() or ""),
+            group_id=group_id,
+            is_group=bool(group_id),
+            user_text=user_text,
+            assistant_text=str(response_text or ""),
+            is_roleplay=is_roleplay,
+            is_irony=is_irony,
+        )
+        return memory_write(write_event, long_backend=self._long_backend())
+
+    def revoke_longterm(
+        self, event: Any, memory_id: str = "", *, query: str = ""
+    ) -> RevokeResult:
+        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        request = RevokeRequest(
+            session_id=str(getattr(event, "unified_msg_origin", "") or ""),
+            platform_id=str(getattr(event, "get_platform_id", lambda: "")() or ""),
+            sender_id=str(getattr(event, "get_sender_id", lambda: "")() or ""),
+            group_id=group_id,
+            is_group=bool(group_id),
+            memory_id=str(memory_id or ""),
+            query=str(query or ""),
+        )
+        return memory_revoke(request, long_backend=self._long_backend())
+
+    def search_longterm(
+        self,
+        event: Any,
+        query: str,
+        *,
+        scope: str = "auto",
+        limit: int = 8,
+    ) -> list[dict[str, Any]]:
+        backend = self._long_backend()
+        if backend is None:
+            return []
+        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        try:
+            return list(
+                backend.search(
+                    session_id=str(getattr(event, "unified_msg_origin", "") or ""),
+                    platform_id=str(getattr(event, "get_platform_id", lambda: "")() or ""),
+                    sender_id=str(getattr(event, "get_sender_id", lambda: "")() or ""),
+                    group_id=group_id,
+                    is_group=bool(group_id),
+                    query=str(query or ""),
+                    scope=scope,
+                    limit=limit,
+                )
+                or []
+            )
+        except Exception:  # noqa: BLE001
+            return []
+
+    def save_longterm(
+        self,
+        event: Any,
+        content: str,
+        *,
+        kind: str = "fact",
+        slot_key: str = "",
+    ) -> dict[str, Any] | None:
+        backend = self._long_backend()
+        if backend is None:
+            return None
+        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        try:
+            return backend.save(
+                session_id=str(getattr(event, "unified_msg_origin", "") or ""),
+                platform_id=str(getattr(event, "get_platform_id", lambda: "")() or ""),
+                sender_id=str(getattr(event, "get_sender_id", lambda: "")() or ""),
+                group_id=group_id,
+                is_group=bool(group_id),
+                content=content,
+                kind=kind,
+                slot_key=slot_key,
+            )
+        except Exception:  # noqa: BLE001
+            return None

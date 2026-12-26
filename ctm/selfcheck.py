@@ -124,7 +124,7 @@ def _check_dispatch(plugin: Any, now: float, uptime: float) -> dict[str, str]:
 
 
 def _check_plugin_set(plugin: Any) -> dict[str, str]:
-    state = str(getattr(plugin, "_plugin_set_state", "unknown") or "unknown")
+    state = str(getattr(plugin, "plugin_set_state", "unknown") or "unknown")
     if state == "ok":
         return _check("plugin_set", LEVEL_OK, "全局白名单", "plugin_set 包含本插件。")
     if state == "not_listed":
@@ -154,7 +154,7 @@ def _check_plugin_set(plugin: Any) -> dict[str, str]:
 
 
 def _check_handlers(plugin: Any) -> dict[str, str]:
-    binding = getattr(plugin, "_handler_binding", None) or {}
+    binding = getattr(plugin, "handler_binding", None) or {}
     if not binding:
         return _check(
             "handlers",
@@ -382,7 +382,7 @@ def _check_proactive(plugin: Any) -> dict[str, str] | None:
     cfg = getattr(getattr(plugin, "cfg", None), "proactive", None)
     if cfg is None or not getattr(cfg, "enabled", False):
         return None
-    if getattr(plugin, "_proactive", None) is None:
+    if not getattr(plugin, "proactive_available", False):
         return _check(
             "proactive",
             LEVEL_WARN,
@@ -410,7 +410,7 @@ def _check_proactive(plugin: Any) -> dict[str, str] | None:
 def _check_session(plugin: Any, session_id: str) -> dict[str, str] | None:
     if not session_id:
         return None
-    if session_id in getattr(plugin, "_topic_disabled", set()):
+    if getattr(plugin, "is_topic_disabled", lambda _sid: False)(session_id):
         return _check(
             "session",
             LEVEL_WARN,
@@ -433,7 +433,7 @@ def run(plugin: Any, session_id: str = "") -> dict[str, Any]:
         单项检查失败不会中断其余项。
     """
     now = time.time()
-    started_at = float(getattr(plugin, "_started_at", 0.0) or 0.0)
+    started_at = float(getattr(plugin, "started_at", 0.0) or 0.0)
     uptime = now - started_at if started_at else 0.0
 
     items: list[dict[str, str]] = []

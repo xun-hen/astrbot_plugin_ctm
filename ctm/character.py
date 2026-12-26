@@ -88,17 +88,13 @@ def local_tz(name: str):
 
 def _parse_hhmm(text: str, default: str) -> int:
     """把 `HH:MM` 解析成当天分钟数；非法回退默认值。"""
-    for candidate in (text, default):
-        try:
-            hour_text, minute_text = str(candidate).strip().split(":", 1)
-            hour = int(hour_text)
-            minute = int(minute_text)
-        except (ValueError, AttributeError):
-            continue
-        if 0 <= hour <= 23 and 0 <= minute <= 59:
-            return hour * 60 + minute
-    return 0
+    from .timeutil import parse_hhmm
 
+    for candidate in (text, default):
+        parsed = parse_hhmm(candidate)
+        if parsed is not None:
+            return parsed
+    return 0
 
 def sleep_window(cfg: CharacterConfig) -> tuple[int, int]:
     """返回睡眠窗口（当天分钟数，可能是跨天窗口）。"""

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from typing import Any
@@ -20,6 +21,7 @@ from . import character as character_mod
 from . import strategies
 from .auth import AuthError
 from .overrides import VALID_ACTIONS
+from .params import as_id, parse_int_in_range
 
 try:  # 老版本没有页面 API 时整体降级
     from astrbot.api.web import error_response, json_response, request
@@ -64,14 +66,14 @@ def _auth_status_code(code: str) -> int:
 
 def parse_limit(raw: Any) -> int:
     """解析并夹紧 limit；非整数抛 ValueError（前端 bug 不静默）。"""
-    if raw is None or raw == "":
-        return DEFAULT_LIMIT
-    try:
-        value = int(raw)
-    except (TypeError, ValueError) as exc:
-        raise ValueError("limit must be an integer") from exc
-    return max(1, min(MAX_LIMIT, value))
-
+    return parse_int_in_range(
+        raw,
+        default=DEFAULT_LIMIT,
+        low=1,
+        high=MAX_LIMIT,
+        strict=True,
+        error_message="limit must be an integer",
+    )
 
 def _decode_decision(raw: str | None) -> dict[str, Any]:
     if not raw:
@@ -94,10 +96,7 @@ async def _read_body() -> dict[str, Any]:
 
 def _as_id(value: Any) -> str:
     """把 body 里的 id 归一化成非空字符串；非法返回空串。"""
-    if value is None:
-        return ""
-    text = str(value).strip()
-    return text
+    return as_id(value)
 
 
 class PageApi:
@@ -204,7 +203,7 @@ class PageApi:
 
     def _proactive_overview(self, plugin: Any) -> dict[str, Any]:
         """概览用：主动行为开关与待处理意图数。"""
-        if plugin._proactive is None:  # noqa: SLF001
+        if not plugin.proactive_available:
             return {"enabled": False, "pending": 0}
         try:
             pending = len(
@@ -436,7 +435,7 @@ class PageApi:
     async def api_intents(self) -> Any:
         """最近的主动意图（M2）。"""
         plugin = self.plugin
-        if plugin._proactive is None:  # noqa: SLF001
+        if not plugin.proactive_available:
             return json_response({"items": [], "enabled": False})
         try:
             limit = parse_limit(request.query.get("limit"))
@@ -468,7 +467,7 @@ class PageApi:
     async def api_intents_ack(self) -> Any:
         """把一条主动意图标为已接管（写操作，供宿主/页面确认）。"""
         plugin = self.plugin
-        if plugin._proactive is None:  # noqa: SLF001
+        if not plugin.proactive_available:
             return error_response("proactive disabled", status_code=400)
         body = await _read_body()
         intent_id = _as_id(body.get("id"))
@@ -489,7 +488,9 @@ class PageApi:
         """
         token = str(request.query.get("token") or "") or request.cookies.get(AUTH_COOKIE)
         try:
-            data = self.plugin.auth_service.status(token)
+            data = await asyncio.to_thread(
+                self.plugin.auth_service.status, token
+            )
         except Exception as exc:  # noqa: BLE001
             return error_response(f"auth status failed: {exc}", status_code=500)
         headers = None
@@ -501,7 +502,8 @@ class PageApi:
         """创建唯一账户（用户名 + 密码，无邮箱），成功后直接建立会话。"""
         body = await _read_body()
         try:
-            token, account = self.plugin.auth_service.register(
+            token, account = await asyncio.to_thread(
+                self.plugin.auth_service.register,
                 str(body.get("username") or ""),
                 str(body.get("password") or ""),
             )
@@ -525,7 +527,8 @@ class PageApi:
         """用户名/密码登录，成功后写入会话 Cookie。"""
         body = await _read_body()
         try:
-            token, account = self.plugin.auth_service.login(
+            token, account = await asyncio.to_thread(
+                self.plugin.auth_service.login,
                 str(body.get("username") or ""),
                 str(body.get("password") or ""),
                 client_key=str(request.client_host or ""),
@@ -551,7 +554,7 @@ class PageApi:
         body = await _read_body()
         token = str(body.get("token") or "") or request.cookies.get(AUTH_COOKIE)
         try:
-            self.plugin.auth_service.logout(token)
+            await asyncio.to_thread(self.plugin.auth_service.logout, token)
         except Exception:  # noqa: BLE001 - 登出失败也清 Cookie
             pass
         return json_response(
@@ -630,7 +633,7 @@ class PageApi:
         return json_response(
             {
                 "db": plugin.store.health(),
-                "archive_queue": plugin.archiver._queue.qsize(),  # noqa: SLF001
+                "archive_queue": plugin.archive_queue_size(),
                 "aggregation_active": len(plugin.aggregation.active_rounds()),
                 "longterm": {
                     "enabled": plugin.lt is not None,

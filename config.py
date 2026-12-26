@@ -693,65 +693,12 @@ def _load_evl(raw: dict[str, Any]) -> EvlConfig:
     )
 
 
-def load_config(raw: dict[str, Any] | None) -> Config:
-    """把 AstrBot 传入的原始配置解析成 `Config`。
 
-    Args:
-        raw: 插件配置对象（通常是 `AstrBotConfig`，dict 子类）；None 视为空配置。
 
-    Returns:
-        解析后的配置快照。非法字段回退默认值，不抛异常。
 
-    Raises:
-        None: 按约定，配置错误只记日志。
-
-    TODO(v0.1):
-        1. 读取嵌套分组（basic / topic / memory / ...），未知分组忽略并记 WARN；
-        2. 逐项类型强制转换（float/int/bool/list），list 转 tuple 以保持不可变，越界夹到合法区间；
-        3. 权重和不为 1 时归一化并记 WARN；
-        4. `auto_switch_strategy` 不在 {off, soft, hard} 时回退 soft；
-        5. 返回不可变 `Config` 快照。
-    """
-    raw = raw if isinstance(raw, dict) else {}
-    basic = _group(raw, "basic")
-    topic_raw = _group(raw, "topic")
-    memory_raw = _group(raw, "memory")
-    relationship_raw = _group(raw, "relationship")
-    adapter_raw = _group(raw, "adapter")
-    injection_raw = _group(raw, "injection")
-    observability_raw = _group(raw, "observability")
-    evl_raw = _group(raw, "evl")
-    intent_raw = _group(raw, "intent")
-
-    defaults = Config()
-    strategy = _str(topic_raw, "auto_switch_strategy", STRATEGY_SOFT)
-    if strategy not in (STRATEGY_OFF, STRATEGY_SOFT, STRATEGY_HARD):
-        strategy = STRATEGY_SOFT
-
-    weights = _normalize_weights(
-        Weights(
-            relevance=_float(memory_raw, "w_relevance", 0.45, 0.0, 1.0),
-            salience=_float(memory_raw, "w_salience", 0.35, 0.0, 1.0),
-            recency=_float(memory_raw, "w_recency", 0.15, 0.0, 1.0),
-            usage=_float(memory_raw, "w_usage", 0.05, 0.0, 1.0),
-        )
-    )
-
-    backend = _str(adapter_raw, "backend", BACKEND_SQLITE)
-    if backend not in (
-        BACKEND_SQLITE,
-        BACKEND_LIVING_MEMORY,
-        BACKEND_MEMORY_COMPANION,
-    ):
-        backend = BACKEND_SQLITE
-
-    tz_name = _str(basic, "timezone", defaults.timezone) or defaults.timezone
-
-    cfg = Config(
-        enabled=_bool(basic, "enabled", defaults.enabled),
-        db_path=_str(basic, "db_path", defaults.db_path) or defaults.db_path,
-        timezone=tz_name,
-        topic=TopicConfig(
+def _load_topic_config(topic_raw, defaults, strategy):
+    """构建话题状态机配置（保持原默认值、夹取与回退语义）。"""
+    return TopicConfig(
             auto_switch_enabled=_bool(
                 topic_raw, "auto_switch_enabled", defaults.topic.auto_switch_enabled
             ),
@@ -946,8 +893,12 @@ def load_config(raw: dict[str, Any] | None) -> Config:
                 "detect_in_hook_enabled",
                 defaults.topic.detect_in_hook_enabled,
             ),
-        ),
-        memory=MemoryConfig(
+        )
+
+
+def _load_memory_config(memory_raw, defaults, weights):
+    """构建记忆与预算配置（保持原默认值、夹取与回退语义）。"""
+    return MemoryConfig(
             injection_budget_tokens=_int(
                 memory_raw,
                 "injection_budget_tokens",
@@ -986,8 +937,12 @@ def load_config(raw: dict[str, Any] | None) -> Config:
                 0.0,
                 1.0,
             ),
-        ),
-        relationship=RelationshipConfig(
+        )
+
+
+def _load_relationship_config(relationship_raw, defaults):
+    """构建关系状态配置（保持原默认值、夹取与回退语义）。"""
+    return RelationshipConfig(
             enabled=_bool(
                 relationship_raw, "enabled", defaults.relationship.enabled
             ),
@@ -1010,8 +965,12 @@ def load_config(raw: dict[str, Any] | None) -> Config:
                 "promise_detection_enabled",
                 defaults.relationship.promise_detection_enabled,
             ),
-        ),
-        adapter=AdapterConfig(
+        )
+
+
+def _load_adapter_config(adapter_raw, defaults, backend):
+    """构建存储适配器配置（保持原默认值、夹取与回退语义）。"""
+    return AdapterConfig(
             backend=backend,
             fallback_sqlite=_bool(
                 adapter_raw, "fallback_sqlite", defaults.adapter.fallback_sqlite
@@ -1019,8 +978,12 @@ def load_config(raw: dict[str, Any] | None) -> Config:
             fallback_markdown=_bool(
                 adapter_raw, "fallback_markdown", defaults.adapter.fallback_markdown
             ),
-        ),
-        injection=InjectionConfig(
+        )
+
+
+def _load_injection_config(injection_raw, defaults):
+    """构建注入策略配置（保持原默认值、夹取与回退语义）。"""
+    return InjectionConfig(
             include_meta=_bool(
                 injection_raw, "include_meta", defaults.injection.include_meta
             ),
@@ -1036,8 +999,12 @@ def load_config(raw: dict[str, Any] | None) -> Config:
                 0.0,
                 1.0,
             ),
-        ),
-        observability=ObservabilityConfig(
+        )
+
+
+def _load_observability_config(observability_raw, defaults):
+    """构建可观测性配置（保持原默认值、夹取与回退语义）。"""
+    return ObservabilityConfig(
             log_decisions=_bool(
                 observability_raw, "log_decisions", defaults.observability.log_decisions
             ),
@@ -1052,7 +1019,72 @@ def load_config(raw: dict[str, Any] | None) -> Config:
             log_redact=_bool(
                 observability_raw, "log_redact", defaults.observability.log_redact
             ),
-        ),
+        )
+
+def load_config(raw: dict[str, Any] | None) -> Config:
+    """把 AstrBot 传入的原始配置解析成 `Config`。
+
+    Args:
+        raw: 插件配置对象（通常是 `AstrBotConfig`，dict 子类）；None 视为空配置。
+
+    Returns:
+        解析后的配置快照。非法字段回退默认值，不抛异常。
+
+    Raises:
+        None: 按约定，配置错误只记日志。
+
+    TODO(v0.1):
+        1. 读取嵌套分组（basic / topic / memory / ...），未知分组忽略并记 WARN；
+        2. 逐项类型强制转换（float/int/bool/list），list 转 tuple 以保持不可变，越界夹到合法区间；
+        3. 权重和不为 1 时归一化并记 WARN；
+        4. `auto_switch_strategy` 不在 {off, soft, hard} 时回退 soft；
+        5. 返回不可变 `Config` 快照。
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    basic = _group(raw, "basic")
+    topic_raw = _group(raw, "topic")
+    memory_raw = _group(raw, "memory")
+    relationship_raw = _group(raw, "relationship")
+    adapter_raw = _group(raw, "adapter")
+    injection_raw = _group(raw, "injection")
+    observability_raw = _group(raw, "observability")
+    evl_raw = _group(raw, "evl")
+    intent_raw = _group(raw, "intent")
+
+    defaults = Config()
+    strategy = _str(topic_raw, "auto_switch_strategy", STRATEGY_SOFT)
+    if strategy not in (STRATEGY_OFF, STRATEGY_SOFT, STRATEGY_HARD):
+        strategy = STRATEGY_SOFT
+
+    weights = _normalize_weights(
+        Weights(
+            relevance=_float(memory_raw, "w_relevance", 0.45, 0.0, 1.0),
+            salience=_float(memory_raw, "w_salience", 0.35, 0.0, 1.0),
+            recency=_float(memory_raw, "w_recency", 0.15, 0.0, 1.0),
+            usage=_float(memory_raw, "w_usage", 0.05, 0.0, 1.0),
+        )
+    )
+
+    backend = _str(adapter_raw, "backend", BACKEND_SQLITE)
+    if backend not in (
+        BACKEND_SQLITE,
+        BACKEND_LIVING_MEMORY,
+        BACKEND_MEMORY_COMPANION,
+    ):
+        backend = BACKEND_SQLITE
+
+    tz_name = _str(basic, "timezone", defaults.timezone) or defaults.timezone
+
+    cfg = Config(
+        enabled=_bool(basic, "enabled", defaults.enabled),
+        db_path=_str(basic, "db_path", defaults.db_path) or defaults.db_path,
+        timezone=tz_name,
+        topic=_load_topic_config(topic_raw, defaults, strategy),
+        memory=_load_memory_config(memory_raw, defaults, weights),
+        relationship=_load_relationship_config(relationship_raw, defaults),
+        adapter=_load_adapter_config(adapter_raw, defaults, backend),
+        injection=_load_injection_config(injection_raw, defaults),
+        observability=_load_observability_config(observability_raw, defaults),
         longterm=LongTermConfig.from_dict(_group(raw, "longterm")),
         character=_load_character(_group(raw, "character"), tz_name),
         proactive=_load_proactive(_group(raw, "proactive"), tz_name),

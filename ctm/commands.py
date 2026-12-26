@@ -12,6 +12,7 @@ from .bindings import describe as describe_binding
 from .bounded import bounded_add
 from .injection import InjectionBuilder
 from .observability import LogCode, log_event
+from .params import parse_int_in_range
 from . import character as character_mod
 
 USAGE = """CTM 管理命令：
@@ -23,6 +24,7 @@ USAGE = """CTM 管理命令：
 /ctm memory pin <id>     置顶（提高重要度）
 /ctm longterm list       列出长期记忆
 /ctm longterm delete <id> 删除长期记忆
+/ctm forget <id前缀>     撤销误写入的长期记忆（别名 longterm delete）
 /ctm stale list           列出疑似过期的配置/版本类事实
 /ctm stale mark <id前缀>  把一条过期事实标为 stale（不再注入）
 /ctm character           查看本会话 persona 的角色状态（M1）
@@ -71,6 +73,8 @@ class CtmCommands:
             return await self.memory(event, args)
         if command == "longterm":
             return await self.longterm(event, args)
+        if command == "forget":
+            return await self.forget(event, args)
         if command == "stale":
             return await self.stale(event, args)
         if command == "character":
@@ -126,7 +130,7 @@ class CtmCommands:
         action = args[0] if args else "status"
         if action == "status":
             state = plugin.topic_sm.load(session_id)
-            disabled = session_id in plugin._topic_disabled  # noqa: SLF001
+            disabled = plugin.is_topic_disabled(session_id)
             return "\n".join(
                 [
                     f"模式：{plugin.cfg.topic.mode}"
@@ -149,9 +153,9 @@ class CtmCommands:
             return "已忘记当前话题，下一条消息将重新建档。"
         if action in {"off", "on"}:
             if action == "off":
-                bounded_add(plugin._topic_disabled, session_id)  # noqa: SLF001
+                plugin.set_topic_disabled(session_id, True)
                 return "本会话已关闭自动话题判定（长期记忆不受影响）。"
-            plugin._topic_disabled.discard(session_id)  # noqa: SLF001
+            plugin.set_topic_disabled(session_id, False)
             return "本会话已恢复自动话题判定。"
         return "用法：/ctm topic status|new [标题]|forget|off|on"
 
@@ -240,17 +244,40 @@ class CtmCommands:
             )
             for row in rows:
                 if str(row["id"]).startswith(prefix):
-                    deleted = plugin.lt.forget(
-                        session_id=session_id,
-                        platform_id=platform_id,
-                        sender_id=sender_id,
-                        group_id=group_id,
-                        is_group=is_group,
-                        memory_id=str(row["id"]),
+                    result = plugin.memory_caller.revoke_longterm(
+                        event, str(row["id"])
                     )
-                    return "已删除。" if deleted else "未找到该记忆。"
+                    return "已删除。" if result.ok else "未找到该记忆。"
             return "未找到该记忆。"
         return "用法：/ctm longterm list|delete <id前缀>"
+
+    async def forget(self, event: Any, args: list[str]) -> str:
+        """`/ctm forget <id前缀>`：撤销误写入的长期记忆（memory.revoke 入口）。"""
+        plugin = self._plugin
+        if plugin.lt is None:
+            return "长期记忆未启用。"
+        if not args:
+            return "用法：/ctm forget <id前缀>"
+        prefix = str(args[0]).strip()
+        if not prefix:
+            return "用法：/ctm forget <id前缀>"
+        try:
+            rows = plugin.lt.list_items(
+                platform_id=_platform_id(event),
+                sender_id=_sender_id(event),
+                group_id=str(getattr(event, "get_group_id", lambda: "")() or ""),
+                is_group=bool(getattr(event, "get_group_id", lambda: "")() or ""),
+                limit=200,
+            )
+        except Exception:  # noqa: BLE001
+            rows = []
+        for row in rows:
+            if str(row.get("id", "")).startswith(prefix):
+                result = plugin.memory_caller.revoke_longterm(
+                    event, str(row.get("id", ""))
+                )
+                return "已撤销。" if result.ok else "撤销失败。"
+        return "未找到该记忆。"
 
     async def stale(self, event: Any, args: list[str]) -> str:
         """`/ctm stale ...`：列出 / 标记疑似过期的长期记忆事实。"""
@@ -301,21 +328,17 @@ class CtmCommands:
         plugin = self._plugin
         session_id = str(getattr(event, "unified_msg_origin", ""))
         action = (args[0] if args else "status").lower()
-        disabled = getattr(plugin, "_evl_disabled", None)
-        if disabled is None:
-            disabled = set()
-            plugin._evl_disabled = disabled
         if action == "off":
-            bounded_add(disabled, session_id)
+            plugin.set_expression_disabled(session_id, True)
             return "本会话已关闭表达变异（分句），回复将保持原始文本。"
         if action == "on":
-            disabled.discard(session_id)
+            plugin.set_expression_disabled(session_id, False)
             return "本会话已开启表达变异（分句）。"
         if action == "status":
             enabled = bool(getattr(plugin.cfg, "evl", None) and plugin.cfg.evl.enabled)
             return (
                 f"表达变异（分句）：全局{'开' if enabled else '关'}，"
-                f"本会话{'已关闭' if session_id in disabled else '开启'}"
+                f"本会话{'已关闭' if plugin.is_expression_disabled(session_id) else '开启'}"
             )
         return "用法：/ctm expression off|on|status"
 
@@ -326,9 +349,9 @@ class CtmCommands:
         if not cfg.enabled:
             return "角色状态未启用（character.enabled=false）。"
         session_id = str(getattr(event, "unified_msg_origin", ""))
-        persona_key = await plugin._persona_key_for(session_id)  # noqa: SLF001
+        persona_key = await plugin.persona_key_for(session_id)
         now = time.time()
-        state = plugin._load_character_state(persona_key)  # noqa: SLF001
+        state = plugin.load_character_state(persona_key)
         if state is None:
             state = character_mod.initial(persona_key, now, cfg)
         state = character_mod.advance(state, now, cfg)
@@ -353,7 +376,7 @@ class CtmCommands:
     async def intents(self, event: Any, args: list[str]) -> str:
         """`/ctm intents`：查看最近的主动意图与投递状态（M2）。"""
         plugin = self._plugin
-        if getattr(plugin, "_proactive", None) is None:
+        if not plugin.proactive_available:
             return "主动行为未启用（proactive.enabled=false）。"
         limit = _int_arg(args, 10)
         rows = plugin.store.list_proactive_intents(limit=limit)
@@ -470,6 +493,42 @@ class CtmCommands:
         )
         if decision.get("reason"):
             lines.append(f"决策摘要：{decision.get('reason')}")
+        mem = decision.get("memory_diag")
+        lt_recall = decision.get("lt_recall")
+        if isinstance(mem, dict) or isinstance(lt_recall, dict):
+            mem = mem if isinstance(mem, dict) else {}
+            consumed = decision.get("memory_consumed_tokens")
+            if consumed is None:
+                consumed = mem.get("consumed_tokens")
+                if consumed is None and isinstance(lt_recall, dict):
+                    consumed = lt_recall.get("tokens")
+            lines.append(f"记忆消耗：{int(consumed or 0)} tokens")
+            if mem.get("degraded"):
+                reasons = mem.get("degraded_reasons") or []
+                if not reasons and isinstance(lt_recall, dict) and lt_recall.get("degraded"):
+                    reasons = [
+                        f"longterm:{lt_recall.get('degraded_reason') or lt_recall.get('reason') or 'unknown'}"
+                    ]
+                lines.append(
+                    "记忆召回：降级（策略=empty）"
+                    + (f" 原因：{'；'.join(str(r) for r in reasons)}" if reasons else "")
+                )
+            conflicts = mem.get("conflict_flags") or []
+            if conflicts:
+                lines.append(f"记忆冲突：{len(conflicts)} 处")
+                for flag in conflicts[:3]:
+                    if isinstance(flag, dict):
+                        lines.append(
+                            f"  - {flag.get('reason', '')}：{str(flag.get('detail', ''))[:80]}"
+                        )
+            rounds = mem.get("agentic_rounds") or []
+            if rounds:
+                lines.append("agentic 轮次：")
+                for item in rounds:
+                    if isinstance(item, dict):
+                        lines.append(
+                            f"  - 第 {item.get('round', '?')} 轮：{item.get('consumed_tokens', 0)} tokens，游标 {item.get('cursor', '') or '无'}"
+                        )
         return "\n".join(lines)
 
     async def purge(self, event: Any, args: list[str]) -> str:
@@ -502,14 +561,14 @@ class CtmCommands:
         plugin = self._plugin
         store_health = plugin.store.health()
         diag = plugin.diag.as_dict()
-        binding = getattr(plugin, "_handler_binding", None) or {}
+        binding = plugin.handler_binding
         lines = [
             f"store: {'ok' if store_health.get('ok') else 'error'} "
             f"{store_health.get('path', '')}",
-            f"archive queue: {plugin.archiver._queue.qsize()}",  # noqa: SLF001
+            f"archive queue: {plugin.archive_queue_size()}",
             f"longterm: {'ok' if plugin.lt is not None else 'off'}",
             f"handlers: {describe_binding(binding)}",
-            f"plugin_set: {getattr(plugin, '_plugin_set_state', 'unknown')}",
+            f"plugin_set: {plugin.plugin_set_state}",
             f"入口: entries={diag['entries']} decisions={diag['decisions']} "
             f"skips={diag['skips']} no_decision={diag['no_decision']} "
             f"llm_requests={diag['llm_requests']}",
@@ -529,12 +588,9 @@ class CtmCommands:
 
 
 def _int_arg(args: list[str], default: int) -> int:
-    if not args:
-        return default
-    try:
-        return max(1, min(100, int(args[0])))
-    except ValueError:
-        return default
+    return parse_int_in_range(
+        args[0] if args else None, default=default, low=1, high=100
+    )
 
 
 def _platform_id(event: Any) -> str:

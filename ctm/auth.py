@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import base64
 import binascii
+import functools
+import threading
 import hashlib
 import hmac
 import re
@@ -108,6 +110,17 @@ def validate_password(password: str) -> str:
     return value
 
 
+def _serialized(fn):
+    """R5：把 AuthService 公开方法串行化，便于在 asyncio.to_thread 中调用。"""
+
+    @functools.wraps(fn)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return fn(self, *args, **kwargs)
+
+    return wrapper
+
+
 class AuthService:
     """账户与会话的唯一入口。"""
 
@@ -123,8 +136,10 @@ class AuthService:
         self._store = store
         self._clock = clock
         self._failures: dict[str, deque[float]] = defaultdict(deque)
+        self._lock = threading.RLock()
 
     # ------------------------------------------------------------------ 查询
+    @_serialized
     def status(self, token: str | None) -> dict[str, Any]:
         """返回 `{registered, authenticated, username}`；顺带清理过期会话。"""
         now = float(self._clock())
@@ -145,6 +160,7 @@ class AuthService:
         }
 
     # ------------------------------------------------------------------ 注册
+    @_serialized
     def register(
         self, username: str, password: str
     ) -> tuple[str, dict[str, Any]]:
@@ -165,6 +181,7 @@ class AuthService:
         return token, {"username": name, "created_at": now}
 
     # ------------------------------------------------------------------ 登录
+    @_serialized
     def login(
         self, username: str, password: str, *, client_key: str = ""
     ) -> tuple[str, dict[str, Any]]:
@@ -186,6 +203,7 @@ class AuthService:
         return token, {"username": str(account["username"]), "created_at": now}
 
     # ------------------------------------------------------------------ 登出
+    @_serialized
     def logout(self, token: str | None) -> None:
         """删除会话（幂等）。"""
         if not token:

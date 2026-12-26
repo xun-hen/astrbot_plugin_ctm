@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from dataclasses import dataclass
 
 from .prompts import EXTRACT_SYSTEM_PROMPT, EXTRACT_USER_TEMPLATE
@@ -93,6 +94,7 @@ def build_prompt(
     """
     system_prompt = EXTRACT_SYSTEM_PROMPT.format(max_candidates=max_candidates)
     user_prompt = EXTRACT_USER_TEMPLATE.format(
+        today=time.strftime("%Y-%m-%d"),
         dialogue=(dialogue or "")[:MAX_DIALOGUE_CHARS],
         user_text=(user_text or "")[:MAX_DIALOGUE_CHARS],
         assistant_text=(assistant_text or "")[:MAX_DIALOGUE_CHARS],

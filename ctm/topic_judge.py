@@ -17,6 +17,7 @@ from typing import Any, Awaitable, Callable
 
 from .perception import is_media_placeholder
 from .intent.llm_judge import COMBINED_INTENT_APPENDIX
+from .model_io import call_text_chat, extract_json_object
 
 VERDICT_CONTINUE = "continue"
 VERDICT_NEW_TOPIC = "new_topic"
@@ -183,6 +184,41 @@ def _context_similarity(text: str, recent: list[str] | None) -> float:
     return best
 
 
+def _hr(
+    *,
+    verdict: str,
+    confidence: float,
+    similarity: float,
+    needs_llm: bool,
+    reason: str,
+) -> HeuristicResult:
+    return HeuristicResult(
+        verdict=verdict,
+        confidence=confidence,
+        similarity=similarity,
+        needs_llm=needs_llm,
+        reason=reason,
+    )
+
+
+def _explicit_new_marker(text: str) -> str:
+    lowered = text.lower()
+    return next((word for word in NEW_TOPIC_MARKERS if word in lowered), "")
+
+
+def _continuation_marker(text: str) -> str:
+    return next(
+        (
+            word
+            for word in CONTINUATION_MARKERS
+            if text.startswith(word)
+            or f"，{word}" in text
+            or f"。{word}" in text
+        ),
+        "",
+    )
+
+
 def heuristic(
     message: str,
     state: Any,
@@ -222,7 +258,7 @@ def heuristic(
     gap_minutes = (now - last_ts) / 60 if last_ts else 0.0
 
     if not has_topic:
-        return HeuristicResult(
+        return _hr(
             verdict=VERDICT_NEW_TOPIC,
             confidence=0.9,
             similarity=0.0,
@@ -232,7 +268,7 @@ def heuristic(
 
     # 纯媒体占位没有语义：不能拿 `[图片×N]` 的字面相似度当"明显同一件事"。
     if is_media_placeholder(text):
-        return HeuristicResult(
+        return _hr(
             verdict=VERDICT_CONTINUE,
             confidence=0.6,
             similarity=0.0,
@@ -241,7 +277,7 @@ def heuristic(
         )
 
     if always_llm:
-        return HeuristicResult(
+        return _hr(
             verdict=VERDICT_CONTINUE,
             confidence=0.5,
             similarity=containment(text, topic_text),
@@ -255,14 +291,14 @@ def heuristic(
     # 长时间未回复：不凭时间硬切，交模型判"下一句是否延续"。
     if last_ts and gap_minutes >= time_gap_minutes:
         if sim >= sim_continue:
-            return HeuristicResult(
+            return _hr(
                 verdict=VERDICT_CONTINUE,
                 confidence=min(0.95, 0.6 + sim / 2),
                 similarity=sim,
                 needs_llm=False,
                 reason=f"间隔 {gap_minutes:.0f} 分钟但字面高度重叠（{sim:.2f}）",
             )
-        return HeuristicResult(
+        return _hr(
             verdict=VERDICT_CONTINUE,
             confidence=0.5,
             similarity=sim,
@@ -271,7 +307,7 @@ def heuristic(
         )
 
     if len(norm) < max(1, min_message_length):
-        return HeuristicResult(
+        return _hr(
             verdict=VERDICT_CONTINUE,
             confidence=0.75 if any(word in text for word in PRONOUNS) else 0.65,
             similarity=sim,
@@ -279,10 +315,9 @@ def heuristic(
             reason=f"短消息（{len(norm)} 字），按延续处理",
         )
 
-    lowered = text.lower()
-    explicit_new = next((word for word in NEW_TOPIC_MARKERS if word in lowered), "")
+    explicit_new = _explicit_new_marker(text)
     if explicit_new:
-        return HeuristicResult(
+        return _hr(
             verdict=VERDICT_NEW_TOPIC,
             confidence=0.95,
             similarity=sim,
@@ -291,7 +326,7 @@ def heuristic(
         )
 
     if sim >= sim_continue:
-        return HeuristicResult(
+        return _hr(
             verdict=VERDICT_CONTINUE,
             confidence=min(0.95, 0.6 + sim / 2),
             similarity=sim,
@@ -299,17 +334,10 @@ def heuristic(
             reason=f"字面相似度 {sim:.2f}，明显同一件事",
         )
 
-    marker = next(
-        (
-            word
-            for word in CONTINUATION_MARKERS
-            if text.startswith(word) or f"，{word}" in text or f"。{word}" in text
-        ),
-        "",
-    )
+    marker = _continuation_marker(text)
 
     if len(norm) <= 12 and any(word in text for word in PRONOUNS):
-        return HeuristicResult(
+        return _hr(
             verdict=VERDICT_CONTINUE,
             confidence=0.75,
             similarity=sim,
@@ -321,14 +349,14 @@ def heuristic(
         context_sim = _context_similarity(text, recent)
         if context_sim >= sim_continue:
             # 短句 + 与最近一句高度重合 → 多数是"接着上一句说"，直接判延续。
-            return HeuristicResult(
+            return _hr(
                 verdict=VERDICT_CONTINUE,
                 confidence=min(0.9, 0.6 + context_sim / 2),
                 similarity=sim,
                 needs_llm=False,
                 reason=f"短句（{len(norm)} 字）与最近消息重叠（{context_sim:.2f}），判延续",
             )
-        return HeuristicResult(
+        return _hr(
             verdict=VERDICT_CONTINUE,
             confidence=0.5,
             similarity=sim,
@@ -337,7 +365,7 @@ def heuristic(
         )
 
     if marker and sim > sim_new_topic:
-        return HeuristicResult(
+        return _hr(
             verdict=VERDICT_CONTINUE,
             confidence=0.6,
             similarity=sim,
@@ -346,7 +374,7 @@ def heuristic(
         )
 
     if sim <= sim_new_topic and not marker:
-        return HeuristicResult(
+        return _hr(
             verdict=VERDICT_NEW_TOPIC,
             confidence=0.7,
             similarity=sim,
@@ -354,7 +382,7 @@ def heuristic(
             reason=f"与当前话题几乎不重叠（{sim:.2f}）",
         )
 
-    return HeuristicResult(
+    return _hr(
         verdict=VERDICT_CONTINUE,
         confidence=0.5,
         similarity=sim,
@@ -395,19 +423,8 @@ def build_user_prompt(
 
 
 def extract_json(text: str) -> dict[str, Any] | None:
-    """从模型输出里抠出第一个 JSON 对象。"""
-    if not text:
-        return None
-    start = text.find("{")
-    end = text.rfind("}")
-    if start < 0 or end <= start:
-        return None
-    try:
-        data = json.loads(text[start : end + 1])
-    except ValueError:
-        return None
-    return data if isinstance(data, dict) else None
-
+    """从模型输出里抠出第一个 JSON 对象（兼容旧调用名）。"""
+    return extract_json_object(text)
 
 def parse_verdict(text: str, fallback: HeuristicResult) -> Verdict | None:
     """把模型输出解析成 Verdict。"""
@@ -614,36 +631,25 @@ class TopicJudge:
             last_assistant if self.include_assistant_reply else "",
             _idle_minutes(state),
         )
-        try:
-            response = await asyncio.wait_for(
-                provider.text_chat(
-                    system_prompt=(
-                        CLASSIFIER_SYSTEM_PROMPT
-                        + (COMBINED_INTENT_APPENDIX if with_intent else "")
-                    ),
-                    contexts=[
-                        {
-                            "role": "user",
-                            "content": (
-                                prompt
-                                + (
-                                    "\n同时在同一 JSON 里输出 intent 字段。"
-                                    if with_intent
-                                    else ""
-                                )
-                            ),
-                        }
-                    ],
-                    request_max_retries=1,
-                ),
-                timeout=max(1.0, self.timeout_seconds),
-            )
-        except Exception:  # noqa: BLE001 - 判定失败绝不影响回复
-            return combine(fallback, None)
-        llm = parse_verdict(
-            getattr(response, "completion_text", "") or "",
-            fallback,
+        text = await call_text_chat(
+            provider,
+            system_prompt=(
+                CLASSIFIER_SYSTEM_PROMPT
+                + (COMBINED_INTENT_APPENDIX if with_intent else "")
+            ),
+            prompt=(
+                prompt
+                + (
+                    "\n同时在同一 JSON 里输出 intent 字段。"
+                    if with_intent
+                    else ""
+                )
+            ),
+            timeout_seconds=self.timeout_seconds,
         )
+        if text is None:
+            return combine(fallback, None)
+        llm = parse_verdict(text, fallback)
         return apply_threshold(combine(fallback, llm), self.min_new_confidence)
 
     def _allow_check(self, session_id: str) -> bool:

@@ -49,6 +49,7 @@ from .ctm.archiver import ArchiveJob, Archiver
 from .ctm.bounded import bounded_add, bounded_put
 from .ctm.cognition import Cognition, TurnDecision
 from .ctm.commands import CtmCommands
+from .ctm.core.memory_caller import MEMORY_DIAG_EXTRA, MemoryCaller
 from .ctm.enums import TopicAction
 from .ctm.injection import InjectionBuilder
 from .ctm.longterm.manager import LongTermMemory
@@ -63,6 +64,7 @@ from .ctm.perception import (
 )
 from .ctm.proactive import ProactiveManager
 from .ctm.relationship import RelationshipManager
+from .ctm.runtime import default_active_plugin_slot
 from .ctm.store import Store
 from .ctm.topic_judge import TopicJudge
 from .ctm.topic_state import TOPIC_STACK_LIMIT, TopicStateMachine
@@ -79,11 +81,27 @@ EXPRESSION_EXTRA = "ctm_expression"
 #: 当前活跃实例。**只给页面 API 用**（重载后路由还指着旧对象，会看到陈旧状态）。
 #: 注意：handler 仍然是类方法，不依赖这个指针（v0.4.0 的坑）。
 _ACTIVE_PLUGIN: "CtmPlugin | None" = None
+#: R8-B：槽位是主存储；`_ACTIVE_PLUGIN` 仅作为外部兼容镜像同步更新。
+_ACTIVE_PLUGIN_SLOT = default_active_plugin_slot
 
 
 def active_plugin() -> "CtmPlugin | None":
     """返回当前活跃实例；供页面路由在每次请求时解析。"""
-    return _ACTIVE_PLUGIN
+    return _ACTIVE_PLUGIN_SLOT.get()
+
+
+def _set_active_plugin(plugin: "CtmPlugin | None") -> None:
+    """唯一写入入口：同步槽位与兼容镜像（保持“最后构造者生效”语义）。"""
+    global _ACTIVE_PLUGIN
+    _ACTIVE_PLUGIN_SLOT.activate(plugin)
+    _ACTIVE_PLUGIN = plugin
+
+
+def _clear_active_plugin(plugin: "CtmPlugin") -> None:
+    """唯一清理入口：仅当当前活跃实例就是它时才清空，避免旧实例误清新实例。"""
+    global _ACTIVE_PLUGIN
+    _ACTIVE_PLUGIN_SLOT.deactivate(plugin)
+    _ACTIVE_PLUGIN = _ACTIVE_PLUGIN_SLOT.get()
 #: 归档摘要用的会话轮次窗口（太长的旧话题只保留最近这些轮，避免摘要 prompt 爆掉）
 TRANSCRIPT_MAX_TURNS = 60
 TRANSCRIPT_MAX_CHARS = 12000
@@ -113,8 +131,7 @@ class CtmPlugin(Star):
             config: 插件配置（通常是 `AstrBotConfig`，dict 子类）。
         """
         super().__init__(context)
-        global _ACTIVE_PLUGIN
-        _ACTIVE_PLUGIN = self
+        _set_active_plugin(self)
         self.cfg: Config = load_config(config)
         self.diag = Diag()
         self.data_dir = Path(self._data_dir())
@@ -134,6 +151,8 @@ class CtmPlugin(Star):
         self.last_capabilities: capabilities.PlatformCapabilities | None = None
         self.topic_sm = TopicStateMachine(self.store, self.cfg.topic)
         self.memory = MemoryStore(self.store, self.cfg.memory)
+        #: core 访问 memory 的唯一入口（short/long recall、write、revoke）。
+        self.memory_caller = MemoryCaller(self)
         self.relationship = RelationshipManager(self.store, self.cfg.relationship)
         self.evl = ExpressionPipeline(self.cfg.evl)
         #: 当前会话临时关闭 EVL（`/ctm expression off`）。
@@ -375,16 +394,16 @@ class CtmPlugin(Star):
             )
             return
         try:
-            self.store.init()
+            await asyncio.to_thread(self.store.init)
         except Exception as exc:  # noqa: BLE001
             logger.error(f"[{PLUGIN_NAME}] 数据库初始化失败：{exc}")
             return
         try:
-            self._backfill_dirty_titles()
+            await asyncio.to_thread(self._backfill_dirty_titles)
         except Exception as exc:  # noqa: BLE001 - 回填失败不能拖垮启动
             logger.warning(f"[{PLUGIN_NAME}] 历史脏标题回填失败：{exc}")
         try:
-            migrated = self.store.migrate_popped_topics()
+            migrated = await asyncio.to_thread(self.store.migrate_popped_topics)
         except Exception as exc:  # noqa: BLE001 - 迁移失败不能拖垮启动
             logger.warning(f"[{PLUGIN_NAME}] popped 话题迁移失败：{exc}")
         else:
@@ -404,7 +423,7 @@ class CtmPlugin(Star):
                 "（含媒体的轮次会自动用 media_window，不受这里影响）。"
             )
         try:
-            cleaned = self.store.cleanup_command_topics()
+            cleaned = await asyncio.to_thread(self.store.cleanup_command_topics)
         except Exception as exc:  # noqa: BLE001 - 清理失败不能拖垮启动
             logger.warning(f"[{PLUGIN_NAME}] 指令残句话题清理失败：{exc}")
         else:
@@ -413,7 +432,9 @@ class CtmPlugin(Star):
                     f"[{PLUGIN_NAME}] 已归档 {cleaned} 条指令残句话题（ctm/doctor 之类）"
                 )
         try:
-            pruned = self.store.prune_topic_stacks(TOPIC_STACK_LIMIT)
+            pruned = await asyncio.to_thread(
+                self.store.prune_topic_stacks, TOPIC_STACK_LIMIT
+            )
         except Exception as exc:  # noqa: BLE001 - 裁剪失败不能拖垮启动
             logger.warning(f"[{PLUGIN_NAME}] 话题栈裁剪失败：{exc}")
         else:
@@ -429,13 +450,18 @@ class CtmPlugin(Star):
         if self.cfg.longterm.enabled:
             try:
                 self._lt_store = LongTermStore(self._resolve_db_path())
-                self._lt_store.init()
+                await asyncio.to_thread(self._lt_store.init)
                 self.lt = LongTermMemory(
                     self._lt_store,
                     self.cfg.longterm,
                     self._get_provider,
                 )
                 await self.lt.start()
+                promoted = self.lt.promote_candidate_events()
+                if promoted:
+                    logger.info(
+                        f"[{PLUGIN_NAME}] 已转正 {promoted} 条事件记忆（candidate→active）"
+                    )
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"[{PLUGIN_NAME}] 长期记忆初始化失败：{exc}")
                 self.lt = None
@@ -460,10 +486,8 @@ class CtmPlugin(Star):
         之后所有 reload / 禁用 / 热更新都会一直超时（真机上踩过：
         归档或长期记忆 worker 卡在 provider 请求里，`await worker` 永不返回）。
         """
-        global _ACTIVE_PLUGIN
+        _clear_active_plugin(self)
         self._started = False
-        if _ACTIVE_PLUGIN is self:
-            _ACTIVE_PLUGIN = None
         try:
             self.aggregation.close()
         except Exception:  # noqa: BLE001
@@ -633,6 +657,99 @@ class CtmPlugin(Star):
         return decision
 
     # ------------------------------------------------------------------ 消息入口
+    async def _prepare_turn_judgement(
+        self,
+        signal: Any,
+        state: Any,
+        session_id: str,
+        recent_list: list[str],
+        last_assistant: str,
+    ) -> tuple[Any, bool, bool, Any, bool, Any]:
+        """R4：启动并行意图任务并等待话题判定（保持原调用顺序）。"""
+        verdict = None
+        intent_cfg = getattr(self.cfg, "intent", None)
+        intent_enabled = bool(intent_cfg and intent_cfg.enabled)
+        merged_mode = bool(
+            intent_enabled
+            and intent_cfg.model_mode == "merged"
+            and self.topic_judge is not None
+        )
+        rule_result = self._intent_rule(signal.text) if intent_enabled else None
+        high_rule = bool(
+            rule_result is not None and rule_result.confidence >= 0.85
+        )
+        with_intent = bool(merged_mode and not high_rule)
+        intent_task = None
+        if intent_enabled and not merged_mode:
+            intent_task = asyncio.create_task(
+                self._intent_for(
+                    signal.text,
+                    session_id=session_id,
+                    recent=recent_list,
+                    last_assistant=last_assistant,
+                )
+            )
+        if self.topic_judge is not None:
+            try:
+                verdict = await self.topic_judge.judge(
+                    session_id=session_id,
+                    message=signal.text,
+                    state=state,
+                    recent=recent_list,
+                    last_assistant=last_assistant,
+                    with_intent=with_intent,
+                )
+            except Exception:  # noqa: BLE001
+                verdict = None
+        return (
+            verdict,
+            intent_enabled,
+            merged_mode,
+            rule_result,
+            high_rule,
+            intent_task,
+        )
+
+    async def _resolve_turn_intent(
+        self,
+        signal: Any,
+        session_id: str,
+        recent_list: list[str],
+        last_assistant: str,
+        intent_enabled: bool,
+        merged_mode: bool,
+        rule_result: Any,
+        high_rule: bool,
+        intent_task: Any,
+        verdict: Any,
+    ) -> dict[str, Any] | None:
+        """R4：取并行意图结果，或合并模式回退单独模型并融合。"""
+        intent_payload = None
+        if intent_task is not None:
+            try:
+                intent_payload = await intent_task
+            except Exception:  # noqa: BLE001
+                intent_payload = None
+        elif intent_enabled and merged_mode:
+            model_result = None
+            if not high_rule:
+                raw_intent = (
+                    getattr(verdict, "intent_data", None)
+                    if verdict is not None
+                    else None
+                )
+                if isinstance(raw_intent, dict):
+                    model_result = parse_intent(json.dumps(raw_intent))
+                if model_result is None:
+                    model_result = await self._intent_model(
+                        signal.text,
+                        session_id=session_id,
+                        recent=recent_list,
+                        last_assistant=last_assistant,
+                    )
+            intent_payload = self._intent_payload(rule_result, model_result)
+        return intent_payload
+
     async def on_message(self, event: AstrMessageEvent) -> None:
         """处理一条消息：感知 → 召回 → 决策 → 挂到事件上。
 
@@ -748,43 +865,32 @@ class CtmPlugin(Star):
         if backtrack_old is not None:
             state = self.topic_sm.load(session_id)
         relationship = self.relationship.load(session_id)
-        candidates = self.memory.recall_candidates(signal, state)
-        old_topic = state.focus()
-        verdict = None
-        intent_cfg = getattr(self.cfg, "intent", None)
-        intent_enabled = bool(intent_cfg and intent_cfg.enabled)
-        merged_mode = bool(
-            intent_enabled
-            and intent_cfg.model_mode == "merged"
-            and self.topic_judge is not None
-        )
-        rule_result = self._intent_rule(signal.text) if intent_enabled else None
-        high_rule = bool(
-            rule_result is not None and rule_result.confidence >= 0.85
-        )
-        with_intent = bool(merged_mode and not high_rule)
-        intent_task = None
-        if intent_enabled and not merged_mode:
-            intent_task = asyncio.create_task(
-                self._intent_for(
-                    signal.text,
-                    session_id=session_id,
-                    recent=recent_list,
-                    last_assistant=self._last_assistant.get(session_id, ""),
-                )
+        short_recall = await self.memory_caller.recall_short(signal, state)
+        candidates = short_recall.items
+        self.memory_caller.record_diag(event, "short", short_recall.response)
+        if short_recall.response.degraded:
+            log_event(
+                LogCode.RECALL,
+                session_id=session_id,
+                degraded=True,
+                reason=short_recall.response.degraded_reason,
+                strategy=short_recall.response.degraded_strategy,
             )
-        if self.topic_judge is not None:
-            try:
-                verdict = await self.topic_judge.judge(
-                    session_id=session_id,
-                    message=signal.text,
-                    state=state,
-                    recent=recent_list,
-                    last_assistant=self._last_assistant.get(session_id, ""),
-                    with_intent=with_intent,
-                )
-            except Exception:  # noqa: BLE001
-                verdict = None
+        old_topic = state.focus()
+        (
+            verdict,
+            intent_enabled,
+            merged_mode,
+            rule_result,
+            high_rule,
+            intent_task,
+        ) = await self._prepare_turn_judgement(
+            signal,
+            state,
+            session_id,
+            recent_list,
+            self._last_assistant.get(session_id, ""),
+        )
         debug = self.cfg.topic.debug_mode
         switched = False
         # M4 一次性判定纠正：take() 原子消费，只影响本轮；auto 不会跳过冷却。
@@ -805,30 +911,18 @@ class CtmPlugin(Star):
                     session_id=session_id,
                     action=overridden_action.value,
                 )
-        intent_payload = None
-        if intent_task is not None:
-            try:
-                intent_payload = await intent_task
-            except Exception:  # noqa: BLE001
-                intent_payload = None
-        elif intent_enabled and merged_mode:
-            model_result = None
-            if not high_rule:
-                raw_intent = (
-                    getattr(verdict, "intent_data", None)
-                    if verdict is not None
-                    else None
-                )
-                if isinstance(raw_intent, dict):
-                    model_result = parse_intent(json.dumps(raw_intent))
-                if model_result is None:
-                    model_result = await self._intent_model(
-                        signal.text,
-                        session_id=session_id,
-                        recent=recent_list,
-                        last_assistant=self._last_assistant.get(session_id, ""),
-                    )
-            intent_payload = self._intent_payload(rule_result, model_result)
+        intent_payload = await self._resolve_turn_intent(
+            signal,
+            session_id,
+            recent_list,
+            self._last_assistant.get(session_id, ""),
+            intent_enabled,
+            merged_mode,
+            rule_result,
+            high_rule,
+            intent_task,
+            verdict,
+        )
         try:
             decision = self.cognition.decide(
                 signal,
@@ -862,6 +956,61 @@ class CtmPlugin(Star):
         decision = self._apply_persona_route(
             session_id, decision, intent_payload
         )
+        try:
+            diag_now = event.get_extra(MEMORY_DIAG_EXTRA) or short_recall.diag()
+        except Exception:  # noqa: BLE001
+            diag_now = short_recall.diag()
+        short_tokens = sum(
+            max(1, len(str(getattr(item, "content", "") or "")) // 4)
+            for item in decision.recall_items
+        )
+        # 短期召回先按候选内容计消耗；装箱后只有保留项真正注入，回写真实值。
+        if isinstance(diag_now, dict):
+            diag_now = dict(diag_now)
+            channels = dict(diag_now.get("channels") or {})
+            short_diag = dict(channels.get("short") or {})
+            short_diag["consumed_tokens"] = short_tokens
+            short_diag["consumed_items"] = len(decision.recall_items)
+            channels["short"] = short_diag
+            diag_now["channels"] = channels
+            diag_now["consumed_tokens"] = sum(
+                int(item.get("consumed_tokens") or 0)
+                for item in channels.values()
+                if isinstance(item, dict)
+            )
+            try:
+                event.set_extra(MEMORY_DIAG_EXTRA, diag_now)
+            except Exception:  # noqa: BLE001
+                pass
+        decision = replace(
+            decision,
+            memory_consumed_tokens=short_tokens,
+            memory_diag=diag_now if isinstance(diag_now, dict) else None,
+        )
+        decision = await self._finalize_turn(
+            event,
+            signal,
+            session_id,
+            state,
+            decision,
+            old_topic,
+            switched,
+            backtrack_old,
+        )
+        self._record_turn_metrics(decision, signal, session_id, switched)
+
+    async def _finalize_turn(
+        self,
+        event: AstrMessageEvent,
+        signal: Any,
+        session_id: str,
+        state: Any,
+        decision: TurnDecision,
+        old_topic: Any,
+        switched: bool,
+        backtrack_old: int | None,
+    ) -> TurnDecision:
+        """R4：落话题/情绪/角色/表达状态并挂载 decision 事件 extra。"""
         # 软切与硬切都要归档旧话题：之前硬切把 old_topic_id 置空，导致
         # `auto` 模式是细节丢失最严重的一条路（见诊断报告 3.2）。
         archive_old_topic = None
@@ -871,7 +1020,7 @@ class CtmPlugin(Star):
             in (TopicAction.SOFT_BOUNDARY, TopicAction.HARD_SWITCH)
         ):
             archive_old_topic = old_topic.topic_id
-        if modes.should_persist_state(self.cfg.topic.mode, debug):
+        if modes.should_persist_state(self.cfg.topic.mode, self.cfg.topic.debug_mode):
             self._apply_topic_action(signal, state, decision, force_hard=False)
             # 若本轮是回溯弹栈，被弹下的话题也要留摘要（否则内容全丢）。
             self._pending_old_topic[session_id] = (
@@ -899,6 +1048,16 @@ class CtmPlugin(Star):
                 error=str(exc),
             )
         event.set_extra(DECISION_EXTRA, decision)
+        return decision
+
+    def _record_turn_metrics(
+        self,
+        decision: TurnDecision,
+        signal: Any,
+        session_id: str,
+        switched: bool,
+    ) -> None:
+        """R4：累计决策诊断计数并输出召回/决策日志。"""
         self.diag.turns += 1
         self.diag.decisions += 1
         # 功能闭环：证明这些能力"真的产出过"，而不是只有接线（自检的可选闭环项用）。
@@ -968,6 +1127,10 @@ class CtmPlugin(Star):
         used = decision.estimated_tokens if isinstance(decision, TurnDecision) else 0
         remaining = max(0, budget - used) if isinstance(decision, TurnDecision) else budget
         lt_tokens = await self._inject_longterm(event, req, max_tokens=remaining)
+        if isinstance(decision, TurnDecision):
+            refreshed = event.get_extra(DECISION_EXTRA)
+            if isinstance(refreshed, TurnDecision):
+                decision = refreshed
         remaining = max(0, int(remaining) - int(lt_tokens or 0))
         # M1 角色状态：预算优先级最低，装不下就整段丢弃（长期记忆先装）。
         if self.cfg.character.enabled and self.cfg.character.inject:
@@ -1160,6 +1323,20 @@ class CtmPlugin(Star):
                 intent_text = render_intent(decision.intent)
                 if intent_text:
                     payload = f"{payload}\n\n{intent_text}" if payload else intent_text
+            # 冲突标记只在确实检测到冲突时追加，避免影响正常路径的长度/缓存。
+            conflicts = (
+                (decision.memory_diag or {}).get("conflict_flags")
+                if isinstance(decision.memory_diag, dict)
+                else None
+            )
+            if conflicts:
+                lines = ["【记忆冲突标记】以下召回记忆可能互相矛盾，请结合当前对话谨慎使用："]
+                for flag in conflicts[:5]:
+                    if isinstance(flag, dict):
+                        lines.append(f"- {flag.get('reason', '')}：{flag.get('detail', '')}")
+                if len(lines) > 1:
+                    note = "\n".join(lines)
+                    payload = f"{payload}\n\n{note}" if payload else note
         except Exception as exc:  # noqa: BLE001
             self.diag.injection_errors += 1
             log_event(LogCode.INJECTION_ERROR, session_id=session_id, error=str(exc))
@@ -1574,23 +1751,18 @@ class CtmPlugin(Star):
         """召回长期记忆并作为临时内容块注入；返回占用的 token 数。"""
         if self.lt is None:
             return 0
-        group_id = str(event.get_group_id() or "")
         query = (req.prompt or event.message_str or "").strip()
-        try:
-            text = await self.lt.recall(
-                session_id=event.unified_msg_origin,
-                platform_id=event.get_platform_id(),
-                sender_id=event.get_sender_id(),
-                group_id=group_id,
-                is_group=bool(group_id),
-                query=query,
-                max_tokens=max_tokens,
-            )
-        except Exception:  # noqa: BLE001
+        caller = getattr(self, "memory_caller", None)
+        if caller is None:
             return 0
-        # 2026-12-08 报告问题 3：召回必须可观测——命中数、注入条目 id/分数/usage、
-        # 是否被预算裁剪、query 哈希（不落原文）全部进一条结构化日志。
-        detail = getattr(self.lt, "last_recall", None) or {}
+        outcome = await caller.recall_long(event, req, max_tokens=max_tokens)
+        self.memory_caller.record_diag(event, "long", outcome.response)
+        detail = outcome.response.diagnostics or {}
+        degraded = bool(outcome.response.degraded)
+        text = outcome.text
+        query_sha = hashlib.sha1(
+            query.encode("utf-8", "ignore")
+        ).hexdigest()[:8]
         if not text:
             try:
                 log_event(
@@ -1599,16 +1771,21 @@ class CtmPlugin(Star):
                     hits=int(detail.get("hits") or 0),
                     injected=0,
                     cut=int(detail.get("cut") or 0),
-                    query_sha=hashlib.sha1(
-                        query.encode("utf-8", "ignore")
-                    ).hexdigest()[:8],
+                    degraded=degraded,
+                    reason=outcome.response.degraded_reason,
+                    strategy=outcome.response.degraded_strategy,
+                    query_sha=query_sha,
                 )
             except Exception:  # noqa: BLE001
                 pass
+            self._apply_longterm_decision(
+                event, 0, degraded=degraded, reason=outcome.response.degraded_reason
+            )
             return 0
+        tokens = max(1, len(text) // 4)
         stats = {
             "chars": len(text),
-            "tokens": max(1, len(text) // 4),
+            "tokens": tokens,
             "hits": int(detail.get("hits") or 0),
             "injected": int(detail.get("injected") or 0),
             "ids": list(detail.get("ids") or []),
@@ -1616,7 +1793,19 @@ class CtmPlugin(Star):
             "usage": list(detail.get("usage") or []),
             "cut": int(detail.get("cut") or 0),
             "explored": bool(detail.get("explored")),
-            "query_sha": hashlib.sha1(query.encode("utf-8", "ignore")).hexdigest()[:8],
+            "degraded": degraded,
+            "degraded_reason": outcome.response.degraded_reason,
+            "degraded_strategy": outcome.response.degraded_strategy,
+            "conflict_flags": [
+                {
+                    "kind": flag.kind,
+                    "reason": flag.reason,
+                    "candidate_ids": list(flag.candidate_ids),
+                }
+                for flag in outcome.response.conflict_flags
+            ],
+            "consumed_tokens": tokens,
+            "query_sha": query_sha,
         }
         try:
             event.set_extra(LT_RECALL_EXTRA, stats)
@@ -1635,6 +1824,10 @@ class CtmPlugin(Star):
                 usage=stats["usage"],
                 cut=stats["cut"],
                 explored=stats["explored"],
+                degraded=stats["degraded"],
+                reason=stats["degraded_reason"],
+                strategy=stats["degraded_strategy"],
+                conflict_flags=stats["conflict_flags"],
                 query_sha=stats["query_sha"],
             )
         except Exception:  # noqa: BLE001 - 统计失败不影响注入
@@ -1647,7 +1840,39 @@ class CtmPlugin(Star):
                 session_id=event.unified_msg_origin,
             )
             return 0
-        return int(stats["tokens"])
+        self._apply_longterm_decision(
+            event,
+            tokens,
+            degraded=degraded,
+            reason=outcome.response.degraded_reason,
+        )
+        return tokens
+
+    def _apply_longterm_decision(
+        self,
+        event: AstrMessageEvent,
+        tokens: int,
+        *,
+        degraded: bool = False,
+        reason: str = "",
+    ) -> None:
+        """把长期召回消耗/诊断回写 TurnDecision（预算账本只有它一本）。"""
+        try:
+            decision = event.get_extra(DECISION_EXTRA)
+            if not isinstance(decision, TurnDecision):
+                return
+            diag = event.get_extra(MEMORY_DIAG_EXTRA)
+            if not isinstance(diag, dict):
+                diag = decision.memory_diag
+            decision = replace(
+                decision,
+                memory_consumed_tokens=int(decision.memory_consumed_tokens or 0)
+                + int(tokens or 0),
+                memory_diag=diag if isinstance(diag, dict) else None,
+            )
+            event.set_extra(DECISION_EXTRA, decision)
+        except Exception:  # noqa: BLE001
+            pass
 
     # ------------------------------------------------------------------ 角色状态（M1）
     async def _persona_key_for(self, session_id: str) -> str:
@@ -2032,6 +2257,12 @@ class CtmPlugin(Star):
         if isinstance(stats, dict):
             payload["lt_recall"] = stats
         try:
+            memory_diag = event.get_extra(MEMORY_DIAG_EXTRA)
+        except Exception:  # noqa: BLE001
+            memory_diag = None
+        if isinstance(memory_diag, dict):
+            payload["memory_diag"] = memory_diag
+        try:
             snapshot = event.get_extra(CHARACTER_EXTRA)
         except Exception:  # noqa: BLE001
             snapshot = None
@@ -2058,15 +2289,16 @@ class CtmPlugin(Star):
         if self.lt is None:
             return
         try:
-            self.lt.observe_turn(
-                session_id=event.unified_msg_origin,
-                platform_id=event.get_platform_id(),
-                sender_id=event.get_sender_id(),
-                group_id=str(event.get_group_id() or ""),
-                is_group=bool(event.get_group_id()),
-                user_text=str(getattr(event, "message_str", "") or ""),
-                assistant_text=response_text,
+            decision = event.get_extra(DECISION_EXTRA)
+            result = self.memory_caller.write_longterm(
+                event, response_text, decision=decision
             )
+            if result.skipped and result.reason in {"roleplay", "irony"}:
+                log_event(
+                    LogCode.LONGTERM_RECALL,
+                    session_id=str(getattr(event, "unified_msg_origin", "") or ""),
+                    write_skipped=result.reason,
+                )
         except Exception:  # noqa: BLE001
             pass
 
@@ -2132,15 +2364,8 @@ class CtmPlugin(Star):
         """
         if self.lt is None or not self.cfg.longterm.tools_enabled:
             return "长期记忆未启用。"
-        rows = self.lt.search(
-            session_id=event.unified_msg_origin,
-            platform_id=event.get_platform_id(),
-            sender_id=event.get_sender_id(),
-            group_id=str(event.get_group_id() or ""),
-            is_group=bool(event.get_group_id()),
-            query=query,
-            scope=scope,
-            limit=limit,
+        rows = self.memory_caller.search_longterm(
+            event, query, scope=scope, limit=limit
         )
         if not rows:
             return "没有找到相关记忆。"
@@ -2166,15 +2391,8 @@ class CtmPlugin(Star):
         """
         if self.lt is None or not self.cfg.longterm.tools_enabled:
             return "长期记忆未启用。"
-        item = self.lt.save(
-            session_id=event.unified_msg_origin,
-            platform_id=event.get_platform_id(),
-            sender_id=event.get_sender_id(),
-            group_id=str(event.get_group_id() or ""),
-            is_group=bool(event.get_group_id()),
-            content=content,
-            kind=kind,
-            slot_key=slot_key,
+        item = self.memory_caller.save_longterm(
+            event, content, kind=kind, slot_key=slot_key
         )
         if item is None:
             return "记忆被拒绝（空、重复或敏感内容）。"
@@ -2195,18 +2413,66 @@ class CtmPlugin(Star):
         """
         if self.lt is None or not self.cfg.longterm.tools_enabled:
             return "长期记忆未启用。"
-        deleted = self.lt.forget(
-            session_id=event.unified_msg_origin,
-            platform_id=event.get_platform_id(),
-            sender_id=event.get_sender_id(),
-            group_id=str(event.get_group_id() or ""),
-            is_group=bool(event.get_group_id()),
-            memory_id=memory_id,
-            query=query,
+        result = self.memory_caller.revoke_longterm(
+            event, memory_id, query=query
         )
+        deleted = int(result.revoked or 0)
         return f"已删除 {deleted} 条记忆。" if deleted else "没有找到匹配记忆。"
 
     # ------------------------------------------------------------------ 内部
+    # ------------------------------------------------------------------ 命令/页面只读门面（R3）
+    def is_topic_disabled(self, session_id: str) -> bool:
+        """本会话是否被 `/ctm topic off` 关闭话题判定。"""
+        return session_id in self._topic_disabled
+
+    def set_topic_disabled(self, session_id: str, disabled: bool) -> None:
+        """设置本会话话题判定开关；`off` 保留有界集合语义。"""
+        if disabled:
+            bounded_add(self._topic_disabled, session_id)
+        else:
+            self._topic_disabled.discard(session_id)
+
+    def is_expression_disabled(self, session_id: str) -> bool:
+        """本会话是否被 `/ctm expression off` 关闭 EVL。"""
+        return session_id in self._evl_disabled
+
+    def set_expression_disabled(self, session_id: str, disabled: bool) -> None:
+        """设置本会话 EVL 开关。"""
+        if disabled:
+            bounded_add(self._evl_disabled, session_id)
+        else:
+            self._evl_disabled.discard(session_id)
+
+    async def persona_key_for(self, session_id: str) -> str:
+        """供命令层读取当前会话 persona key。"""
+        return await self._persona_key_for(session_id)
+
+    def load_character_state(self, persona_key: str) -> Any:
+        """供命令层读取已落库的角色状态。"""
+        return self._load_character_state(persona_key)
+
+    @property
+    def proactive_available(self) -> bool:
+        """主动行为管理器是否已装配（不暴露管理器内部）。"""
+        return getattr(self, "_proactive", None) is not None
+
+    @property
+    def handler_binding(self) -> dict[str, Any]:
+        """handler 绑定自检快照（只读副本）。"""
+        return dict(getattr(self, "_handler_binding", None) or {})
+
+    @property
+    def plugin_set_state(self) -> str:
+        return str(getattr(self, "_plugin_set_state", "unknown") or "unknown")
+
+    @property
+    def started_at(self) -> float:
+        return float(getattr(self, "_started_at", 0.0) or 0.0)
+
+    def archive_queue_size(self) -> int:
+        """归档队列长度（供 `/ctm health` 与页面健康检查读取）。"""
+        return self.archiver.queue_size()
+
     def _resolve_db_path(self) -> Path:
         """把配置里的 db_path 解析成绝对路径（相对路径基于插件数据目录）。"""
         raw = Path(self.cfg.db_path)

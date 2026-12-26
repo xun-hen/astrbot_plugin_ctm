@@ -50,16 +50,9 @@ def _tz(name: str) -> ZoneInfo:
 
 def _parse_hhmm(text: str) -> int | None:
     """把 `HH:MM` 解析成分钟数；非法返回 None。"""
-    try:
-        hour_text, minute_text = str(text).strip().split(":", 1)
-        hour = int(hour_text)
-        minute = int(minute_text)
-    except (ValueError, AttributeError):
-        return None
-    if 0 <= hour <= 23 and 0 <= minute <= 59:
-        return hour * 60 + minute
-    return None
+    from .timeutil import parse_hhmm
 
+    return parse_hhmm(text)
 
 def in_quiet_hours(
     now: float, text: str, tz_name: str, fuzz_minutes: int = 0

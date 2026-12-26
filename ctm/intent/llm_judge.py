@@ -10,6 +10,7 @@ import json
 import re
 from typing import Any, Awaitable, Callable
 
+from ..model_io import call_text_chat, extract_json_object
 from .schema import (
     ACT_CN,
     TARGET_CN,
@@ -89,21 +90,8 @@ def build_user_prompt(
 
 def parse_intent(text: Any) -> IntentResult | None:
     """解析模型输出；非法 JSON/字段返回 None。"""
-    raw = str(text or "").strip()
-    if not raw:
-        return None
-    match = _FENCE_RE.search(raw)
-    if match:
-        raw = match.group(1).strip()
-    start = raw.find("{")
-    end = raw.rfind("}")
-    if start == -1 or end <= start:
-        return None
-    try:
-        data = json.loads(raw[start : end + 1])
-    except (ValueError, TypeError):
-        return None
-    if not isinstance(data, dict):
+    data = extract_json_object(text, allow_fence=True)
+    if data is None:
         return None
     acts: list[DialogueAct] = []
     for value in data.get("dialogue_acts") or []:
@@ -187,18 +175,15 @@ class IntentJudge:
             message, recent=recent, last_assistant=last_assistant
         )
         for attempt in range(2):
-            try:
-                response = await asyncio.wait_for(
-                    provider.text_chat(
-                        system_prompt=SYSTEM_PROMPT,
-                        contexts=[{"role": "user", "content": prompt}],
-                        request_max_retries=1,
-                    ),
-                    timeout=self.timeout_seconds,
-                )
-            except Exception:  # noqa: BLE001 - 超时/模型失败直接降级
+            text = await call_text_chat(
+                provider,
+                system_prompt=SYSTEM_PROMPT,
+                prompt=prompt,
+                timeout_seconds=self.timeout_seconds,
+            )
+            if text is None:
                 return None
-            result = parse_intent(getattr(response, "completion_text", "") or "")
+            result = parse_intent(text)
             if result is not None:
                 return result
             if attempt == 0:

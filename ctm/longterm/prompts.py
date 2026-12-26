@@ -7,7 +7,12 @@ Read one conversation turn and extract durable, reusable facts.
 
 Rules:
 1. Extract identity, stable preferences, relationships, ongoing tasks,
-   appointments, decisions and group rules. Skip small talk and one-off questions.
+   appointments, decisions and group rules. Also extract meaningful one-off
+   experiences as kind `event`: exams/results, trips, gifts, conflicts,
+   shared moments, plans, worries, achievements. One-off experiences matter —
+   do NOT skip them just because they happened once. Skip only pure small talk
+   and trivial questions that say nothing about the user's life.
+   Keep concrete time context when known (e.g. "12月24日" instead of "昨天").
 2. Never extract secrets: passwords, API keys, tokens, bank cards, ID numbers.
 3. `content` is one self-contained statement (<= 80 chars) in the user's language.
 4. `slot_key` is a stable identity for an attribute that can be corrected later.
@@ -18,8 +23,10 @@ Rules:
    the same attribute; do not invent a new key per value. Use "" only for
    one-off events, narrative facts and group rules.
    Example: "插件版本已升到 0.9.0-preview.3" -> slot_key "plugin_version".
-5. `importance` (0-1) = how much it changes future replies.
-   `confidence` (0-1) = how certain the evidence is. Inferences are low confidence.
+5. `importance` (0-1) = how much it changes future replies / how memorable it is.
+   `confidence` (0-1) = how certain the evidence is. Inferences are low confidence;
+   a concrete event the user stated explicitly can be 0.7+ even if it happened once.
+   Meaningful events usually deserve importance 0.5-0.8.
 6. Return at most {max_candidates} items. If nothing is worth remembering, return [].
 
 Return ONLY a JSON array, no prose, no code fences. Each element:
@@ -27,7 +34,9 @@ Return ONLY a JSON array, no prose, no code fences. Each element:
   "slot_key": "", "content": "", "importance": 0.0, "confidence": 0.0}}
 """
 
-EXTRACT_USER_TEMPLATE = """Recent dialogue (older first):
+EXTRACT_USER_TEMPLATE = """Current date: {today}
+
+Recent dialogue (older first):
 <dialogue>
 {dialogue}
 </dialogue>
