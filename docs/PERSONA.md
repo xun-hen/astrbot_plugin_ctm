@@ -1,6 +1,6 @@
 # CTM 人格状态增强系统（v1.1 落地记录）
 
-> 基线 `v0.9.0-preview.31`；本分支 `private/preview.32`（未推送）。实现日期 2026-12-26。
+> 基线 `v0.9.0-preview.31`；本分支 `private/preview.33`（未推送）。实现日期 2026-12-26。
 
 ## 与设计文档的基线差异（已按真实仓库修正）
 
@@ -26,7 +26,7 @@
 
 - **没有异步 LLM 人格抽取**：目前只有规则层；`async_llm_enabled/async_interval_turns` 字段已存在但未接模型调用。规则层已能覆盖常见“温柔点/简洁点/别太凶”等反馈。
 - **M/S 演化未做完整来源分流**：关系/角色仍由既有 `archiver` / `character.apply_turn` 维护；followup 只拦截 `relation_nudge` 与 L 准入，M/S 的独立半衰期权重尚未实现。
-- **proactive 场景片段在无润色模型时不会改变模板文案**：仅在有 `polish_provider_id` 时进入润色临时提示；`_compose` 无润色仍回退固定模板（未绕过渲染但影响有限），后续需接模板化生成或更强约束。
+- **proactive 场景片段无润色时已改为 tone 模板变体**（preview.33）：`scene_style` 给出 warm/concise 标签，`compose_message(intent, tone)` 选温和/简洁模板；仍不是 LLM 生成，只是简单变体。
 - `/ctm why` 的 persona 段基于 `persona_diag`，尚未覆盖所有历史 decision 行；`scheduled_turn` 目前只标 followup。
 - 未加 per-turn 记录原生 persona 全文；按设计只读短哈希。
 

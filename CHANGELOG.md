@@ -1,5 +1,17 @@
 # CHANGELOG
 
+## v0.9.0-preview.33（本地预览版，未发布）
+
+### proactive 场景渲染：无润色模型也生效
+
+- `persona/render.py` 新增 `scene_style()`：把 L 层倾向压成 `warmth=warm / conciseness=concise` 语气标签。
+- `ProactiveManager._compose` 支持场景渲染返回 `{prompt, style}`；无润色模型时用 `compose_message(intent, tone=style)`
+  选择温和/简洁变体，不再总是固定模板；无 tone 时输出与旧版逐字一致。
+- `PersonaCaller.render_scene` 在诊断中带 `style`；`main._proactive_scene` 透传。
+- `persona.enabled=false` 时不传 style，模板保持旧行为。
+
+---
+
 ## v0.9.0-preview.32（本地预览版，未发布）
 
 ### 人格状态增强系统（第一版落地）

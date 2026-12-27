@@ -110,6 +110,10 @@ class PersonaCaller:
             native_persona_available=bool(info["native_persona_available"]),
             max_tokens=int(max_tokens or getattr(self.cfg, "proactive_scene_max_tokens", 60)),
         )
+        info = dict(info)
+        from ..persona.render import scene_style
+
+        info["style"] = scene_style(state)
         return text, tokens, info
 
     def revoke(self, persona_key: str, change_id: str) -> bool:

@@ -115,6 +115,23 @@ def render(
     return text, max(1, len(text) // 4)
 
 
+def scene_style(state: PersonaState) -> dict[str, str]:
+    """把 L 层倾向压成主动消息模板可用的简单语气标签。"""
+    L = state.L or {}
+    anchor = state.anchor or {}
+    try:
+        warmth = float(L.get("warmth", anchor.get("warmth", 0.5)) or 0.5)
+        warmth_anchor = float(anchor.get("warmth", 0.5) or 0.5)
+        concise = float(L.get("conciseness", anchor.get("conciseness", 0.5)) or 0.5)
+        concise_anchor = float(anchor.get("conciseness", 0.5) or 0.5)
+    except (TypeError, ValueError):
+        return {}
+    return {
+        "warmth": "warm" if warmth >= max(0.62, warmth_anchor + 0.08) else "neutral",
+        "conciseness": "concise" if concise >= max(0.62, concise_anchor + 0.08) else "normal",
+    }
+
+
 def render_scene(
     state: PersonaState,
     *,

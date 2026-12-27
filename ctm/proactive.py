@@ -131,9 +131,28 @@ class Candidate:
     reason: str
 
 
-def compose_message(intent: ProactiveIntent) -> str:
-    """默认模板：用 content_hint 组装一句主动问候（无随机文本）。"""
+def compose_message(intent: ProactiveIntent, tone: dict | None = None) -> str:
+    """默认模板：用 content_hint 组装一句主动问候（无随机文本）。
+
+    tone 来自 persona 的场景渲染（warmth / conciseness）；没有 tone 时输出与旧版逐字一致。
+    没有润色模型时也通过 tone 让状态层的倾向体现在模板措辞里。
+    """
     hint = intent.content_hint.strip().rstrip("。！？!?")
+    style = tone if isinstance(tone, dict) else {}
+    warm = style.get("warmth") == "warm"
+    concise = style.get("conciseness") == "concise"
+    if warm:
+        if intent.kind == KIND_PROMISE:
+            return f"你之前说「{hint}」，我一直惦记着，后来怎么样了？"
+        if intent.kind == KIND_FOLLOW_UP:
+            return f"上次你说「{hint}」，我有点好奇，现在进展怎么样？"
+        return f"最近聊到「{hint}」，我有点惦记，你还好吗？"
+    if concise:
+        if intent.kind == KIND_PROMISE:
+            return f"「{hint}」后来怎么样了？"
+        if intent.kind == KIND_FOLLOW_UP:
+            return f"「{hint}」现在进展如何？"
+        return f"「{hint}」还好吗？"
     if intent.kind == KIND_PROMISE:
         return f"你之前说「{hint}」，后来怎么样了？"
     if intent.kind == KIND_FOLLOW_UP:
@@ -489,11 +508,17 @@ class ProactiveManager:
 
     async def _compose(self, intent: ProactiveIntent) -> str:
         """模板组装；场景人格片段作为临时提示传给润色，失败回退模板。"""
-        template = compose_message(intent)
         scene = ""
+        tone: dict | None = None
         if self._scene_renderer is not None:
             try:
-                scene = str(await self._scene_renderer(intent.session_id, intent) or "")
+                raw = await self._scene_renderer(intent.session_id, intent)
+                if isinstance(raw, dict):
+                    scene = str(raw.get("prompt") or "")
+                    if isinstance(raw.get("style"), dict):
+                        tone = raw["style"]
+                else:
+                    scene = str(raw or "")
             except Exception as exc:  # noqa: BLE001 - 场景渲染失败不阻断，回退模板
                 self._log(
                     "WARN_PROACTIVE_SCENE",
@@ -501,6 +526,8 @@ class ProactiveManager:
                     error=str(exc),
                 )
                 scene = ""
+        # 无润色模型时也必须让 persona 倾向影响模板（简单变体，不是固定文案绕过）。
+        template = compose_message(intent, tone=tone)
         if self._polish is None or not self._cfg.polish_provider_id:
             return template
         prompt = f"{scene}\n\n{template}" if scene else template

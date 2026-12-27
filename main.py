@@ -2370,7 +2370,10 @@ class CtmPlugin(Star):
                 tokens=tokens,
                 native_persona_available=bool(info.get("native_persona_available")),
             )
-            return text
+            return {
+                "prompt": text,
+                "style": info.get("style") or {},
+            }
         except Exception:  # noqa: BLE001 - 场景渲染失败回退模板
             return ""
 
