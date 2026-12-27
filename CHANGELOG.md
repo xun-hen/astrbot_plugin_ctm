@@ -1,6 +1,6 @@
 # CHANGELOG
 
-## v0.9.0-preview.33（本地预览版，未发布）
+## v0.9.2-preview.33（预览版，未发布市场）
 
 ### proactive 场景渲染：无润色模型也生效
 

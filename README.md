@@ -1,4 +1,4 @@
-# 与你的记忆相伴（Cognitive Turn Manager）
+﻿# 与你的记忆相伴（Cognitive Turn Manager）
 
 **会记住、接得住、像个人的 AstrBot 对话认知与表达层。**
 
@@ -8,8 +8,8 @@
 
 > **版本**
 > - 市场正式版：`v0.9.1`（`main` 分支）
-> - 当前预览构建：`v0.9.0-preview.33`（人格状态层 L/M/S，`persona.enabled` 默认 `false`）
-> - `preview.33` 是本地预览构建（未推送 GitHub、未发布市场）。
+> - 当前预览构建：`v0.9.2-preview.33`（人格状态层 L/M/S，`persona.enabled` 默认 `false`）
+> - `preview.33` 已发布到 GitHub `preview` 分支，未发布市场。
 
 ## 它做什么
 
@@ -68,7 +68,7 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 
 - **正式版 `v0.9.1`**：面板 → 插件 → 从链接安装，粘贴完整链接
   `https://github.com/xun-hen/astrbot_plugin_ctm`（默认 `main` 分支）。
-- **预览版 `v0.9.0-preview.33`**：面板 → 插件 → 从链接安装，粘贴完整链接
+- **预览版 `v0.9.2-preview.33`**：面板 → 插件 → 从链接安装，粘贴完整链接
   `https://github.com/xun-hen/astrbot_plugin_ctm/tree/preview`。它是预览构建，不是市场正式版；
   已装正式版的用户不会收到市场自动升级提示，需手动安装预览版。
   不要用面板的 `POST /api/v1/plugins/{id}/update` 拉默认分支，否则会回到 `main`（正式版）。
