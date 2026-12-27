@@ -30,6 +30,7 @@ USAGE = """CTM 管理命令：
 /ctm character           查看本会话 persona 的角色状态（M1）
 /ctm intents [n]         查看最近的主动意图（M2）
 /ctm expression off|on|status  本会话临时关闭/开启分句（EVL）
+/ctm persona status|diff|log|revert|anchor show|reset confirm  人格状态层
 /ctm reset-auth confirm  删除本地账户与会话（忘记密码时用，危险）
 /ctm switch hard         显式硬切换（等价 /new，仅非紧急场景）
 /ctm export              导出本会话 JSON
