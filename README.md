@@ -9,7 +9,7 @@
 > **版本**
 > - 市场正式版：`v0.9.1`（`main` 分支）
 > - 当前预览构建：`v0.9.0-preview.32`（人格状态层 L/M/S，`persona.enabled` 默认 `false`）
-> - `preview.32` 是本地预览构建，未发布市场；需要尝鲜请由维护者用部署包升级。
+> - `preview.32` 已发布到 GitHub `preview` 分支，未发布市场。
 
 ## 它做什么
 
@@ -68,7 +68,9 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 
 - **正式版 `v0.9.1`**：面板 → 插件 → 从链接安装，粘贴完整链接
   `https://github.com/xun-hen/astrbot_plugin_ctm`（默认 `main` 分支）。
-- **`preview.32`（当前本地预览构建）**：未发布到 GitHub/市场；由维护者用部署包覆盖安装。
+- **预览版 `v0.9.0-preview.32`**：面板 → 插件 → 从链接安装，粘贴完整链接
+  `https://github.com/xun-hen/astrbot_plugin_ctm/tree/preview`。它是预览构建，不是市场正式版；
+  已装正式版的用户不会收到市场自动升级提示，需手动安装预览版。
   不要用面板的 `POST /api/v1/plugins/{id}/update` 拉默认分支，否则会回到 `main`（正式版）。
 - 链接必须粘全；半截会被面板拒绝。
 - 升级前建议备份 `ctm.sqlite3`；迁移会自动执行，旧库升级到 v7 后保留原有账户/记忆。
