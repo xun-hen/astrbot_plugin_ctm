@@ -1,4 +1,4 @@
-﻿"""人格 L 层状态：白名单特质、锚点与初始化（纯数据）。"""
+"""人格 L 层状态：白名单特质、锚点与初始化（纯数据）。"""
 
 from __future__ import annotations
 
@@ -55,7 +55,7 @@ def initial_state(persona_key: str, cfg: PersonaConfig, now: float = 0.0) -> Per
         persona_key=str(persona_key or "default"),
         L=dict(anchor),
         M={"relation": {}, "topic_bias": {}},
-        S={"energy": 0.7, "mood": "neutral"},
+        S={"energy": 0.7, "mood": 0.55},
         anchor=anchor,
         updated_at=float(now),
         version=1,

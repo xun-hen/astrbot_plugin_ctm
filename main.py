@@ -52,7 +52,7 @@ from .ctm.commands import CtmCommands
 from .ctm.core.memory_caller import MEMORY_DIAG_EXTRA, MemoryCaller
 from .ctm.core.persona_caller import PERSONA_DIAG_EXTRA, PersonaCaller
 from .ctm.enums import TopicAction
-from .ctm.injection import InjectionBuilder
+from .ctm.core.injection import InjectionBuilder
 from .ctm.longterm.manager import LongTermMemory
 from .ctm.longterm.store import LongTermStore
 from .ctm.memory_store import MemoryStore
@@ -1979,6 +1979,8 @@ class CtmPlugin(Star):
         """规则抽取人格信号并更新 L 层；诊断合并进 PERSONA_DIAG_EXTRA。"""
         try:
             key = await self.persona_caller.persona_key_for(session_id)
+            relationship = self.relationship.load(session_id)
+            character = self._load_character_state(key)
             diag = await self.persona_caller.observe_turn(
                 session_id,
                 key,
@@ -1986,6 +1988,8 @@ class CtmPlugin(Star):
                 turn_id=decision.turn_id,
                 turn_source=turn_source,
                 intent=decision.intent,
+                relationship=relationship,
+                character=character,
             )
             if not isinstance(diag, dict):
                 return

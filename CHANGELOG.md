@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## v0.9.2-preview.34（本地预览版，未发布）
+
+### 人格状态层补齐三项
+
+- **异步 LLM 人格抽取**：`persona/extract.py` 新增模型提示与 JSON 白名单解析；
+  `PersonaCaller` 在规则信号命中或每 `async_interval_turns` 轮时后台调度（不阻塞回复），
+  结果经 `observe_signals` 合并；超时/异常/无 provider 回退规则层，roleplay/反讽/followup 不调度。
+- **M/S 来源分流与独立衰减**：`evolve.advance_context`；user_turn 同步关系并让 S 向 character 衰减；
+  proactive_followup 保持 M 不变、S 用 0.3 权重 / 2 轮半衰期；system 不改状态。
+  `PersonaState.S` 改为数值 energy/mood，`main._observe_persona` 传入关系与角色快照。
+- **injection 搬迁**：实现移到 `ctm/core/injection.py`，`ctm/injection.py` 保留只读兼容门面；
+  main/cognition/commands 改从 core 导入。
+- 全量 441 tests OK（未新增合成测试文件）。
+
+---
+
 ## v0.9.2-preview.33（预览版，未发布市场）
 
 ### proactive 场景渲染：无润色模型也生效

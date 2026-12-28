@@ -1,4 +1,4 @@
-"""`/ctm` 管理命令：只做查看与人工修正，不参与每轮热路径。"""
+﻿"""`/ctm` 管理命令：只做查看与人工修正，不参与每轮热路径。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 from . import selfcheck
 from .bindings import describe as describe_binding
 from .bounded import bounded_add
-from .injection import InjectionBuilder
+from .core.injection import InjectionBuilder
 from .observability import LogCode, log_event
 from .params import parse_int_in_range
 from . import character as character_mod

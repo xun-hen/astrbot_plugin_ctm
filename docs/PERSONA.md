@@ -1,10 +1,10 @@
-﻿# CTM 人格状态增强系统（v1.1 落地记录）
+# CTM 人格状态增强系统（v1.1 落地记录）
 
-> 基线 `v0.9.0-preview.31`；分支 `preview`（v0.9.2-preview.33）。实现日期 2026-12-26。
+> 基线 `v0.9.0-preview.31`；当前分支 `private/preview.34`（v0.9.2-preview.34，本地）。实现日期 2026-12-26；补齐于 2026-12-28。
 
 ## 与设计文档的基线差异（已按真实仓库修正）
 
-- 设计里的 `ctm/core/injection.py` 实际仍是 `ctm/injection.py`；本次注入接线在 `main._inject_persona`（走 `_attach_temp_part`，不改 `system_prompt`）。
+- preview.34 起注入实现已迁到 `ctm/core/injection.py`；`ctm/injection.py` 保留兼容门面。人格注入仍在 `main._inject_persona`（走 `_attach_temp_part`，不改 `system_prompt`）。
 - `006_persona.sql` 与已有 `006_character_history.sql` 冲突：真实迁移是 `007_persona.sql`，`SCHEMA_VERSION` 6 → 7。
 - 现有 `ctm/character.py` 是纯函数 + `main` 侧 store 读写，没有 `character` 类接口；本次 S/M 状态在 `PersonaState.S/M` 中作为快照字段保留，渲染读取现有 character/relationship，没有重写 `advance()`/`apply_turn()` 数学。
 - 现有项目没有 `WriteEvent.extraction_hint`：新增 `ctm/shared/pragmatics.py`，memory.write 与 persona.extract 共用同一套 roleplay/irony 判断（`dialogue_flags`）。
@@ -24,8 +24,8 @@
 
 ## 仍未完成（下一阶段）
 
-- **没有异步 LLM 人格抽取**：目前只有规则层；`async_llm_enabled/async_interval_turns` 字段已存在但未接模型调用。规则层已能覆盖常见“温柔点/简洁点/别太凶”等反馈。
-- **M/S 演化未做完整来源分流**：关系/角色仍由既有 `archiver` / `character.apply_turn` 维护；followup 只拦截 `relation_nudge` 与 L 准入，M/S 的独立半衰期权重尚未实现。
+- **异步 LLM 人格抽取已接入（preview.34）**：规则层每轮；`PersonaCaller` 在强反馈或每 `async_interval_turns` 轮后台调用便宜模型，JSON 白名单校验后经 `observe_signals` 合并；失败回退规则层，不阻塞回复。未接单独 provider 配置，沿用当前会话模型。
+- **M/S 来源分流与独立衰减已接入（preview.34）**：`evolve.advance_context` 在 user_turn 同步关系快照并让 S 向 character 当前值按 `S_half_life_turns` 逼近；proactive_followup 保持 M 不变、S 用 `proactive_followup_S_weight` 与 2 轮半衰期；system 不改状态。关系/character 本体仍由既有 archiver/character.apply_turn 维护，不重写其数学。
 - **proactive 场景片段无润色时已改为 tone 模板变体**（preview.33）：`scene_style` 给出 warm/concise 标签，`compose_message(intent, tone)` 选温和/简洁模板；仍不是 LLM 生成，只是简单变体。
 - `/ctm why` 的 persona 段基于 `persona_diag`，尚未覆盖所有历史 decision 行；`scheduled_turn` 目前只标 followup。
 - 未加 per-turn 记录原生 persona 全文；按设计只读短哈希。

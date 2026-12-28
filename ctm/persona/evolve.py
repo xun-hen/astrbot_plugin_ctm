@@ -1,4 +1,4 @@
-﻿"""L 层演化：四条件准入 + 纠偏权重 + 锚点/速率约束（纯函数，零 LLM）。"""
+"""L 层演化：四条件准入 + 纠偏权重 + 锚点/速率约束（纯函数，零 LLM）。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,75 @@ from ..shared.types import EvolutionDecision, PersonaSignal, PersonaState
 from .state import TRAIT_SPACE, clamp_trait
 
 MAX_CANDIDATES = 300
+
+
+def _num(value: Any, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def advance_context(
+    state: PersonaState,
+    cfg: PersonaConfig,
+    *,
+    now: float,
+    turn_source: str = "user_turn",
+    relationship: Any = None,
+    character: Any = None,
+) -> PersonaState:
+    """M/S 层的来源分流与独立衰减（L 由 transition 负责）。
+
+    - user_turn：M 同步关系快照；S 向 character 当前值按 S_half_life_turns 衰减逼近。
+    - proactive_followup：M 保持不变（不推进关系）；S 只以 0.3 权重、2 轮半衰期缓慢靠近。
+    - system：不改 M/S。
+    """
+    if turn_source == "system":
+        return state
+    followup = turn_source == "proactive_followup"
+    new = PersonaState.from_dict(state.to_dict())
+    new.updated_at = float(now)
+
+    M = dict(new.M or {})
+    relation = dict(M.get("relation") or {})
+    if not followup:
+        if relationship is not None:
+            for field in ("intimacy", "tension"):
+                raw = getattr(relationship, field, None)
+                if raw is not None:
+                    relation[field] = max(0.0, min(1.0, _num(raw, 0.5)))
+            if hasattr(relationship, "pending_promises"):
+                promises = [
+                    p for p in (getattr(relationship, "pending_promises", None) or [])
+                    if isinstance(p, dict) and not p.get("done")
+                ]
+                M["topic_bias"] = {"pending_promises": len(promises)}
+        else:
+            step = max(0.0, min(0.1, _num(cfg.M_max_delta_per_turn, 0.1)))
+            for field, target in (("intimacy", 0.5), ("tension", 0.0)):
+                if field in relation:
+                    diff = target - _num(relation[field], target)
+                    relation[field] = max(0.0, min(1.0, _num(relation[field], target) + max(-step, min(step, diff)) * 0.25))
+        M["relation"] = relation
+    new.M = M
+
+    S = dict(new.S or {})
+    energy = _num(S.get("energy"), 0.7)
+    mood = _num(S.get("mood"), 0.55)
+    target_energy = _num(getattr(character, "energy", energy), energy) if character is not None else 0.7
+    target_mood = _num(getattr(character, "mood", mood), mood) if character is not None else 0.55
+    half_life = max(1, int(getattr(cfg, "proactive_followup_S_half_life_turns", 2) if followup else getattr(cfg, "S_half_life_turns", 4)))
+    factor = 1.0 - 0.5 ** (1.0 / half_life)
+    weight = _num(getattr(cfg, "proactive_followup_S_weight", 0.3), 0.3) if followup else 1.0
+    energy = energy + (target_energy - energy) * factor * weight
+    mood = mood + (target_mood - mood) * factor * weight
+    S["energy"] = max(0.0, min(1.0, energy))
+    S["mood"] = max(0.0, min(1.0, mood))
+    S["turn_source"] = turn_source
+    S["followup_decay"] = followup
+    new.S = S
+    return new
 
 
 def transition(

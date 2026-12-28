@@ -1,4 +1,4 @@
-"""联合决策：把感知、话题、记忆、关系合成一个 `TurnDecision`。"""
+﻿"""联合决策：把感知、话题、记忆、关系合成一个 `TurnDecision`。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from typing import Any
 
 from ..config import Config
 from .enums import EmotionHint, PersonaMode, TopicAction
-from .injection import InjectionBuilder
+from .core.injection import InjectionBuilder
 from .memory_store import RecallItem
 from .relationship import RelationshipState
 
