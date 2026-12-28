@@ -56,14 +56,49 @@ def in_bedtime_range(value: str, earliest: str, latest: str) -> bool:
     return minute >= low or minute <= high
 
 
+#: 农历春节（正月初一）公历日期；除夕 = 前一天。覆盖 2024–2040，过期后由模型/基础作息兜底。
+_CNY_DATES: dict[int, str] = {
+    2024: "02-10",
+    2025: "01-29",
+    2026: "02-17",
+    2027: "02-06",
+    2028: "01-26",
+    2029: "02-13",
+    2030: "02-03",
+    2031: "01-23",
+    2032: "02-11",
+    2033: "01-31",
+    2034: "02-19",
+    2035: "02-08",
+    2036: "01-28",
+    2037: "02-15",
+    2038: "02-04",
+    2039: "01-24",
+    2040: "02-12",
+}
+
+
+def _special_nights() -> dict[str, tuple[str, str]]:
+    """完整夜晚归属日（YYYY-MM-DD，除夕按年查表）-> (bedtime, reason)。"""
+    nights: dict[str, tuple[str, str]] = {}
+    for year, md in _CNY_DATES.items():
+        try:
+            cny = datetime.strptime(f"{year}-{md}", "%Y-%m-%d")
+        except ValueError:
+            continue
+        eve = (cny - timedelta(days=1)).strftime("%Y-%m-%d")
+        nights[eve] = ("00:30", "除夕守岁，允许零点后入睡")
+    return nights
+
+
 def rule_bedtime(now: float | None, tz_name: str, base: str) -> tuple[str, str]:
-    """无模型/模型失败时的保守规则：跨年夜允许过零点，其余沿用基础作息。"""
-    dt = local_now(now, tz_name)
-    # 用夜晚归属日判断跨年夜（12-31 23:xx 或 01-01 00:xx 都属于 12-31 夜）
-    if dt.strftime("%m-%d") == "12-31" or (dt.month == 1 and dt.day == 1 and dt.hour < 6):
-        midnight = _minutes("00:30")
-        if midnight is not None:
-            return "00:30", "跨年夜，允许零点后入睡"
+    """无模型/模型失败时的保守规则：跨年夜、除夕允许过零点，其余沿用基础作息。"""
+    nd = night_date(now, tz_name)
+    if nd.endswith("-12-31"):
+        return "00:30", "跨年夜，允许零点后入睡"
+    special = _special_nights().get(nd)
+    if special is not None:
+        return special
     return base or "23:30", "按基础作息"
 
 
@@ -91,8 +126,8 @@ def build_prompt(
             rel = ""
     system = (
         "你是夜间作息决策器。根据日期、星期、人格状态和关系，决定今晚开始睡觉的时间。"
-        "只能在允许范围内选择 HH:MM；普通日遵循基础作息，周末/节日/跨年等重要节点可适当放宽，"
-        "跨年夜可以零点后；不要编造用户未说过的约定。只输出一个 JSON 对象，不要 markdown："
+        "只能在允许范围内选择 HH:MM；普通日遵循基础作息，周末/节日/跨年/除夕/春节等重要节点可适当放宽，"
+        "跨年夜与除夕可以零点后；不要编造用户未说过的约定。只输出一个 JSON 对象，不要 markdown："
         '{"bedtime":"HH:MM","reason":"简短中文理由","confidence":0.0}'
     )
     user = (
