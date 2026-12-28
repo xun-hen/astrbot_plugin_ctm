@@ -9,7 +9,7 @@
 > **版本**
 > - 市场正式版：`v0.9.1`（`main` 分支）
 > - 当前预览构建：`v0.9.2-preview.38`（人格状态层 L/M/S，`persona.enabled` 默认 `false`）
-> - `preview.38` 是本地预览构建（未推送 GitHub、未发布市场；当前 `preview` 分支为 v0.9.2-preview.37）。
+> - `preview.38` 已发布到 GitHub `preview` 分支，未发布市场。
 
 ## 它做什么
 
