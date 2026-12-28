@@ -1359,6 +1359,37 @@
           }
         },
         "collapsed": true
+      },
+      "sleep_decision_enabled": {
+        "description": "启用夜间就寝时间决策",
+        "type": "bool",
+        "default": true,
+        "hint": "仅在 persona.enabled=true 时生效；每晚由人格/日期决定今晚几点睡。"
+      },
+      "sleep_model_enabled": {
+        "description": "就寝时间可访问模型",
+        "type": "bool",
+        "default": true,
+        "hint": "失败/超时自动回退规则与基础作息。",
+        "collapsed": true
+      },
+      "sleep_plan_hour": {
+        "description": "开始决策时间（HH:MM）",
+        "type": "string",
+        "default": "20:00",
+        "collapsed": true
+      },
+      "sleep_bedtime_min": {
+        "description": "允许最早入睡（HH:MM）",
+        "type": "string",
+        "default": "21:00",
+        "collapsed": true
+      },
+      "sleep_bedtime_max": {
+        "description": "允许最晚入睡（HH:MM）",
+        "type": "string",
+        "default": "03:00",
+        "collapsed": true
       }
     }
   }

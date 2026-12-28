@@ -1,5 +1,22 @@
 # CHANGELOG
 
+## v0.9.2-preview.35（本地预览版，未发布）
+
+### 夜间就寝时间由人格/日期/模型决定
+
+- 新增 `ctm/persona/sleep.py`：每晚 20:00 后决定 `bedtime`（默认范围 21:00–03:00），
+  跨年夜规则回退 00:30；模型输出 JSON 校验（`bedtime/reason/confidence`），
+  超时/失败/无 provider 回退规则或基础作息；按夜缓存（`sleep_plan:{persona_key}`），
+  00:00–05:59 仍归属前一个夜晚。
+- `PersonaCaller.get_sleep_plan()` 使用当前会话模型 + 人格状态 + 原生人格可用性（短哈希），不读全文。
+- `main._character_cfg_for()` 把当夜 bedtime 作为 effective `character.sleep_start` 传给
+  `advance/apply_turn/format_segment`（不写回配置）；`character` 深夜扣精力/睡眠恢复随时段变化。
+- 新增 `/ctm sleep [status|decide]`（decide 强制重算）；配置新增
+  `persona.sleep_decision_enabled/sleep_model_enabled/sleep_plan_hour/sleep_bedtime_min/sleep_bedtime_max`。
+- 全量 441 tests OK；未新增合成测试文件。
+
+---
+
 ## v0.9.2-preview.34（本地预览版，未发布）
 
 ### 人格状态层补齐三项

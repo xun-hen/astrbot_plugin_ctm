@@ -417,6 +417,12 @@ class PersonaConfig:
     drift_alert_enabled: bool = True
     drift_alert_interval_days: int = 7
     drift_alert_threshold: float = 1.2
+    #: 夜间就寝时间决策（需要 persona.enabled=true）。
+    sleep_decision_enabled: bool = True
+    sleep_model_enabled: bool = True
+    sleep_plan_hour: str = "20:00"
+    sleep_bedtime_min: str = "21:00"
+    sleep_bedtime_max: str = "03:00"
 
 
 @dataclass(frozen=True)
@@ -1113,6 +1119,11 @@ def _load_persona(raw: dict[str, Any]) -> PersonaConfig:
         drift_alert_enabled=_bool(drift, "enabled", d.drift_alert_enabled),
         drift_alert_interval_days=_int(drift, "interval_days", d.drift_alert_interval_days, 1, 90),
         drift_alert_threshold=_float(drift, "threshold", d.drift_alert_threshold, 0.0, 10.0),
+        sleep_decision_enabled=_bool(raw, "sleep_decision_enabled", d.sleep_decision_enabled),
+        sleep_model_enabled=_bool(raw, "sleep_model_enabled", d.sleep_model_enabled),
+        sleep_plan_hour=_str(raw, "sleep_plan_hour", d.sleep_plan_hour) or d.sleep_plan_hour,
+        sleep_bedtime_min=_str(raw, "sleep_bedtime_min", d.sleep_bedtime_min) or d.sleep_bedtime_min,
+        sleep_bedtime_max=_str(raw, "sleep_bedtime_max", d.sleep_bedtime_max) or d.sleep_bedtime_max,
     )
 
 

@@ -190,6 +190,114 @@ class PersonaCaller:
         except Exception:  # noqa: BLE001 - 异步抽取失败不影响主链路
             pass
 
+    async def get_sleep_plan(
+        self,
+        persona_key: str,
+        session_id: str = "",
+        *,
+        now: float | None = None,
+        force: bool = False,
+    ) -> dict[str, Any] | None:
+        """今晚就寝时间：20:00 后按人格/日期由模型决定一次，失败回退规则/基础作息。"""
+        cfg = self.cfg
+        if cfg is None or not getattr(cfg, "enabled", False):
+            return None
+        if not getattr(cfg, "sleep_decision_enabled", True):
+            return None
+        from ..persona import sleep as sleep_mod
+
+        plugin_cfg = getattr(self._plugin, "cfg", None)
+        char_cfg = getattr(plugin_cfg, "character", None)
+        tz_name = getattr(char_cfg, "timezone", "Asia/Shanghai") or "Asia/Shanghai"
+        base = getattr(char_cfg, "sleep_start", "23:30") or "23:30"
+        clock = float(time.time() if now is None else now)
+        nd = sleep_mod.night_date(clock, tz_name)
+        store = self._store()
+        meta_key = f"sleep_plan:{persona_key}"
+        stored = None
+        try:
+            stored = store.get_meta(meta_key, None)
+        except Exception:  # noqa: BLE001
+            stored = None
+        if (
+            isinstance(stored, dict)
+            and stored.get("night_date") == nd
+            and not force
+        ):
+            return stored
+        dt = sleep_mod.local_now(clock, tz_name)
+        plan_minute = sleep_mod._minutes(str(getattr(cfg, "sleep_plan_hour", "20:00")))
+        if plan_minute is None:
+            plan_minute = 20 * 60
+        current = dt.hour * 60 + dt.minute
+        if not force and dt.hour >= 6 and current < plan_minute:
+            return None
+
+        earliest = str(getattr(cfg, "sleep_bedtime_min", "21:00") or "21:00")
+        latest = str(getattr(cfg, "sleep_bedtime_max", "03:00") or "03:00")
+        plan: dict[str, Any] = {
+            "night_date": nd,
+            "bedtime": base,
+            "reason": "按基础作息",
+            "source": "rule",
+            "confidence": 0.0,
+            "decided_at": clock,
+            "persona_key": persona_key,
+        }
+        if getattr(cfg, "sleep_model_enabled", True):
+            provider = None
+            resolve = getattr(self._plugin, "_resolve_provider", None)
+            if callable(resolve):
+                try:
+                    provider = await resolve(session_id, "")
+                except Exception:  # noqa: BLE001
+                    provider = None
+            info = await self.native_info(session_id) if session_id else {}
+            state = self.load_state(persona_key)
+            result = await sleep_mod.decide_with_model(
+                provider,
+                now=clock,
+                tz_name=tz_name,
+                base_bedtime=base,
+                earliest=earliest,
+                latest=latest,
+                persona_key=persona_key,
+                state=state,
+                native_persona_id=str(info.get("native_persona_id") or ""),
+            )
+            if isinstance(result, dict):
+                plan.update(
+                    bedtime=result["bedtime"],
+                    reason=result.get("reason") or "模型决定",
+                    confidence=float(result.get("confidence") or 0.0),
+                    source="model",
+                )
+        if plan["source"] != "model" or not sleep_mod.valid_bedtime(plan["bedtime"]):
+            rule_time, rule_reason = sleep_mod.rule_bedtime(clock, tz_name, base)
+            if not sleep_mod.in_bedtime_range(rule_time, earliest, latest):
+                rule_time, rule_reason = base, "按基础作息"
+            plan.update(
+                bedtime=rule_time,
+                reason=rule_reason,
+                confidence=0.0,
+                source="rule",
+            )
+        try:
+            store.set_meta(meta_key, plan)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            log_event(
+                LogCode.PERSONA,
+                session_id=session_id or "-",
+                sleep_plan=plan["bedtime"],
+                sleep_source=plan["source"],
+                night_date=nd,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+        return plan
+
     def render_dialogue(
         self,
         state: PersonaState,

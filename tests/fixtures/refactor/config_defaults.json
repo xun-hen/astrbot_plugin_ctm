@@ -141,7 +141,12 @@
     "proactive_scene_max_tokens": 60,
     "proactive_scene_render_enabled": true,
     "rule_layer_enabled": true,
-    "seed_prompt": "你正在通过对话逐渐形成自己的表达方式。目前还没有固定风格，请自然地回应用户。"
+    "seed_prompt": "你正在通过对话逐渐形成自己的表达方式。目前还没有固定风格，请自然地回应用户。",
+    "sleep_bedtime_max": "03:00",
+    "sleep_bedtime_min": "21:00",
+    "sleep_decision_enabled": true,
+    "sleep_model_enabled": true,
+    "sleep_plan_hour": "20:00"
   },
   "proactive": {
     "allowed_platforms": [],

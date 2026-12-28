@@ -1,4 +1,4 @@
-﻿"""`/ctm` 管理命令：只做查看与人工修正，不参与每轮热路径。"""
+"""`/ctm` 管理命令：只做查看与人工修正，不参与每轮热路径。"""
 
 from __future__ import annotations
 
@@ -31,6 +31,7 @@ USAGE = """CTM 管理命令：
 /ctm intents [n]         查看最近的主动意图（M2）
 /ctm expression off|on|status  本会话临时关闭/开启分句（EVL）
 /ctm persona status|diff|log|revert|anchor show|reset confirm  人格状态层
+/ctm sleep [status|decide]  今晚人格就寝时间（默认 20:00 后由模型决定）
 /ctm reset-auth confirm  删除本地账户与会话（忘记密码时用，危险）
 /ctm switch hard         显式硬切换（等价 /new，仅非紧急场景）
 /ctm export              导出本会话 JSON
@@ -78,6 +79,8 @@ class CtmCommands:
             return await self.forget(event, args)
         if command == "persona":
             return await self.persona(event, args)
+        if command == "sleep":
+            return await self.sleep(event, args)
         if command == "stale":
             return await self.stale(event, args)
         if command == "character":
@@ -364,6 +367,28 @@ class CtmCommands:
                 return "锚点与 L 已重置。"
             return "用法：/ctm persona anchor show|reset confirm"
         return "用法：/ctm persona status|diff|log [--layer L] [--since 7d]|revert <id>|anchor show|reset confirm"
+
+    async def sleep(self, event: Any, args: list[str]) -> str:
+        """`/ctm sleep [status|decide]`：查看/强制重算今晚的人格就寝时间。"""
+        plugin = self._plugin
+        cfg = getattr(getattr(plugin, "cfg", None), "persona", None)
+        if cfg is None or not cfg.enabled or not cfg.sleep_decision_enabled:
+            return "夜晚就寝决策未启用（需要 persona.enabled=true 且 sleep_decision_enabled=true）。"
+        caller = getattr(plugin, "persona_caller", None)
+        if caller is None:
+            return "人格状态层不可用。"
+        session_id = str(getattr(event, "unified_msg_origin", "") or "")
+        key = await caller.persona_key_for(session_id)
+        action = args[0] if args else "status"
+        plan = await caller.get_sleep_plan(
+            key, session_id, now=time.time(), force=(action == "decide")
+        )
+        if not isinstance(plan, dict):
+            return "现在还没到就寝决策时间（默认 20:00 后）；今晚按基础作息。"
+        return (
+            f"今晚（{plan.get('night_date')}）就寝：{plan.get('bedtime')} "
+            f"[{plan.get('source')}] {plan.get('reason', '')}"
+        )
 
     async def stale(self, event: Any, args: list[str]) -> str:
         """`/ctm stale ...`：列出 / 标记疑似过期的长期记忆事实。"""

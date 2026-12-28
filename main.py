@@ -2006,6 +2006,24 @@ class CtmPlugin(Star):
         except Exception:  # noqa: BLE001 - 人格观察失败不影响回复
             pass
 
+    # ------------------------------------------------------------------ 夜间就寝时间（人格决策）
+    async def _character_cfg_for(
+        self, persona_key: str, session_id: str, now: float | None = None
+    ) -> character_mod.CharacterConfig:
+        """把当晚人格决策的 bedtime 合入角色时段的 sleep_start（不写回配置）。"""
+        cfg = self.cfg.character
+        if not self.cfg.persona.enabled:
+            return cfg
+        try:
+            plan = await self.persona_caller.get_sleep_plan(
+                persona_key, session_id, now=now
+            )
+        except Exception:  # noqa: BLE001
+            plan = None
+        if isinstance(plan, dict) and plan.get("bedtime"):
+            return replace(cfg, sleep_start=str(plan["bedtime"]))
+        return cfg
+
     async def _apply_character(
         self,
         event: AstrMessageEvent,
@@ -2017,6 +2035,7 @@ class CtmPlugin(Star):
         cfg = self.cfg.character
         now = time.time()
         persona_key = await self._persona_key_for(session_id)
+        cfg = await self._character_cfg_for(persona_key, session_id, now)
         state = self._load_character_state(persona_key)
         if state is None:
             state = character_mod.initial(persona_key, now, cfg)
@@ -2049,6 +2068,7 @@ class CtmPlugin(Star):
         cfg = self.cfg.character
         now = time.time()
         persona_key = await self._persona_key_for(session_id)
+        cfg = await self._character_cfg_for(persona_key, session_id, now)
         state = self._load_character_state(persona_key)
         if state is None:
             state = character_mod.initial(persona_key, now, cfg)
