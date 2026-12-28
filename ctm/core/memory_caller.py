@@ -238,6 +238,35 @@ class MemoryCaller:
         except Exception:  # noqa: BLE001
             return []
 
+    def search_longterm_session(
+        self, session_id: str, query: str, *, limit: int = 8
+    ) -> list[dict[str, Any]]:
+        """按 session 推导作用域检索长期记忆（给不具备 event 的 core 子模块用）。"""
+        backend = self._long_backend()
+        if backend is None:
+            return []
+        raw = str(session_id or "")
+        parts = raw.split(":")
+        platform = parts[0] if parts else ""
+        target = parts[-1] if len(parts) > 1 else ""
+        is_group = "Group" in raw
+        try:
+            return list(
+                backend.search(
+                    session_id=raw,
+                    platform_id=platform,
+                    sender_id="" if is_group else target,
+                    group_id=target if is_group else "",
+                    is_group=is_group,
+                    query=str(query or ""),
+                    scope="auto",
+                    limit=max(1, min(int(limit or 8), 20)),
+                )
+                or []
+            )
+        except Exception:  # noqa: BLE001
+            return []
+
     def save_longterm(
         self,
         event: Any,

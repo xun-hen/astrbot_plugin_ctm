@@ -113,6 +113,8 @@ def build_prompt(
     state: PersonaState | None = None,
     native_persona_id: str = "",
     relationship: Any = None,
+    memories: list[str] | None = None,
+    allow_exception: bool = True,
 ) -> tuple[str, str]:
     dt = local_now(now, tz_name)
     traits = ""
@@ -124,23 +126,36 @@ def build_prompt(
             rel = f"亲密度 {float(getattr(relationship, 'intimacy', 0.5)):.2f}，张力 {float(getattr(relationship, 'tension', 0.0)):.2f}"
         except (TypeError, ValueError):
             rel = ""
+    mem_lines = [str(m).strip()[:160] for m in (memories or []) if str(m).strip()][:8]
+    memory_text = "\n".join(f"- {line}" for line in mem_lines) or "（无相关长期记忆）"
+    exception_rule = (
+        "普通日遵循基础作息，跨年/除夕/春节等重要节点可放宽；若长期记忆明确提到今晚是生日、旅行、考试后庆祝、跨年、"
+        "约定熬夜等特殊日子，可以设 exception=true 并走出允许范围（仍是 HH:MM），但必须在 reason 里引用依据。"
+        "不能仅凭模型猜测设置 exception；没有依据就遵守允许范围。"
+        if allow_exception
+        else "只能在允许范围内选择 HH:MM；不要设置 exception。"
+    )
     system = (
-        "你是夜间作息决策器。根据日期、星期、人格状态和关系，决定今晚开始睡觉的时间。"
-        "只能在允许范围内选择 HH:MM；普通日遵循基础作息，周末/节日/跨年/除夕/春节等重要节点可适当放宽，"
-        "跨年夜与除夕可以零点后；不要编造用户未说过的约定。只输出一个 JSON 对象，不要 markdown："
-        '{"bedtime":"HH:MM","reason":"简短中文理由","confidence":0.0}'
+        "你是夜间作息决策器。根据日期、星期、人格状态、关系与长期记忆，决定今晚开始睡觉的时间。"
+        "可以结合常见历法/节日常识（跨年、除夕、春节等）判断；不要编造用户未说过的约定。"
+        + exception_rule
+        + "只输出一个 JSON 对象，不要 markdown："
+        '{"bedtime":"HH:MM","reason":"简短中文理由","confidence":0.0,"exception":false}'
     )
     user = (
         f"本地日期：{dt.strftime('%Y-%m-%d %A')}，当前时间：{dt.strftime('%H:%M')}\n"
-        f"基础就寝：{base_bedtime}；允许范围：{earliest}–{latest}\n"
+        f"基础就寝：{base_bedtime}；正常允许范围：{earliest}–{latest}\n"
         f"人格键：{persona_key}；原生人格可用：{bool(native_persona_id)}；状态倾向：{traits or '默认'}\n"
         f"关系：{rel or '普通'}\n"
+        f"相关长期记忆：\n{memory_text}\n"
         "请给今晚的 bedtime。"
     )
     return system, user
 
 
-def parse_decision(raw: str, *, earliest: str, latest: str) -> dict[str, Any] | None:
+def parse_decision(
+    raw: str, *, earliest: str, latest: str, allow_exception: bool = True
+) -> dict[str, Any] | None:
     text = str(raw or "").strip()
     text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text, flags=re.S)
     match = re.search(r"\{.*\}", text, flags=re.S)
@@ -153,7 +168,14 @@ def parse_decision(raw: str, *, earliest: str, latest: str) -> dict[str, Any] | 
     if not isinstance(data, dict):
         return None
     bedtime = str(data.get("bedtime") or "").strip()
-    if not valid_bedtime(bedtime) or not in_bedtime_range(bedtime, earliest, latest):
+    reason = str(data.get("reason") or "")[:80]
+    exception = bool(data.get("exception"))
+    if allow_exception and exception and reason:
+        # 特殊日子例外：允许走出正常范围，但必须是合法的 HH:MM。
+        pass
+    elif not valid_bedtime(bedtime) or not in_bedtime_range(bedtime, earliest, latest):
+        return None
+    if not valid_bedtime(bedtime):
         return None
     try:
         confidence = max(0.0, min(1.0, float(data.get("confidence", 0.5))))
@@ -161,8 +183,9 @@ def parse_decision(raw: str, *, earliest: str, latest: str) -> dict[str, Any] | 
         confidence = 0.5
     return {
         "bedtime": bedtime,
-        "reason": str(data.get("reason") or "")[:80],
+        "reason": reason,
         "confidence": confidence,
+        "exception": bool(exception and allow_exception and reason),
     }
 
 
@@ -178,7 +201,9 @@ async def decide_with_model(
     state: PersonaState | None = None,
     native_persona_id: str = "",
     relationship: Any = None,
-    timeout_seconds: float = 6.0,
+    memories: list[str] | None = None,
+    allow_exception: bool = True,
+    timeout_seconds: float = 8.0,
 ) -> dict[str, Any] | None:
     if provider is None:
         return None
@@ -192,6 +217,8 @@ async def decide_with_model(
         state=state,
         native_persona_id=native_persona_id,
         relationship=relationship,
+        memories=memories,
+        allow_exception=allow_exception,
     )
     try:
         response = await asyncio.wait_for(
@@ -205,4 +232,9 @@ async def decide_with_model(
         raw = str(getattr(response, "completion_text", "") or "")
     except Exception:  # noqa: BLE001
         return None
-    return parse_decision(raw, earliest=earliest, latest=latest)
+    return parse_decision(
+        raw,
+        earliest=earliest,
+        latest=latest,
+        allow_exception=allow_exception,
+    )

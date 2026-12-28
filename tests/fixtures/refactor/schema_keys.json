@@ -124,6 +124,7 @@
   "persona.sleep_bedtime_max",
   "persona.sleep_bedtime_min",
   "persona.sleep_decision_enabled",
+  "persona.sleep_exception_enabled",
   "persona.sleep_model_enabled",
   "persona.sleep_plan_hour",
   "proactive.allowed_platforms",

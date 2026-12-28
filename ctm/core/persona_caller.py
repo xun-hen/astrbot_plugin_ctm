@@ -241,9 +241,28 @@ class PersonaCaller:
             "reason": "按基础作息",
             "source": "rule",
             "confidence": 0.0,
+            "exception": False,
             "decided_at": clock,
             "persona_key": persona_key,
         }
+        memories: list[str] = []
+        memory_caller = getattr(self._plugin, "memory_caller", None)
+        if memory_caller is not None and session_id:
+            try:
+                rows = memory_caller.search_longterm_session(
+                    session_id,
+                    "睡眠 作息 熬夜 跨年 除夕 春节 旅行 生日 考试 约定 今晚 明天",
+                    limit=8,
+                )
+                memories = [
+                    f"[{row.get('kind', '')}] {str(row.get('content') or '')[:120]}"
+                    for row in rows
+                    if isinstance(row, dict) and row.get("content")
+                ]
+            except Exception:  # noqa: BLE001
+                memories = []
+        if memories:
+            plan["memories"] = memories[:8]
         if getattr(cfg, "sleep_model_enabled", True):
             provider = None
             resolve = getattr(self._plugin, "_resolve_provider", None)
@@ -264,6 +283,10 @@ class PersonaCaller:
                 persona_key=persona_key,
                 state=state,
                 native_persona_id=str(info.get("native_persona_id") or ""),
+                memories=memories,
+                allow_exception=bool(
+                    getattr(cfg, "sleep_exception_enabled", True)
+                ),
             )
             if isinstance(result, dict):
                 plan.update(
@@ -271,6 +294,7 @@ class PersonaCaller:
                     reason=result.get("reason") or "模型决定",
                     confidence=float(result.get("confidence") or 0.0),
                     source="model",
+                    exception=bool(result.get("exception")),
                 )
         if plan["source"] != "model" or not sleep_mod.valid_bedtime(plan["bedtime"]):
             rule_time, rule_reason = sleep_mod.rule_bedtime(clock, tz_name, base)

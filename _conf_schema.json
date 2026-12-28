@@ -1390,6 +1390,13 @@
         "type": "string",
         "default": "03:00",
         "collapsed": true
+      },
+      "sleep_exception_enabled": {
+        "description": "特殊日子允许打破就寝范围",
+        "type": "bool",
+        "default": true,
+        "hint": "仅当长期记忆有明确依据时，模型可设 exception=true 并走出正常范围；需在 reason 引用依据。",
+        "collapsed": true
       }
     }
   }

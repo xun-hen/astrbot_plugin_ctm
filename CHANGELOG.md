@@ -1,5 +1,18 @@
 # CHANGELOG
 
+## v0.9.2-preview.37（本地预览版，未发布）
+
+### 就寝时间支持长期记忆与特殊日例外
+
+- `PersonaCaller.get_sleep_plan` 决策前通过 `MemoryCaller.search_longterm_session` 读取最多 8 条相关长期记忆
+  （睡眠/作息/熬夜/跨年/除夕/春节/旅行/生日/考试/约定/今晚/明天），连同人格 L 层倾向、关系、日期一起交给模型。
+- 模型输出新增 `exception`：长期记忆/节日依据充分时可在正常 21:00–03:00 范围外选择合法 HH:MM，
+  但必须给出 reason；`persona.sleep_exception_enabled`（默认 true）可关闭例外。
+- 规则回退仍只有跨年夜/除夕 00:30、其余基础作息；无依据时模型不能随意设 exception。
+- 新增 `persona.sleep_exception_enabled` 配置与 schema；全量 441 tests OK（未新增合成测试文件）。
+
+---
+
 ## v0.9.2-preview.36（本地预览版，未发布）
 
 ### 就寝规则补齐除夕

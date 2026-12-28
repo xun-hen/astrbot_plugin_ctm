@@ -145,6 +145,7 @@
     "sleep_bedtime_max": "03:00",
     "sleep_bedtime_min": "21:00",
     "sleep_decision_enabled": true,
+    "sleep_exception_enabled": true,
     "sleep_model_enabled": true,
     "sleep_plan_hour": "20:00"
   },

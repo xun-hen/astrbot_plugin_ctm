@@ -423,6 +423,8 @@ class PersonaConfig:
     sleep_plan_hour: str = "20:00"
     sleep_bedtime_min: str = "21:00"
     sleep_bedtime_max: str = "03:00"
+    #: 特殊日子（长期记忆有依据）允许走出正常 bedtime 范围。
+    sleep_exception_enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -1124,6 +1126,7 @@ def _load_persona(raw: dict[str, Any]) -> PersonaConfig:
         sleep_plan_hour=_str(raw, "sleep_plan_hour", d.sleep_plan_hour) or d.sleep_plan_hour,
         sleep_bedtime_min=_str(raw, "sleep_bedtime_min", d.sleep_bedtime_min) or d.sleep_bedtime_min,
         sleep_bedtime_max=_str(raw, "sleep_bedtime_max", d.sleep_bedtime_max) or d.sleep_bedtime_max,
+        sleep_exception_enabled=_bool(raw, "sleep_exception_enabled", d.sleep_exception_enabled),
     )
 
 
