@@ -367,11 +367,22 @@ class PageApi:
             return error_response(f"character read failed: {exc}", status_code=500)
         for row in rows:
             updated_at = float(row.get("updated_at") or 0.0)
+            persona_key = str(row.get("persona_key") or "default")
+            mood = float(row.get("mood") or 0.0)
+            try:
+                detail = plugin.store.load_character(persona_key) or {}
+                extra = detail.get("extra") if isinstance(detail.get("extra"), dict) else {}
+                health = max(0.0, min(1.0, float(extra.get("_health", 1.0))))
+            except Exception:  # noqa: BLE001
+                health = 1.0
             items.append(
                 {
-                    "persona_key": str(row.get("persona_key") or "default"),
+                    "persona_key": persona_key,
                     "energy": round(float(row.get("energy") or 0.0), 3),
-                    "mood": round(float(row.get("mood") or 0.0), 3),
+                    "mood": round(mood, 3),
+                    "mood_state": character_mod.mood_state_of(mood),
+                    "health": round(health, 3),
+                    "health_state": character_mod.health_state_of(health),
                     "time_context": character_mod.time_context(
                         now, updated_at, cfg
                     ),

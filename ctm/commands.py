@@ -474,7 +474,9 @@ class CtmCommands:
             [
                 f"角色状态：persona={persona_key}",
                 f"精力 {state.energy:.2f}（{character_mod.energy_level(state.energy)}）"
-                f"  心情 {state.mood:.2f}（{character_mod.mood_level(state.mood)}）",
+                f"  心情 {state.mood:.2f}（{character_mod.MOOD_STATE_CN.get(state.mood_state, state.mood_state)}）"
+                f"  健康 {state.health:.2f}（{character_mod.HEALTH_STATE_CN.get(state.health_state, state.health_state)}）",
+                f"情绪滑块：一次只变一个方向（当前 {character_mod.MOOD_STATE_CN.get(state.mood_state, state.mood_state)}）",
                 f"时段：{context}",
                 f"最近演进：{reasons}",
                 f"注入：{'开' if cfg.inject else '关'}"

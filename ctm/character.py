@@ -41,9 +41,84 @@ def clamp01(value: float) -> float:
     return max(0.0, min(1.0, float(value)))
 
 
+#: 情绪只有一个滑块：每轮最多移动一小步，当前状态由落点决定，不允许同时叠加多种情绪。
+MOOD_MAX_DELTA_PER_TURN = 0.08
+MOOD_STATE_CN = {
+    "sad": "难过",
+    "low": "低落",
+    "calm": "平静",
+    "relaxed": "轻松",
+    "happy": "开心",
+    "excited": "兴奋",
+}
+HEALTH_STATE_CN = {
+    "healthy": "健康",
+    "tired": "略疲惫",
+    "uncomfortable": "不适",
+    "sick": "生病",
+    "weak": "虚弱",
+}
+
+
+def mood_state_of(value: float) -> str:
+    """连续滑块 -> 当前唯一情绪标签（阈值按 0..1）。"""
+    v = clamp01(value)
+    if v < 0.20:
+        return "sad"
+    if v < 0.40:
+        return "low"
+    if v < 0.60:
+        return "calm"
+    if v < 0.80:
+        return "relaxed"
+    if v < 0.95:
+        return "happy"
+    return "excited"
+
+
+def health_state_of(value: float) -> str:
+    """健康滑块 -> 状况标签；健康与心情分开。"""
+    v = clamp01(value)
+    if v >= 0.85:
+        return "healthy"
+    if v >= 0.65:
+        return "tired"
+    if v >= 0.45:
+        return "uncomfortable"
+    if v >= 0.25:
+        return "sick"
+    return "weak"
+
+
+#: 轻症/不适/恢复关键词：只影响 health，不把“身体不舒服”误记成“心情差”。
+_HEALTH_SEVERE = (
+    "发烧", "高烧", "住院", "受伤", "流血", "重感冒", "痛经", "例假疼", "疼得厉害",
+)
+_HEALTH_MILD = (
+    "头疼", "头痛", "嗓子疼", "咳嗽", "肚子疼", "胃疼", "不舒服", "失眠", "没睡好", "感冒",
+)
+_HEALTH_RECOVER = ("好多了", "好点了", "退烧", "不疼了", "康复", "痊愈", "睡好了")
+
+
+def _health_delta_from_text(text: str) -> tuple[float, str]:
+    raw = str(text or "")
+    if any(word in raw for word in _HEALTH_SEVERE):
+        return -0.25, "身体抱恙"
+    if any(word in raw for word in _HEALTH_MILD):
+        return -0.08, "身体不适"
+    if any(word in raw for word in _HEALTH_RECOVER):
+        return 0.06, "恢复中"
+    return 0.0, ""
+
+
 @dataclass(frozen=True)
 class CharacterState:
-    """一个 persona 的角色状态快照（不可变）。"""
+    """一个 persona 的角色状态快照（不可变）。
+
+    `mood` 是唯一的情绪滑块（0..1），`mood_state` 是由滑块落点派生的“当前这一种”情绪；
+    每轮只允许情绪滑块移动一小步（滑动变阻器），不同时叠加多种情绪。
+    `health` 是独立于情绪的健康状况（受伤/生病/不适 ≠ 心情差）。
+    """
 
     persona_key: str
     energy: float = DEFAULT_ENERGY
@@ -51,13 +126,19 @@ class CharacterState:
     updated_at: float = 0.0
     reasons: tuple[str, ...] = ()
     extra: dict[str, float] = field(default_factory=dict)
+    mood_state: str = "calm"
+    health: float = 1.0
+    health_state: str = "healthy"
 
     def to_dict(self) -> dict[str, Any]:
-        """导出为可 JSON 序列化的字典（不含派生字段）。"""
+        """导出为可 JSON 序列化的字典（含派生情绪/健康状态）。"""
         return {
             "persona_key": self.persona_key,
             "energy": round(self.energy, 4),
             "mood": round(self.mood, 4),
+            "mood_state": self.mood_state,
+            "health": round(self.health, 4),
+            "health_state": self.health_state,
             "updated_at": self.updated_at,
             "reasons": list(self.reasons),
             "extra": dict(self.extra),
@@ -68,12 +149,16 @@ def initial(
     persona_key: str, now: float, cfg: CharacterConfig
 ) -> CharacterState:
     """新建一个 persona 的初始状态。"""
+    mood = clamp01(cfg.mood_baseline)
     return CharacterState(
         persona_key=persona_key,
         energy=DEFAULT_ENERGY,
-        mood=clamp01(cfg.mood_baseline),
+        mood=mood,
         updated_at=float(now),
         reasons=("初始化",),
+        mood_state=mood_state_of(mood),
+        health=1.0,
+        health_state="healthy",
     )
 
 
@@ -214,10 +299,14 @@ def advance(
         reasons.append(f"睡眠恢复 +{energy_delta_text(cfg.energy_sleep_recover_per_hour * sleep_hours)}")
     elif awake_hours >= 0.5:
         reasons.append(f"清醒衰减 -{energy_delta_text(cfg.energy_decay_per_hour * awake_hours)}")
+    health = clamp01(state.health + 0.04 * sleep_hours + 0.003 * total_hours)
     return replace(
         state,
         energy=clamp01(energy),
         mood=clamp01(mood),
+        mood_state=mood_state_of(mood),
+        health=health,
+        health_state=health_state_of(health),
         updated_at=now,
         reasons=tuple(reasons[-REASON_LIMIT:]),
     )
@@ -255,14 +344,22 @@ def apply_turn(
         score = float(getattr(signal, "emotion_score", 0.0) or 0.0)
     except (TypeError, ValueError):
         score = 0.0
+    mood_delta = 0.0
     if score < 0:
-        mood -= NEGATIVE_MOOD_PENALTY * abs(score)
+        mood_delta = -NEGATIVE_MOOD_PENALTY * abs(score)
         reasons.append("负面情绪")
     elif score > 0:
-        mood += POSITIVE_MOOD_BONUS * score
+        mood_delta = POSITIVE_MOOD_BONUS * score
         reasons.append("正向情绪")
+    # 情绪只有一个滑块：每轮只向一个方向移动一小步，不能同轮叠加多种情绪。
+    mood += max(-MOOD_MAX_DELTA_PER_TURN, min(MOOD_MAX_DELTA_PER_TURN, mood_delta))
 
     text = str(getattr(signal, "text", "") or "")
+    health = clamp01(float(state.health))
+    health_delta, health_reason = _health_delta_from_text(text)
+    if health_delta:
+        health = clamp01(health + health_delta)
+        reasons.append(health_reason)
     if len(text) >= LONG_MESSAGE_CHARS:
         energy -= LONG_MESSAGE_ENERGY_PENALTY
         reasons.append("长消息")
@@ -271,6 +368,9 @@ def apply_turn(
         state,
         energy=clamp01(energy),
         mood=clamp01(mood),
+        mood_state=mood_state_of(mood),
+        health=health,
+        health_state=health_state_of(health),
         updated_at=now,
         reasons=tuple(reasons[-REASON_LIMIT:]),
     )
@@ -344,9 +444,11 @@ def format_segment(
         cfg,
         tz=tz,
     )
+    mood_cn = MOOD_STATE_CN.get(state.mood_state, mood_level(state.mood))
+    health_cn = HEALTH_STATE_CN.get(state.health_state, "健康")
     text = (
         f"角色此刻：精力{energy_level(state.energy)}（{state.energy:.2f}），"
-        f"心情{mood_level(state.mood)}；现在是{context}。"
+        f"心情{mood_cn}（{state.mood:.2f}），健康{health_cn}；现在是{context}。"
     )
     limit = max(10, int(cfg.max_inject_chars))
     if len(text) > limit:

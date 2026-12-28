@@ -1926,27 +1926,34 @@ class CtmPlugin(Star):
             for key, value in extra_raw.items():
                 if isinstance(value, (int, float)):
                     extra[str(key)] = float(value)
+        mood = float(row.get("mood", 0.55))
+        health = max(0.0, min(1.0, float(extra.get("_health", 1.0))))
         return character_mod.CharacterState(
             persona_key=persona_key,
             energy=float(row.get("energy", character_mod.DEFAULT_ENERGY)),
-            mood=float(row.get("mood", 0.55)),
+            mood=mood,
             updated_at=float(row.get("updated_at") or 0.0),
             reasons=tuple(
                 str(item) for item in (row.get("reasons") or []) if str(item)
             ),
             extra=extra,
+            mood_state=character_mod.mood_state_of(mood),
+            health=health,
+            health_state=character_mod.health_state_of(health),
         )
 
     def _save_character_state(self, state: character_mod.CharacterState) -> None:
         """写回角色状态；失败只记日志（下一轮会重算）。"""
         try:
+            extra = dict(state.extra)
+            extra["_health"] = float(state.health)
             self.store.save_character(
                 state.persona_key,
                 energy=state.energy,
                 mood=state.mood,
                 updated_at=state.updated_at,
                 reasons=state.reasons,
-                extra=state.extra,
+                extra=extra,
             )
         except Exception as exc:  # noqa: BLE001
             log_event(LogCode.STORE_ERROR, error=f"character_save:{exc}")
