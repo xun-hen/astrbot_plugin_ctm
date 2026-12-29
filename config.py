@@ -384,9 +384,9 @@ class EvlConfig:
 
 @dataclass(frozen=True)
 class PersonaConfig:
-    """人格动态状态层（默认关闭，保持 preview.31 行为不变）。"""
+    """人格动态状态层（默认开启；可在面板关闭）。"""
 
-    enabled: bool = False
+    enabled: bool = True
     persona_key_default: str = "default"
     inject_max_tokens: int = 120
     seed_prompt: str = "你正在通过对话逐渐形成自己的表达方式。目前还没有固定风格，请自然地回应用户。"

@@ -1174,8 +1174,8 @@
       "enabled": {
         "description": "启用人格状态层",
         "type": "bool",
-        "default": false,
-        "hint": "默认关；关闭时行为与 preview.31 一致。"
+        "default": true,
+        "hint": "默认开启；关闭后仅保留基础角色状态，不注入人格增量、不做人格演化/就寝决策。"
       },
       "persona_key_default": {
         "description": "默认人格键",

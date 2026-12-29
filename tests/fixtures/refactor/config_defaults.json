@@ -128,7 +128,7 @@
     "drift_alert_enabled": true,
     "drift_alert_interval_days": 7,
     "drift_alert_threshold": 1.2,
-    "enabled": false,
+    "enabled": true,
     "inducement_detection": true,
     "inject_max_tokens": 120,
     "native_anchor_hint": {},

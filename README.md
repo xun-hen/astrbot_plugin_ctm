@@ -8,8 +8,8 @@
 
 > **版本**
 > - 市场正式版：`v0.9.1`（`main` 分支）
-> - 当前预览构建：`v0.9.2-preview.39`（人格状态层 L/M/S，`persona.enabled` 默认 `false`）
-> - `preview.39` 是本地预览构建（未推送 GitHub、未发布市场；当前 `preview` 分支为 v0.9.2-preview.38）。
+> - 当前预览构建：`v0.9.2-preview.39`（人格状态层 L/M/S，`persona.enabled` 默认 `true`）
+> - `preview.39` 已发布到 GitHub `preview` 分支，未发布市场。
 
 ## 它做什么
 
@@ -50,7 +50,7 @@
 | 人格路由 | 意图驱动 comfort / playful / serious / daily；最小驻留 2 轮；支持影子模式 |
 | 表达编排（M3） | 人格模式 + 角色状态 → 表达意图（分段 / 软化 / 表情意图），经 `ctm_expression` 与回调暴露 |
 | 表达变异 EVL | 聊天化标点、时间/数量模糊、低概率语气词、受控不完美（默认关）；2–3 条短消息、约 40 字/条、段间 600ms，可 `/ctm expression off` 关闭 |
-| 人格状态层（`persona`，preview.39） | L/M/S 动态状态；L 只允许白名单特质并受锚点/速率约束；规则信号抽取 + 异步 LLM 抽取（按间隔/强反馈后台执行，失败回退规则）；M/S 来源分流与独立衰减；`persona.enabled` 默认关闭 |
+| 人格状态层（`persona`，preview.39） | L/M/S 动态状态；L 只允许白名单特质并受锚点/速率约束；规则信号抽取 + 异步 LLM 抽取（按间隔/强反馈后台执行，失败回退规则）；M/S 来源分流与独立衰减；`persona.enabled` 默认开启 |
 | 夜间就寝决策（preview.39） | 默认 20:00 后由人格/日期/模型决定今晚 bedtime；会带入相关长期记忆（考试、旅行、生日、约定等）与人格倾向；跨年夜/除夕规则回退 00:30；特殊日子模型可设 `exception=true` 走出 21:00–03:00 正常范围（需 reason 依据）；store 按夜缓存；失败回退规则/基础作息；`character` 时段与精力计算使用当夜 bedtime；`/ctm sleep [status|decide]` |
 | 主动场景接线 | `persona` 开启时 proactive 发送前走 `render_scene` 并交给润色（无润色模型时回退模板）；`last_proactive_sent` 标记让首条回复识别为 `proactive_followup`，归档不入 `relation_nudge` |
 | 策略可视化（M4） | `GET /strategies`、`GET /relation`、`GET /character`、`GET /character/history`；页面纯 SVG 图表（无第三方依赖） |
@@ -59,7 +59,7 @@
 | 拓展注册（M5） | 宿主可注册主动候选来源与表达微调器；异常隔离；见 [docs/EXTENDING.md](docs/EXTENDING.md) |
 | 平台能力（M6） | 运行期探测文本/图片/文件/引用与媒体窗口；`GET /capabilities`；见 [docs/PLATFORMS.md](docs/PLATFORMS.md) |
 | 可管理 / 自检 | `/ctm` 命令 + `memory_search / memory_save / memory_forget` 工具；`/ctm doctor` 检查白名单/绑定/入口/DB/聚合/版本/功能闭环等 |
-| 可回退 | `basic.enabled=false` 完全停用；各子模块可单独关闭；`persona.enabled=false` 与 preview.31 行为一致 |
+| 可回退 | `basic.enabled=false` 完全停用；各子模块可单独关闭；`persona.enabled=false` 可完全退回基础角色状态 |
 
 ## 安装 / 升级
 
@@ -117,7 +117,7 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 | `intent.persona_router` / `min_residence_turns` | `true` / `2` | 人格路由与驻留 |
 | `intent.persona_shadow` | `false` | 只记录建议不切换 |
 | `intent.relation_nudge` | `true` | 意图关系微调 |
-| `persona.enabled` | `false` | 人格状态层（preview.39 新增，默认关） |
+| `persona.enabled` | `true` | 人格状态层（preview.39 默认开启；关闭后仅保留基础角色状态） |
 | `persona.sleep_decision_enabled` | `true` | 夜间就寝决策（需 persona.enabled=true） |
 | `persona.sleep_model_enabled` | `true` | 就寝决策可访问模型（带入长期记忆与人格状态）；超时/失败回退规则 |
 | `persona.sleep_exception_enabled` | `true` | 特定日子（长期记忆有依据）允许走出 21:00–03:00 范围 |

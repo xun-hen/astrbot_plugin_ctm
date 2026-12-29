@@ -1,4 +1,4 @@
-# CHANGELOG
+﻿# CHANGELOG
 
 ## v0.9.2-preview.39（本地预览版，未发布）
 
@@ -10,7 +10,7 @@
   - 精力 < 0.30 时“精力透支”，按 `persona_key:日期` 做确定性概率判定，可能“着凉生病”（health -0.15，同一日期只判一次，`extra._sick_day` 防重复）；
   - 健康状态仍由 health 阈值派生：健康/略疲惫/不适/生病/虚弱。
 - `/ctm character`、`/api/character`、「角色此刻」显示的是角色健康；用户症状仍会由角色共情回应，但不写入角色健康。
-- 不改 schema；全量 441 tests OK。
+- `persona.enabled` 默认改为 `true`（仍可在面板关闭；关闭后不做人格注入/演化/就寝决策）。- 不改 schema；全量 441 tests OK。
 
 ---
 
