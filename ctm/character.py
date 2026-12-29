@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 import time
 from dataclasses import dataclass, field, replace
@@ -90,25 +91,9 @@ def health_state_of(value: float) -> str:
     return "weak"
 
 
-#: 轻症/不适/恢复关键词：只影响 health，不把“身体不舒服”误记成“心情差”。
-_HEALTH_SEVERE = (
-    "发烧", "高烧", "住院", "受伤", "流血", "重感冒", "痛经", "例假疼", "疼得厉害",
-)
-_HEALTH_MILD = (
-    "头疼", "头痛", "嗓子疼", "咳嗽", "肚子疼", "胃疼", "不舒服", "失眠", "没睡好", "感冒",
-)
-_HEALTH_RECOVER = ("好多了", "好点了", "退烧", "不疼了", "康复", "痊愈", "睡好了")
-
-
-def _health_delta_from_text(text: str) -> tuple[float, str]:
-    raw = str(text or "")
-    if any(word in raw for word in _HEALTH_SEVERE):
-        return -0.25, "身体抱恙"
-    if any(word in raw for word in _HEALTH_MILD):
-        return -0.08, "身体不适"
-    if any(word in raw for word in _HEALTH_RECOVER):
-        return 0.06, "恢复中"
-    return 0.0, ""
+#: 角色健康只由角色自己的睡眠/精力/角色事件演进，不用用户消息里的症状关键词。
+#: 长期精力透支会降低免疫力，并按 persona+日期做一次确定性的“可能生病”判定；
+#: 判定结果只取决于角色状态，测试可用固定 persona_key/时间复现。
 
 
 @dataclass(frozen=True)
@@ -299,7 +284,15 @@ def advance(
         reasons.append(f"睡眠恢复 +{energy_delta_text(cfg.energy_sleep_recover_per_hour * sleep_hours)}")
     elif awake_hours >= 0.5:
         reasons.append(f"清醒衰减 -{energy_delta_text(cfg.energy_decay_per_hour * awake_hours)}")
-    health = clamp01(state.health + 0.04 * sleep_hours + 0.003 * total_hours)
+    # 角色自己的健康：睡眠恢复、睡眠不足/精力透支消耗；与用户消息内容无关。
+    health = float(state.health)
+    if sleep_hours >= 3.0:
+        health += min(0.08, (sleep_hours - 3.0) * 0.02)
+    if total_hours >= 3.0 and sleep_hours < 4.0:
+        health -= (4.0 - sleep_hours) * 0.01
+    if energy < 0.25 and awake_hours >= 0.5:
+        health -= min(0.03, awake_hours * 0.005)
+    health = clamp01(health)
     return replace(
         state,
         energy=clamp01(energy),
@@ -355,14 +348,24 @@ def apply_turn(
     mood += max(-MOOD_MAX_DELTA_PER_TURN, min(MOOD_MAX_DELTA_PER_TURN, mood_delta))
 
     text = str(getattr(signal, "text", "") or "")
-    health = clamp01(float(state.health))
-    health_delta, health_reason = _health_delta_from_text(text)
-    if health_delta:
-        health = clamp01(health + health_delta)
-        reasons.append(health_reason)
     if len(text) >= LONG_MESSAGE_CHARS:
         energy -= LONG_MESSAGE_ENERGY_PENALTY
         reasons.append("长消息")
+
+    # 角色自己的健康：精力长期透支 -> 免疫力下降，按 persona+日期确定性“可能生病”。
+    health = clamp01(float(state.health))
+    extra = dict(state.extra)
+    if energy < 0.30:
+        health = clamp01(health - 0.005)
+        reasons.append("精力透支")
+        day = int(now // 86400)
+        if extra.get("_sick_day") != float(day):
+            seed = hashlib.sha1(f"{state.persona_key}:{day}".encode("utf-8")).hexdigest()
+            chance = 0.12 if energy < 0.20 else 0.06
+            if int(seed[:4], 16) / 65535.0 < chance:
+                health = clamp01(health - 0.15)
+                reasons.append("着凉生病")
+            extra["_sick_day"] = float(day)
 
     return replace(
         state,
@@ -373,6 +376,7 @@ def apply_turn(
         health_state=health_state_of(health),
         updated_at=now,
         reasons=tuple(reasons[-REASON_LIMIT:]),
+        extra=extra,
     )
 
 
