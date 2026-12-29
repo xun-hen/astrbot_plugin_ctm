@@ -1,4 +1,4 @@
-# 与你的记忆相伴（Cognitive Turn Manager）
+﻿# 与你的记忆相伴（Cognitive Turn Manager）
 
 **会记住、接得住、像个人的 AstrBot 对话认知与表达层。**
 
@@ -8,8 +8,8 @@
 
 > **版本**
 > - 市场正式版：`v0.9.1`（`main` 分支）
-> - 当前预览构建：`v0.9.2-preview.39`（人格状态层 L/M/S，`persona.enabled` 默认 `true`）
-> - `preview.39` 已发布到 GitHub `preview` 分支，未发布市场。
+> - 当前预览构建：`v0.9.2-preview.40`（人格状态层 L/M/S，`persona.enabled` 默认 `true`）
+> - `preview.40` 已发布到 GitHub `preview` 分支，未发布市场。
 
 ## 它做什么
 
@@ -50,8 +50,8 @@
 | 人格路由 | 意图驱动 comfort / playful / serious / daily；最小驻留 2 轮；支持影子模式 |
 | 表达编排（M3） | 人格模式 + 角色状态 → 表达意图（分段 / 软化 / 表情意图），经 `ctm_expression` 与回调暴露 |
 | 表达变异 EVL | 聊天化标点、时间/数量模糊、低概率语气词、受控不完美（默认关）；2–3 条短消息、约 40 字/条、段间 600ms，可 `/ctm expression off` 关闭 |
-| 人格状态层（`persona`，preview.39） | L/M/S 动态状态；L 只允许白名单特质并受锚点/速率约束；规则信号抽取 + 异步 LLM 抽取（按间隔/强反馈后台执行，失败回退规则）；M/S 来源分流与独立衰减；`persona.enabled` 默认开启 |
-| 夜间就寝决策（preview.39） | 默认 20:00 后由人格/日期/模型决定今晚 bedtime；会带入相关长期记忆（考试、旅行、生日、约定等）与人格倾向；跨年夜/除夕规则回退 00:30；特殊日子模型可设 `exception=true` 走出 21:00–03:00 正常范围（需 reason 依据）；store 按夜缓存；失败回退规则/基础作息；`character` 时段与精力计算使用当夜 bedtime；`/ctm sleep [status|decide]` |
+| 人格状态层（`persona`，preview.40） | L/M/S 动态状态；L 只允许白名单特质并受锚点/速率约束；规则信号抽取 + 异步 LLM 抽取（按间隔/强反馈后台执行，失败回退规则）；M/S 来源分流与独立衰减；`persona.enabled` 默认开启 |
+| 夜间就寝决策（preview.40） | 默认 20:00 后由人格/日期/模型决定今晚 bedtime；会带入相关长期记忆（考试、旅行、生日、约定等）与人格倾向；跨年夜/除夕规则回退 00:30；特殊日子模型可设 `exception=true` 走出 21:00–03:00 正常范围（需 reason 依据）；store 按夜缓存；失败回退规则/基础作息；`character` 时段与精力计算使用当夜 bedtime；`/ctm sleep [status|decide]` |
 | 主动场景接线 | `persona` 开启时 proactive 发送前走 `render_scene` 并交给润色（无润色模型时回退模板）；`last_proactive_sent` 标记让首条回复识别为 `proactive_followup`，归档不入 `relation_nudge` |
 | 策略可视化（M4） | `GET /strategies`、`GET /relation`、`GET /character`、`GET /character/history`；页面纯 SVG 图表（无第三方依赖） |
 | 登录页 / 同行小屋 | `pages/login/`：暗色登录页 + 新手教程 + 本地账户（用户名+密码，无邮箱，服务端 session）；后台含概览/长期记忆/话题/决策/角色状态/主动关怀/策略/健康 |
@@ -69,7 +69,7 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 
 - **正式版 `v0.9.1`**：面板 → 插件 → 从链接安装，粘贴完整链接
   `https://github.com/xun-hen/astrbot_plugin_ctm`（默认 `main` 分支）。
-- **预览版 `v0.9.2-preview.39`**：面板 → 插件 → 从链接安装，粘贴完整链接
+- **预览版 `v0.9.2-preview.40`**：面板 → 插件 → 从链接安装，粘贴完整链接
   `https://github.com/xun-hen/astrbot_plugin_ctm/tree/preview`。它是预览构建，不是市场正式版；
   已装正式版的用户不会收到市场自动升级提示，需手动安装预览版。
   不要用面板的 `POST /api/v1/plugins/{id}/update` 拉默认分支，否则会回到 `main`（正式版）。
@@ -117,7 +117,7 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 | `intent.persona_router` / `min_residence_turns` | `true` / `2` | 人格路由与驻留 |
 | `intent.persona_shadow` | `false` | 只记录建议不切换 |
 | `intent.relation_nudge` | `true` | 意图关系微调 |
-| `persona.enabled` | `true` | 人格状态层（preview.39 默认开启；关闭后仅保留基础角色状态） |
+| `persona.enabled` | `true` | 人格状态层（preview.40 默认开启；关闭后仅保留基础角色状态） |
 | `persona.sleep_decision_enabled` | `true` | 夜间就寝决策（需 persona.enabled=true） |
 | `persona.sleep_model_enabled` | `true` | 就寝决策可访问模型（带入长期记忆与人格状态）；超时/失败回退规则 |
 | `persona.sleep_exception_enabled` | `true` | 特定日子（长期记忆有依据）允许走出 21:00–03:00 范围 |
@@ -192,7 +192,7 @@ ctm/
   evl/                  Fuzzer / Fragmenter / Filler / Imperfection / Typing
   memory/               记忆模块（recall / write / agentic / logs / shared types）
   core/memory_caller.py、core/persona_caller.py   core 唯一调用入口
-  persona/              L/M/S 状态、抽取、演化、渲染、存储、日志（preview.39）
+  persona/              L/M/S 状态、抽取、演化、渲染、存储、日志（preview.40）
   longterm/             长期记忆（config/store/retriever/extractor/manager）
   capabilities.py / registry.py / strategies.py / auth.py / runtime.py 等
 ```

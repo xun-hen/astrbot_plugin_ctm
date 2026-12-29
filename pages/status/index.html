@@ -1,10 +1,10 @@
-<!doctype html>
+﻿<!doctype html>
 <html lang="zh-CN" data-theme="light">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>同行空间</title>
-    <link rel="stylesheet" href="./style.css" />
+    <link rel="stylesheet" href="./style.css?v=40" />
   </head>
   <body>
     <header class="bar">
@@ -42,6 +42,11 @@
     <section class="panel">
       <h2>运行配置 <span class="muted">只读；修改请到插件配置</span></h2>
       <dl class="config" id="config"></dl>
+    </section>
+
+    <section class="panel">
+      <h2>角色状态 <span class="muted">M1：精力 / 心情滑块 / 健康</span></h2>
+      <dl class="config" id="character"></dl>
     </section>
 
     <section class="panel">
@@ -111,6 +116,6 @@
       自检与 <code>/ctm doctor</code> 共用同一份判定。长期记忆支持标过期/删除（仅管理员）。自动刷新每 5 秒一次。
     </footer>
 
-    <script type="module" src="./app.js"></script>
+    <script type="module" src="./app.js?v=40"></script>
   </body>
 </html>

@@ -26,6 +26,7 @@ const el = {
   topics: $("c-topics"),
   sessions: $("c-sessions"),
   config: $("config"),
+  character: $("character"),
   activeRows: $("active-rows"),
   activeEmpty: $("active-empty"),
   activeCount: $("active-count"),
@@ -348,6 +349,28 @@ async function writeAction(name, body, okText) {
   }
 }
 
+function renderCharacter(data) {
+  const moodCn = { sad: "难过", low: "低落", calm: "平静", relaxed: "轻松", happy: "开心", excited: "兴奋" };
+  const healthCn = { healthy: "健康", tired: "略疲惫", uncomfortable: "不适", sick: "生病", weak: "虚弱" };
+  const items = data.items || [];
+  if (!items.length) {
+    fillDefinitionList(el.character, [["状态", data.enabled === false ? "角色状态层未启用" : "还没有角色状态，聊几句后开始生长"]]);
+    return;
+  }
+  const entries = [];
+  for (const item of items) {
+    const moodLabel = moodCn[item.mood_state] || item.mood_state || "";
+    const healthLabel = healthCn[item.health_state] || item.health_state || "";
+    entries.push(["persona", String(item.persona_key || "default")]);
+    entries.push(["精力", `${Number(item.energy || 0).toFixed(2)}`]);
+    entries.push(["心情", `${Number(item.mood || 0).toFixed(2)}（${moodLabel}）`]);
+    entries.push(["健康", `${Number(item.health ?? 1).toFixed(2)}（${healthLabel}）`]);
+    entries.push(["时段", String(item.time_context || "–")]);
+    entries.push(["最近演进", (item.reasons || []).join("；") || "（无）"]);
+  }
+  fillDefinitionList(el.character, entries);
+}
+
 function renderHealth(data) {
   const db = data.db || {};
   const lt = data.longterm || {};
@@ -380,7 +403,7 @@ async function loadAll() {
     return;
   }
   try {
-    const [overview, turns, topics, memories, health, strategies, relation] =
+    const [overview, turns, topics, memories, health, strategies, relation, character] =
       await Promise.all([
         apiGet("overview"),
         apiGet("turns", { limit: LIMIT }),
@@ -389,8 +412,10 @@ async function loadAll() {
         apiGet("health"),
         apiGet("strategies"),
         apiGet("relation", { limit: 60 }),
+        apiGet("character").catch(() => ({ enabled: false, items: [] })),
       ]);
     renderOverview(overview);
+    renderCharacter(character);
     renderTurns(turns.items || []);
     renderTopics(topics.items || []);
     renderMemories(memories);

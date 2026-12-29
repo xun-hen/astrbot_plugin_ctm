@@ -1337,9 +1337,12 @@
       );
       card.appendChild(head);
 
+      const moodCn = { sad: "难过", low: "低落", calm: "平静", relaxed: "轻松", happy: "开心", excited: "兴奋" };
+      const healthCn = { healthy: "健康", tired: "略疲惫", uncomfortable: "不适", sick: "生病", weak: "虚弱" };
       for (const [label, value, className] of [
         ["精力", Number(item.energy), "energy"],
         ["心情", Number(item.mood), "mood"],
+        ["健康", Number(item.health ?? 1), "health"],
       ]) {
         const meter = node("div", `meter ${className}`);
         const row = node("div", "meter-row");
@@ -1351,6 +1354,13 @@
         meter.append(row, bar);
         card.appendChild(meter);
       }
+
+      const stateRow = node("div", "character-reasons");
+      stateRow.append(
+        node("span", "reason-chip", `情绪：${moodCn[item.mood_state] || item.mood_state || "平静"}`),
+        node("span", "reason-chip", `健康：${healthCn[item.health_state] || item.health_state || "健康"}`),
+      );
+      card.appendChild(stateRow);
 
       if ((item.reasons || []).length) {
         const reasons = node("div", "character-reasons");

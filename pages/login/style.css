@@ -1768,6 +1768,10 @@ html[data-view="console"] #console {
   background: linear-gradient(90deg, #b7a5ff, #7de8d6);
 }
 
+.meter.health .meter-bar i {
+  background: linear-gradient(90deg, #7de8d6, #9fe870);
+}
+
 .character-reasons {
   display: flex;
   flex-wrap: wrap;
