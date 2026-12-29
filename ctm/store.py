@@ -482,6 +482,73 @@ class Store:
             conn.commit()
             return int(cursor.lastrowid)
 
+    def migrate_memory_session(
+        self, source_session_id: str, target_session_id: str
+    ) -> int:
+        """把旧会话的短期记忆复制到共享目标 session（按 type+content+turn 去重，幂等）。"""
+        source = str(source_session_id or "")
+        target = str(target_session_id or "")
+        if not source or not target or source == target:
+            return 0
+        self.ensure_session(target)
+        inserted = 0
+        with self._lock:
+            conn = self._require()
+            rows = conn.execute(
+                "SELECT * FROM memories WHERE session_id = ?", (source,)
+            ).fetchall()
+            for row in rows:
+                exists = conn.execute(
+                    "SELECT 1 FROM memories WHERE session_id = ? AND type = ? "
+                    "AND content = ? AND COALESCE(source_turn_id, '') = "
+                    "COALESCE(?, '') LIMIT 1",
+                    (
+                        target,
+                        row["type"],
+                        row["content"],
+                        row["source_turn_id"],
+                    ),
+                ).fetchone()
+                if exists is not None:
+                    continue
+                conn.execute(
+                    """
+                    INSERT INTO memories(
+                      session_id, type, content, keywords, emotional_salience,
+                      importance, confidence, created_at, last_recalled_at,
+                      recall_count, corrected_count, source_turn_id
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        target,
+                        row["type"],
+                        row["content"],
+                        row["keywords"],
+                        row["emotional_salience"],
+                        row["importance"],
+                        row["confidence"],
+                        row["created_at"],
+                        row["last_recalled_at"],
+                        row["recall_count"],
+                        row["corrected_count"],
+                        row["source_turn_id"],
+                    ),
+                )
+                inserted += 1
+            if inserted:
+                conn.commit()
+        return inserted
+
+    def recent_sessions(self, limit: int = 30) -> list[dict[str, Any]]:
+        """最近活跃会话（供 /ctm sessions 查看会话 ID；只读）。"""
+        with self._lock:
+            rows = self._require().execute(
+                "SELECT session_id, user_id, updated_at FROM sessions "
+                "ORDER BY updated_at DESC LIMIT ?",
+                (max(1, min(int(limit), 200)),),
+            ).fetchall()
+        return [self._row_to_dict(row) for row in rows]
+
     def fetch_memories(
         self,
         session_id: str,

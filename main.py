@@ -467,6 +467,22 @@ class CtmPlugin(Star):
             except Exception as exc:  # noqa: BLE001
                 logger.warning(f"[{PLUGIN_NAME}] 长期记忆初始化失败：{exc}")
                 self.lt = None
+        try:
+            from .ctm.shared.session_migration import migrate_shared_sessions
+
+            shared_stats = await asyncio.to_thread(
+                migrate_shared_sessions,
+                self.store,
+                self.lt,
+                self.cfg.memory.shared_sessions,
+            )
+            if shared_stats.get("short") or shared_stats.get("long"):
+                logger.info(
+                    f"[{PLUGIN_NAME}] 共享记忆迁移：短期 {shared_stats.get('short', 0)} 条，"
+                    f"长期 {shared_stats.get('long', 0)} 条"
+                )
+        except Exception as exc:  # noqa: BLE001 - 迁移失败不能拖垮启动
+            logger.warning(f"[{PLUGIN_NAME}] 共享记忆迁移失败：{exc}")
         self._started = True
         if self.cfg.proactive.enabled:
             self._start_proactive()

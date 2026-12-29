@@ -1,5 +1,23 @@
 # CHANGELOG
 
+## v0.9.2-preview.42（本地预览版，未发布）
+
+### 共享记忆：设置页配置 + 旧数据迁移
+
+- 设置页（`_conf_schema.json` memory 组）新增可直接添加的 `shared_session_ids` 列表和
+  `shared_session_alias`（默认 `me`）；无需手改 JSON 配置文件。高级项 `shared_sessions`
+  仍支持多组 alias；`/ctm sessions` 列最近会话 ID。
+- 启动时幂等迁移旧数据：`ctm/shared/session_migration.py`
+  - 短期记忆：旧成员 session 的 `memories` 复制到 `shared:<alias>`（按 type+content+turn 去重）
+  - 长期记忆：旧 `user:<platform>:<sender>`（群会话为 `group:`）复制到 `user:shared:<alias>`
+    （按目标 scope 的 dedupe_hash 去重）
+  - 旧行保留，不删除；重复启动不会重复写入；配置列表与 JSON 高级项可合并。
+- `main.initialize` 在长期记忆初始化后执行迁移，失败仅告警不拖垮启动。
+- 原短期 `memories` 读取/归档写入、长期记忆所有入口均使用共享映射（preview.41 已接）。
+- 全量 441 tests OK；本地临时验证迁移与幂等通过。
+
+---
+
 ## v0.9.2-preview.41（本地预览版，未发布）
 
 ### 多会话共享一份记忆

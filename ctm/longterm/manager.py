@@ -1175,5 +1175,72 @@ class LongTermMemory:
         expires = row.get("expires_at")
         return expires is None or float(expires) > now
 
+    def migrate_scope(
+        self,
+        source_scope_type: str,
+        source_scope_id: str,
+        target_scope_type: str,
+        target_scope_id: str,
+        *,
+        platform_id: str = "shared",
+        source_session: str = "",
+    ) -> int:
+        """把旧 scope 的 active/candidate 长期记忆复制到共享 scope（幂等去重）。"""
+        if (
+            not source_scope_id
+            or not target_scope_id
+            or (source_scope_type, source_scope_id)
+            == (target_scope_type, target_scope_id)
+        ):
+            return 0
+        try:
+            rows = self.store.list_scope(
+                source_scope_type,
+                source_scope_id,
+                statuses=("active", "candidate"),
+                limit=5000,
+            )
+        except Exception:  # noqa: BLE001
+            return 0
+        inserted = 0
+        now = time.time()
+        for row in rows:
+            kind = str(row.get("kind") or "fact")
+            slot_key = str(row.get("slot_key") or "")
+            content = str(row.get("content") or "")
+            dedupe = _dedupe_hash(
+                target_scope_type, target_scope_id, kind, slot_key, content
+            )
+            try:
+                if self.store.get_by_hash(dedupe) is not None:
+                    continue
+                self.store.insert(
+                    {
+                        "id": str(uuid.uuid4()),
+                        "scope_type": target_scope_type,
+                        "scope_id": target_scope_id,
+                        "platform_id": platform_id,
+                        "source_session": source_session or target_scope_id,
+                        "kind": kind,
+                        "slot_key": row.get("slot_key"),
+                        "content": content,
+                        "importance": float(row.get("importance") or 0.5),
+                        "confidence": float(row.get("confidence") or 0.6),
+                        "status": str(row.get("status") or "active"),
+                        "source": str(row.get("source") or "auto"),
+                        "dedupe_hash": dedupe,
+                        "evidence_count": int(row.get("evidence_count") or 1),
+                        "use_count": int(row.get("use_count") or 0),
+                        "created_at": float(row.get("created_at") or now),
+                        "updated_at": float(row.get("updated_at") or now),
+                        "last_used_at": row.get("last_used_at"),
+                        "expires_at": row.get("expires_at"),
+                    }
+                )
+                inserted += 1
+            except Exception:  # noqa: BLE001
+                continue
+        return inserted
+
 
 __all__ = ["LongTermConfig", "LongTermMemory", "LongTermStore", "estimate_tokens"]

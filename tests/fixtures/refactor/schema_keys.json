@@ -81,6 +81,8 @@
   "memory.episode_salience_threshold",
   "memory.injection_budget_tokens",
   "memory.recency_half_life_days",
+  "memory.shared_session_alias",
+  "memory.shared_session_ids",
   "memory.shared_sessions",
   "memory.summary_limit",
   "memory.w_recency",

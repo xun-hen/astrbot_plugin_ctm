@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field, replace
 from typing import Any
 
@@ -947,6 +948,22 @@ def _load_topic_config(topic_raw, defaults, strategy):
 
 def _load_memory_config(memory_raw, defaults, weights):
     """构建记忆与预算配置（保持原默认值、夹取与回退语义）。"""
+    shared_groups = normalize_shared_sessions(memory_raw.get("shared_sessions"))
+    raw_ids = memory_raw.get("shared_session_ids")
+    if isinstance(raw_ids, str):
+        try:
+            raw_ids = json.loads(raw_ids or "[]")
+        except (ValueError, TypeError):
+            raw_ids = [raw_ids]
+    if isinstance(raw_ids, (list, tuple)):
+        ids = [str(item).strip() for item in raw_ids if str(item).strip()]
+        if ids:
+            alias = str(memory_raw.get("shared_session_alias") or "me").strip() or "me"
+            merged = list(shared_groups.get(alias, []))
+            for sid in ids:
+                if sid not in merged:
+                    merged.append(sid)
+            shared_groups[alias] = merged
     return MemoryConfig(
             injection_budget_tokens=_int(
                 memory_raw,
@@ -986,9 +1003,7 @@ def _load_memory_config(memory_raw, defaults, weights):
                 0.0,
                 1.0,
             ),
-            shared_sessions=normalize_shared_sessions(
-                memory_raw.get("shared_sessions")
-            ),
+            shared_sessions=shared_groups,
         )
 
 

@@ -105,6 +105,21 @@
         "type": "string",
         "default": "{}",
         "hint": "示例：{\"me\":[\"wechat:FriendMessage:wxid\",\"qq:FriendMessage:123456\"]}；同一 alias 下的会话共用长期记忆作用域与短期记忆包；留空 {} 不共享。"
+      },
+      "shared_session_ids": {
+        "description": "共享记忆的会话列表（可直接在设置面板添加）",
+        "type": "list",
+        "items": {
+          "type": "string"
+        },
+        "default": [],
+        "hint": "填入会话 ID（unified_msg_origin，例如 wechat:FriendMessage:wxid、qq:FriendMessage:123456）。列表里的会话共用一份记忆；可用 /ctm sessions 查看最近 Session ID。"
+      },
+      "shared_session_alias": {
+        "description": "共享记忆组别名",
+        "type": "string",
+        "default": "me",
+        "hint": "列表里的会话共用 user:shared:<别名>；留空默认 me。多个组仍可用高级项 shared_sessions JSON。"
       }
     }
   },

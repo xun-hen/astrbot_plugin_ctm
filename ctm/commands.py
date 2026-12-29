@@ -13,7 +13,7 @@ from .bounded import bounded_add
 from .core.injection import InjectionBuilder
 from .observability import LogCode, log_event
 from .params import parse_int_in_range
-from .shared.session_groups import canonical_session
+from .shared.session_groups import alias_for_session, canonical_session
 from . import character as character_mod
 
 USAGE = """CTM 管理命令：
@@ -29,6 +29,7 @@ USAGE = """CTM 管理命令：
 /ctm stale list           列出疑似过期的配置/版本类事实
 /ctm stale mark <id前缀>  把一条过期事实标为 stale（不再注入）
 /ctm character           查看本会话 persona 的角色状态（M1）
+/ctm sessions            列出最近的会话 ID（用于设置共享记忆）
 /ctm intents [n]         查看最近的主动意图（M2）
 /ctm expression off|on|status  本会话临时关闭/开启分句（EVL）
 /ctm persona status|diff|log|revert|anchor show|reset confirm  人格状态层
@@ -76,6 +77,8 @@ class CtmCommands:
             return await self.memory(event, args)
         if command == "longterm":
             return await self.longterm(event, args)
+        if command == "sessions":
+            return await self.sessions(event, args)
         if command == "forget":
             return await self.forget(event, args)
         if command == "persona":
@@ -261,6 +264,33 @@ class CtmCommands:
                     return "已删除。" if result.ok else "未找到该记忆。"
             return "未找到该记忆。"
         return "用法：/ctm longterm list|delete <id前缀>"
+
+    async def sessions(self, event: Any, args: list[str]) -> str:
+        """`/ctm sessions`：列出最近会话 ID，方便在设置里填共享记忆列表。"""
+        plugin = self._plugin
+        try:
+            rows = plugin.store.recent_sessions(limit=30)
+        except Exception:  # noqa: BLE001
+            rows = []
+        if not rows:
+            return "（暂无会话）"
+        groups = getattr(getattr(plugin, "cfg", None), "memory", None)
+        groups = getattr(groups, "shared_sessions", {}) if groups else {}
+        lines = ["最近会话（设置 → 记忆 → 共享记忆的会话列表 可填 session_id）："]
+        for row in rows:
+            sid = str(row.get("session_id") or "")
+            if not sid:
+                continue
+            alias = alias_for_session(sid, groups)
+            tag = f"共享:{alias}" if alias else "未共享"
+            try:
+                when = time.strftime(
+                    "%Y-%m-%d %H:%M", time.localtime(float(row.get("updated_at") or 0))
+                )
+            except (TypeError, ValueError, OSError):
+                when = "-"
+            lines.append(f"{sid}  [{tag}]  {when}")
+        return "\n".join(lines)
 
     async def forget(self, event: Any, args: list[str]) -> str:
         """`/ctm forget <id前缀>`：撤销误写入的长期记忆（memory.revoke 入口）。"""
