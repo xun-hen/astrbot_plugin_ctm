@@ -13,6 +13,7 @@ from .bounded import bounded_add
 from .core.injection import InjectionBuilder
 from .observability import LogCode, log_event
 from .params import parse_int_in_range
+from .shared.session_groups import canonical_session
 from . import character as character_mod
 
 USAGE = """CTM 管理命令：
@@ -187,7 +188,12 @@ class CtmCommands:
         if not args:
             return "用法：/ctm memory list|edit|delete|pin ..."
         action, rest = args[0], args[1:]
-        session_id = str(getattr(event, "unified_msg_origin", ""))
+        session_id = canonical_session(
+            str(getattr(event, "unified_msg_origin", "")),
+            getattr(getattr(self._plugin, "cfg", None), "memory", None).shared_sessions
+            if getattr(getattr(self._plugin, "cfg", None), "memory", None)
+            else None,
+        )
         if action == "list":
             memory_type = rest[0] if rest else ""
             types = [memory_type] if memory_type else [
@@ -227,10 +233,9 @@ class CtmCommands:
         plugin = self._plugin
         if plugin.lt is None:
             return "长期记忆未启用。"
-        platform_id = _platform_id(event)
-        sender_id = _sender_id(event)
-        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
-        is_group = bool(group_id)
+        platform_id, sender_id, group_id, is_group, _mem_session = (
+            plugin.memory_caller._identity_for_event(event)
+        )
         session_id = str(getattr(event, "unified_msg_origin", ""))
         action = args[0] if args else "list"
         if action == "list":
@@ -268,11 +273,14 @@ class CtmCommands:
         if not prefix:
             return "用法：/ctm forget <id前缀>"
         try:
+            platform_id, sender_id, group_id, is_group, _mem_session = (
+                plugin.memory_caller._identity_for_event(event)
+            )
             rows = plugin.lt.list_items(
-                platform_id=_platform_id(event),
-                sender_id=_sender_id(event),
-                group_id=str(getattr(event, "get_group_id", lambda: "")() or ""),
-                is_group=bool(getattr(event, "get_group_id", lambda: "")() or ""),
+                platform_id=platform_id,
+                sender_id=sender_id,
+                group_id=group_id,
+                is_group=is_group,
                 limit=200,
             )
         except Exception:  # noqa: BLE001

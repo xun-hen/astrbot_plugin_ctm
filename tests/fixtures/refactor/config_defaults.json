@@ -96,6 +96,7 @@
     "episode_salience_threshold": 0.6,
     "injection_budget_tokens": 1000,
     "recency_half_life_days": 14.0,
+    "shared_sessions": {},
     "summary_limit": 2,
     "weights": {
       "recency": 0.15,

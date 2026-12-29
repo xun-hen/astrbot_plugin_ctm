@@ -15,6 +15,7 @@ from .enums import TopicAction
 from .memory_store import MemoryStore
 from .perception import non_conversational_reason
 from .relationship import RelationshipManager
+from .shared.session_groups import canonical_session
 from .store import Store
 
 MAX_QUEUE = 256
@@ -208,7 +209,11 @@ class Archiver:
         if backfilled and backfilled != title:
             self._store.update_topic(topic_id, title=backfilled)
         self._memory.save_summary(
-            job.session_id, topic_id, summary, job.turn_id, importance=0.8
+            canonical_session(job.session_id, self._cfg.memory.shared_sessions),
+            topic_id,
+            summary,
+            job.turn_id,
+            importance=0.8,
         )
         return summary
 
@@ -287,7 +292,7 @@ class Archiver:
                 continue
             content = f"用户{template}{value}"
             self._memory.save_assertion(
-                job.session_id,
+                canonical_session(job.session_id, self._cfg.memory.shared_sessions),
                 content,
                 confidence,
                 [value[:8]],
@@ -314,7 +319,7 @@ class Archiver:
             return None
         content = f"用户提到：{job.user_text[:80]}（情绪 {job.emotional_salience:+.2f}）"
         self._memory.save_episode(
-            job.session_id,
+            canonical_session(job.session_id, self._cfg.memory.shared_sessions),
             content,
             max(salience, 0.6),
             [],

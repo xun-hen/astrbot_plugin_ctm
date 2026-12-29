@@ -19,6 +19,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .ctm.longterm.config import LongTermConfig
+from .ctm.shared.session_groups import normalize_shared_sessions
 
 PLUGIN_NAME = "astrbot_plugin_ctm"
 
@@ -157,6 +158,8 @@ class MemoryConfig:
     weights: Weights = field(default_factory=Weights)
     assertion_confidence_threshold: float = 0.55
     episode_salience_threshold: float = 0.6
+    #: 哪些 session 共享一份记忆：alias -> [session_id, ...]
+    shared_sessions: dict[str, list[str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -982,6 +985,9 @@ def _load_memory_config(memory_raw, defaults, weights):
                 defaults.memory.episode_salience_threshold,
                 0.0,
                 1.0,
+            ),
+            shared_sessions=normalize_shared_sessions(
+                memory_raw.get("shared_sessions")
             ),
         )
 

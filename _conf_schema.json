@@ -99,6 +99,12 @@
         "default": 0.6,
         "hint": "情绪强度或粘性命中达到该值才写情节记忆。",
         "collapsed": true
+      },
+      "shared_sessions": {
+        "description": "共享记忆的会话组（JSON）",
+        "type": "string",
+        "default": "{}",
+        "hint": "示例：{\"me\":[\"wechat:FriendMessage:wxid\",\"qq:FriendMessage:123456\"]}；同一 alias 下的会话共用长期记忆作用域与短期记忆包；留空 {} 不共享。"
       }
     }
   },

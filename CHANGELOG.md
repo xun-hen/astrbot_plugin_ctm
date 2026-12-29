@@ -1,5 +1,21 @@
 # CHANGELOG
 
+## v0.9.2-preview.41（本地预览版，未发布）
+
+### 多会话共享一份记忆
+
+- 新增 `ctm/shared/session_groups.py` 与 `memory.shared_sessions`（JSON 字符串，默认 `{}`）：
+  alias -> session_id 列表，支持把微信、QQ 等不同平台会话归为同一记忆身份。
+- 短期记忆：归档摘要/断言/情节与MemoryStore召回使用 `shared:<alias>` 作为 memory session_id；
+  同一 alias 的会话共享短期记忆包。
+- 长期记忆：映射会话使用合成 scope `user:shared:<alias>`（platform=`shared`, sender=`alias`）；
+  召回、抽取写入、memory_search/save/forget、`/ctm longterm list/delete`、`/ctm forget`、
+  就寝决策的长期记忆检索都走同一映射。
+- 未配置的会话保持原行为；话题栈/角色状态/关系/主动 followup 标记仍按原会话隔离。
+- 新增 schema 项与配置快照；全量 441 tests OK（未新增合成测试文件）。
+
+---
+
 ## v0.9.2-preview.40（预览版，未发布市场）
 
 ### 插件界面补角色状态（M1）

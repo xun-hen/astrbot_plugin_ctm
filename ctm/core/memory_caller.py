@@ -59,6 +59,41 @@ class MemoryCaller:
     def _long_backend(self) -> Any:
         return getattr(self._plugin, "lt", None)
 
+    def _groups(self) -> dict[str, list[str]]:
+        cfg = getattr(getattr(self._plugin, "cfg", None), "memory", None)
+        groups = getattr(cfg, "shared_sessions", None)
+        return groups if isinstance(groups, dict) else {}
+
+    def _identity_for_event(self, event: Any) -> tuple[str, str, str, bool, str]:
+        from ..shared.session_groups import memory_identity
+
+        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        return memory_identity(
+            str(getattr(event, "unified_msg_origin", "") or ""),
+            str(getattr(event, "get_platform_id", lambda: "")() or ""),
+            str(getattr(event, "get_sender_id", lambda: "")() or ""),
+            group_id,
+            bool(group_id),
+            self._groups(),
+        )
+
+    def _identity_for_session(self, session_id: str) -> tuple[str, str, str, bool, str]:
+        from ..shared.session_groups import memory_identity
+
+        raw = str(session_id or "")
+        parts = raw.split(":")
+        platform = parts[0] if parts else ""
+        target = parts[-1] if len(parts) > 1 else ""
+        is_group = "Group" in raw
+        return memory_identity(
+            raw,
+            platform,
+            "" if is_group else target,
+            target if is_group else "",
+            is_group,
+            self._groups(),
+        )
+
     async def recall_short(self, signal: Any, state: Any) -> ShortRecallOutcome:
         cfg = getattr(getattr(self._plugin, "cfg", None), "memory", None)
         budget = int(getattr(cfg, "injection_budget_tokens", 0) or 0)
@@ -109,7 +144,9 @@ class MemoryCaller:
         query = str(
             getattr(req, "prompt", "") or getattr(event, "message_str", "") or ""
         ).strip()
-        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        platform_id, sender_id, group_id, is_group, mem_session = (
+            self._identity_for_event(event)
+        )
         lt_cfg = getattr(
             getattr(self._plugin, "cfg", None), "longterm", None
         )
@@ -121,11 +158,11 @@ class MemoryCaller:
             agentic_budget = min(agentic_budget, max(1, int(max_tokens)))
         request = RecallRequest(
             channel="long",
-            session_id=str(getattr(event, "unified_msg_origin", "") or ""),
-            platform_id=str(getattr(event, "get_platform_id", lambda: "")() or ""),
-            sender_id=str(getattr(event, "get_sender_id", lambda: "")() or ""),
+            session_id=mem_session,
+            platform_id=platform_id,
+            sender_id=sender_id,
             group_id=group_id,
-            is_group=bool(group_id),
+            is_group=is_group,
             query=query,
             max_tokens=max_tokens,
             allow_agentic=allow_agentic,
@@ -180,13 +217,15 @@ class MemoryCaller:
                 acts = [str(a) for a in intent.get("dialogue_acts") or []]
                 if "irony" in acts:
                     is_irony = True
-        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        platform_id, sender_id, group_id, is_group, mem_session = (
+            self._identity_for_event(event)
+        )
         write_event = WriteEvent(
-            session_id=str(getattr(event, "unified_msg_origin", "") or ""),
-            platform_id=str(getattr(event, "get_platform_id", lambda: "")() or ""),
-            sender_id=str(getattr(event, "get_sender_id", lambda: "")() or ""),
+            session_id=mem_session,
+            platform_id=platform_id,
+            sender_id=sender_id,
             group_id=group_id,
-            is_group=bool(group_id),
+            is_group=is_group,
             user_text=user_text,
             assistant_text=str(response_text or ""),
             is_roleplay=is_roleplay,
@@ -197,13 +236,15 @@ class MemoryCaller:
     def revoke_longterm(
         self, event: Any, memory_id: str = "", *, query: str = ""
     ) -> RevokeResult:
-        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        platform_id, sender_id, group_id, is_group, mem_session = (
+            self._identity_for_event(event)
+        )
         request = RevokeRequest(
-            session_id=str(getattr(event, "unified_msg_origin", "") or ""),
-            platform_id=str(getattr(event, "get_platform_id", lambda: "")() or ""),
-            sender_id=str(getattr(event, "get_sender_id", lambda: "")() or ""),
+            session_id=mem_session,
+            platform_id=platform_id,
+            sender_id=sender_id,
             group_id=group_id,
-            is_group=bool(group_id),
+            is_group=is_group,
             memory_id=str(memory_id or ""),
             query=str(query or ""),
         )
@@ -220,15 +261,17 @@ class MemoryCaller:
         backend = self._long_backend()
         if backend is None:
             return []
-        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        platform_id, sender_id, group_id, is_group, mem_session = (
+            self._identity_for_event(event)
+        )
         try:
             return list(
                 backend.search(
-                    session_id=str(getattr(event, "unified_msg_origin", "") or ""),
-                    platform_id=str(getattr(event, "get_platform_id", lambda: "")() or ""),
-                    sender_id=str(getattr(event, "get_sender_id", lambda: "")() or ""),
+                    session_id=mem_session,
+                    platform_id=platform_id,
+                    sender_id=sender_id,
                     group_id=group_id,
-                    is_group=bool(group_id),
+                    is_group=is_group,
                     query=str(query or ""),
                     scope=scope,
                     limit=limit,
@@ -245,18 +288,16 @@ class MemoryCaller:
         backend = self._long_backend()
         if backend is None:
             return []
-        raw = str(session_id or "")
-        parts = raw.split(":")
-        platform = parts[0] if parts else ""
-        target = parts[-1] if len(parts) > 1 else ""
-        is_group = "Group" in raw
+        platform_id, sender_id, group_id, is_group, mem_session = (
+            self._identity_for_session(str(session_id or ""))
+        )
         try:
             return list(
                 backend.search(
-                    session_id=raw,
-                    platform_id=platform,
-                    sender_id="" if is_group else target,
-                    group_id=target if is_group else "",
+                    session_id=mem_session,
+                    platform_id=platform_id,
+                    sender_id=sender_id,
+                    group_id=group_id,
                     is_group=is_group,
                     query=str(query or ""),
                     scope="auto",
@@ -278,14 +319,16 @@ class MemoryCaller:
         backend = self._long_backend()
         if backend is None:
             return None
-        group_id = str(getattr(event, "get_group_id", lambda: "")() or "")
+        platform_id, sender_id, group_id, is_group, mem_session = (
+            self._identity_for_event(event)
+        )
         try:
             return backend.save(
-                session_id=str(getattr(event, "unified_msg_origin", "") or ""),
-                platform_id=str(getattr(event, "get_platform_id", lambda: "")() or ""),
-                sender_id=str(getattr(event, "get_sender_id", lambda: "")() or ""),
+                session_id=mem_session,
+                platform_id=platform_id,
+                sender_id=sender_id,
                 group_id=group_id,
-                is_group=bool(group_id),
+                is_group=is_group,
                 content=content,
                 kind=kind,
                 slot_key=slot_key,

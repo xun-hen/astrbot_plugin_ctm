@@ -8,6 +8,7 @@ from typing import Any
 
 from ..config import MemoryConfig
 from .enums import MemoryType
+from .shared.session_groups import canonical_session
 from .textsim import tokenize, topic_similarity
 
 
@@ -56,7 +57,10 @@ class MemoryStore:
         """召回本轮候选并按分数降序返回。"""
         self.last_error = ""
         try:
-            session_id = str(getattr(signal, "session_id", ""))
+            session_id = canonical_session(
+                str(getattr(signal, "session_id", "")),
+                getattr(self._cfg, "shared_sessions", None),
+            )
             topic_text = str(getattr(state, "current_topic", "") or "")
             emotion = float(getattr(signal, "emotion_score", 0.0) or 0.0)
             rows = self._store.fetch_memories(
