@@ -49,7 +49,7 @@ def migrate_shared_sessions(
                             "user",
                             target,
                             platform_id="shared",
-                            source_session=target,
+                            source_session=src,
                         )
                         or 0
                     )

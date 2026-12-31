@@ -153,12 +153,12 @@
   "proactive": {
     "allowed_platforms": [],
     "callback_plugins": [],
-    "confidence_threshold": 0.6,
+    "confidence_threshold": 0.35,
     "daily_cap": 1,
     "enabled": true,
     "energy_floor": 0.3,
     "min_interval_hours": 24,
-    "min_silence_hours": 8,
+    "min_silence_hours": 4,
     "polish_provider_id": "",
     "quiet_fuzz_minutes": 30,
     "quiet_hours": "23:00-08:00",
@@ -166,9 +166,11 @@
     "self_send": true,
     "sources": [
       "promise",
-      "tension"
+      "tension",
+      "follow_up",
+      "silence"
     ],
-    "tension_threshold": 0.6,
+    "tension_threshold": 0.35,
     "timezone": "Asia/Shanghai"
   },
   "relationship": {

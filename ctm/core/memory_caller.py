@@ -220,8 +220,10 @@ class MemoryCaller:
         platform_id, sender_id, group_id, is_group, mem_session = (
             self._identity_for_event(event)
         )
+        # scope 走共享映射，但 source_session 保留真实平台会话（follow_up 主动消息要回到原会话）。
+        raw_session = str(getattr(event, "unified_msg_origin", "") or "")
         write_event = WriteEvent(
-            session_id=mem_session,
+            session_id=raw_session or mem_session,
             platform_id=platform_id,
             sender_id=sender_id,
             group_id=group_id,

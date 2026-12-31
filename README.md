@@ -8,8 +8,8 @@
 
 > **版本**
 > - 市场正式版：`v0.9.1`（`main` 分支）
-> - 当前预览构建：`v0.9.2-preview.42`（人格状态层 L/M/S，`persona.enabled` 默认 `true`）
-> - `preview.42` 已发布到 GitHub `preview` 分支，未发布市场。
+> - 当前预览构建：`v0.9.2-preview.43`（人格状态层 L/M/S，`persona.enabled` 默认 `true`）
+> - `preview.43` 已发布到 GitHub `preview` 分支，未发布市场。
 
 ## 它做什么
 
@@ -51,8 +51,8 @@
 | 人格路由 | 意图驱动 comfort / playful / serious / daily；最小驻留 2 轮；支持影子模式 |
 | 表达编排（M3） | 人格模式 + 角色状态 → 表达意图（分段 / 软化 / 表情意图），经 `ctm_expression` 与回调暴露 |
 | 表达变异 EVL | 聊天化标点、时间/数量模糊、低概率语气词、受控不完美（默认关）；2–3 条短消息、约 40 字/条、段间 600ms，可 `/ctm expression off` 关闭 |
-| 人格状态层（`persona`，preview.42） | L/M/S 动态状态；L 只允许白名单特质并受锚点/速率约束；规则信号抽取 + 异步 LLM 抽取（按间隔/强反馈后台执行，失败回退规则）；M/S 来源分流与独立衰减；`persona.enabled` 默认开启 |
-| 夜间就寝决策（preview.42） | 默认 20:00 后由人格/日期/模型决定今晚 bedtime；会带入相关长期记忆（考试、旅行、生日、约定等）与人格倾向；跨年夜/除夕规则回退 00:30；特殊日子模型可设 `exception=true` 走出 21:00–03:00 正常范围（需 reason 依据）；store 按夜缓存；失败回退规则/基础作息；`character` 时段与精力计算使用当夜 bedtime；`/ctm sleep [status|decide]` |
+| 人格状态层（`persona`，preview.43） | L/M/S 动态状态；L 只允许白名单特质并受锚点/速率约束；规则信号抽取 + 异步 LLM 抽取（按间隔/强反馈后台执行，失败回退规则）；M/S 来源分流与独立衰减；`persona.enabled` 默认开启 |
+| 夜间就寝决策（preview.43） | 默认 20:00 后由人格/日期/模型决定今晚 bedtime；会带入相关长期记忆（考试、旅行、生日、约定等）与人格倾向；跨年夜/除夕规则回退 00:30；特殊日子模型可设 `exception=true` 走出 21:00–03:00 正常范围（需 reason 依据）；store 按夜缓存；失败回退规则/基础作息；`character` 时段与精力计算使用当夜 bedtime；`/ctm sleep [status|decide]` |
 | 主动场景接线 | `persona` 开启时 proactive 发送前走 `render_scene` 并交给润色（无润色模型时回退模板）；`last_proactive_sent` 标记让首条回复识别为 `proactive_followup`，归档不入 `relation_nudge` |
 | 策略可视化（M4） | `GET /strategies`、`GET /relation`、`GET /character`、`GET /character/history`；页面纯 SVG 图表（无第三方依赖） |
 | 登录页 / 同行小屋 | `pages/login/`：暗色登录页 + 新手教程 + 本地账户（用户名+密码，无邮箱，服务端 session）；后台含概览/长期记忆/话题/决策/角色状态/主动关怀/策略/健康 |
@@ -70,7 +70,7 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 
 - **正式版 `v0.9.1`**：面板 → 插件 → 从链接安装，粘贴完整链接
   `https://github.com/xun-hen/astrbot_plugin_ctm`（默认 `main` 分支）。
-- **预览版 `v0.9.2-preview.42`**：面板 → 插件 → 从链接安装，粘贴完整链接
+- **预览版 `v0.9.2-preview.43`**：面板 → 插件 → 从链接安装，粘贴完整链接
   `https://github.com/xun-hen/astrbot_plugin_ctm/tree/preview`。它是预览构建，不是市场正式版；
   已装正式版的用户不会收到市场自动升级提示，需手动安装预览版。
   不要用面板的 `POST /api/v1/plugins/{id}/update` 拉默认分支，否则会回到 `main`（正式版）。
@@ -110,8 +110,10 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 | `character.sleep_start` / `sleep_end` / `sleep_fuzz_minutes` | `23:30` / `07:00` / `60` | 大致作息与浮动缓冲 |
 | `proactive.enabled` | `true` | 主动行为 |
 | `proactive.quiet_hours` / `quiet_fuzz_minutes` | `23:00-08:00` / `30` | 静音时段与缓冲 |
-| `proactive.min_silence_hours` / `daily_cap` | `8` / `1` | 沉默阈值 / 每日上限 |
-| `proactive.sources` | `["promise","tension"]` | 候选来源（可选 `follow_up`） |
+| `proactive.min_silence_hours` / `daily_cap` | `4` / `1` | 沉默阈值 / 每日上限 |
+| `proactive.sources` | `["promise","tension","follow_up","silence"]` | promise=未完成承诺；tension=张力；follow_up=长期任务；silence=沉默后的轻问候（每会话每天最多一次） |
+| `proactive.tension_threshold` / `confidence_threshold` | `0.35` / `0.35` | 张力候选门槛 / 置信度门槛 |
+| `proactive.scan_interval_minutes` | `10` | 后台扫描间隔；启动/重载后约 15 秒先扫一次；概览的 `last_scan` 可看候选与跳过原因 |
 | `expression.enabled` | `true` | 表达意图（M3） |
 | `evl.enabled` | `true` | EVL 表达变异（含分段发送） |
 | `evl.typing_enabled` / `typing_max_segments` / `typing_delay_ms` | `true` / `3` / `600` | 分段发送开关/最多段数/段间间隔 |
@@ -121,7 +123,7 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 | `intent.persona_router` / `min_residence_turns` | `true` / `2` | 人格路由与驻留 |
 | `intent.persona_shadow` | `false` | 只记录建议不切换 |
 | `intent.relation_nudge` | `true` | 意图关系微调 |
-| `persona.enabled` | `true` | 人格状态层（preview.42 默认开启；关闭后仅保留基础角色状态） |
+| `persona.enabled` | `true` | 人格状态层（preview.43 默认开启；关闭后仅保留基础角色状态） |
 | `persona.sleep_decision_enabled` | `true` | 夜间就寝决策（需 persona.enabled=true） |
 | `persona.sleep_model_enabled` | `true` | 就寝决策可访问模型（带入长期记忆与人格状态）；超时/失败回退规则 |
 | `persona.sleep_exception_enabled` | `true` | 特定日子（长期记忆有依据）允许走出 21:00–03:00 范围 |
@@ -196,7 +198,7 @@ ctm/
   evl/                  Fuzzer / Fragmenter / Filler / Imperfection / Typing
   memory/               记忆模块（recall / write / agentic / logs / shared types）
   core/memory_caller.py、core/persona_caller.py   core 唯一调用入口
-  persona/              L/M/S 状态、抽取、演化、渲染、存储、日志（preview.42）
+  persona/              L/M/S 状态、抽取、演化、渲染、存储、日志（preview.43）
   longterm/             长期记忆（config/store/retriever/extractor/manager）
   capabilities.py / registry.py / strategies.py / auth.py / runtime.py 等
 ```

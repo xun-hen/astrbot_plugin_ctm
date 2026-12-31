@@ -276,7 +276,7 @@ class ProactiveConfig:
         tension_threshold: 张力候选阈值。
         energy_floor: 精力低于它不主动。
         confidence_threshold: 候选置信度门槛。
-        sources: 启用的候选源（promise/tension/follow_up）。
+        sources: 启用的候选源（promise/tension/follow_up/silence）。
         polish_provider_id: 可选润色模型；空=不润色。
         callback_plugins: 允许接管的宿主插件名；空=任意注册了钩子的插件。
         scan_interval_minutes: 后台扫描间隔（分钟）。
@@ -288,13 +288,13 @@ class ProactiveConfig:
     self_send: bool = True
     quiet_hours: str = "23:00-08:00"
     quiet_fuzz_minutes: int = 30
-    min_silence_hours: int = 8
+    min_silence_hours: int = 4
     min_interval_hours: int = 24
     daily_cap: int = 1
-    tension_threshold: float = 0.6
+    tension_threshold: float = 0.35
     energy_floor: float = 0.3
-    confidence_threshold: float = 0.6
-    sources: tuple[str, ...] = ("promise", "tension")
+    confidence_threshold: float = 0.35
+    sources: tuple[str, ...] = ("promise", "tension", "follow_up", "silence")
     polish_provider_id: str = ""
     callback_plugins: tuple[str, ...] = ()
     scan_interval_minutes: int = 10
@@ -585,7 +585,7 @@ def _load_character(raw: dict[str, Any], timezone: str) -> CharacterConfig:
 
 
 #: 主动行为的候选源白名单；未知值忽略。
-PROACTIVE_SOURCES = ("promise", "tension", "follow_up")
+PROACTIVE_SOURCES = ("promise", "tension", "follow_up", "silence")
 
 
 def _load_proactive(raw: dict[str, Any], timezone: str) -> ProactiveConfig:

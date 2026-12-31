@@ -855,8 +855,8 @@
       "min_silence_hours": {
         "description": "最小静默小时数",
         "type": "int",
-        "default": 8,
-        "hint": "沉默多久后才考虑主动；默认 8 小时。"
+        "default": 4,
+        "hint": "沉默多久后才考虑主动；默认 4 小时。"
       },
       "daily_cap": {
         "description": "每日上限",
@@ -874,8 +874,8 @@
       "tension_threshold": {
         "description": "张力阈值",
         "type": "float",
-        "default": 0.6,
-        "hint": "关系张力达到该值才生成 tension 类意图。",
+        "default": 0.35,
+        "hint": "关系张力达到该值才生成 tension 类意图；默认 0.35。",
         "collapsed": true
       },
       "energy_floor": {
@@ -888,8 +888,8 @@
       "confidence_threshold": {
         "description": "置信度阈值",
         "type": "float",
-        "default": 0.6,
-        "hint": "候选置信度低于该值不投递。",
+        "default": 0.35,
+        "hint": "候选置信度低于该值不投递；默认 0.35。",
         "collapsed": true
       },
       "sources": {
@@ -897,14 +897,17 @@
         "type": "list",
         "default": [
           "promise",
-          "tension"
+          "tension",
+          "follow_up",
+          "silence"
         ],
         "options": [
           "promise",
           "tension",
-          "follow_up"
+          "follow_up",
+          "silence"
         ],
-        "hint": "promise=未完成承诺；tension=高张力会话；follow_up=长期任务记忆。",
+        "hint": "promise=未完成承诺；tension=较高张力会话；follow_up=长期任务记忆；silence=沉默一段时间后的轻问候（每会话一天最多一次）。",
         "collapsed": true
       },
       "polish_provider_id": {

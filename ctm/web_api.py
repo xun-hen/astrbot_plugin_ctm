@@ -213,7 +213,11 @@ class PageApi:
             )
         except Exception:  # noqa: BLE001
             pending = 0
-        return {"enabled": True, "pending": pending}
+        return {
+            "enabled": True,
+            "pending": pending,
+            "last_scan": getattr(plugin, "_last_proactive_summary", {}) or {},
+        }
 
     async def api_turns(self) -> Any:
         """最近决策日志（不含记忆正文）。"""

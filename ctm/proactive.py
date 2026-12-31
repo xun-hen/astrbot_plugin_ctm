@@ -36,6 +36,7 @@ STATUS_SKIPPED = "skipped"
 KIND_TENSION = "tension"
 KIND_PROMISE = "promise"
 KIND_FOLLOW_UP = "follow_up"
+KIND_CHECK_IN = "check_in"
 
 DEFAULT_PERSONA = "default"
 
@@ -146,17 +147,23 @@ def compose_message(intent: ProactiveIntent, tone: dict | None = None) -> str:
             return f"你之前说「{hint}」，我一直惦记着，后来怎么样了？"
         if intent.kind == KIND_FOLLOW_UP:
             return f"上次你说「{hint}」，我有点好奇，现在进展怎么样？"
+        if intent.kind == KIND_CHECK_IN:
+            return "好久没聊了，最近还好吗？我一直惦记着你。"
         return f"最近聊到「{hint}」，我有点惦记，你还好吗？"
     if concise:
         if intent.kind == KIND_PROMISE:
             return f"「{hint}」后来怎么样了？"
         if intent.kind == KIND_FOLLOW_UP:
             return f"「{hint}」现在进展如何？"
+        if intent.kind == KIND_CHECK_IN:
+            return "最近怎么样？"
         return f"「{hint}」还好吗？"
     if intent.kind == KIND_PROMISE:
         return f"你之前说「{hint}」，后来怎么样了？"
     if intent.kind == KIND_FOLLOW_UP:
         return f"上次提到「{hint}」，现在进展如何？"
+    if intent.kind == KIND_CHECK_IN:
+        return "好久没聊了，最近怎么样？"
     return f"最近那次聊到「{hint}」，还好吗？"
 
 
@@ -176,6 +183,7 @@ class ProactiveManager:
         character_getter: Callable[[str], Any] | None = None,
         polish: Callable[[str, str], Awaitable[str | None]] | None = None,
         scene_renderer: Callable[[str, Any], Awaitable[str]] | None = None,
+        session_resolver: Callable[[str], str] | None = None,
         log: Callable[..., None] | None = None,
     ) -> None:
         """初始化。
@@ -190,6 +198,7 @@ class ProactiveManager:
             persona_getter: `async (session_id) -> persona_key`。
             character_getter: `(persona_key) -> CharacterState | None`，精力门用。
             polish: `async (session_id, text) -> text | None`，可选润色。
+            session_resolver: 把共享记忆 scope 的 `shared:<alias>` 解析回真实平台会话。
             log: 结构化日志回调。
         """
         self._store = store
@@ -202,6 +211,7 @@ class ProactiveManager:
         self._character_getter = character_getter
         self._polish = polish
         self._scene_renderer = scene_renderer
+        self._resolve_session = session_resolver
         self._log = log or (lambda *args, **kwargs: None)
 
     # ------------------------------------------------------------------ 扫描
@@ -244,6 +254,13 @@ class ProactiveManager:
                     text = str(promise.get("text") or "").strip()
                     if not text:
                         continue
+                    try:
+                        created_at = float(promise.get("created_at") or 0.0)
+                    except (TypeError, ValueError):
+                        created_at = 0.0
+                    # 太老的“明天见”类承诺不再当作可追问的主动意图。
+                    if created_at > 0 and now - created_at > 14 * 86400:
+                        continue
                     candidate = Candidate(
                         session_id=session_id,
                         persona_key=await self._persona(session_id),
@@ -264,7 +281,14 @@ class ProactiveManager:
                 tasks = []
             for row in tasks:
                 session_id = str(row.get("source_session") or "")
-                if not session_id:
+                if not session_id or session_id.startswith("shared:"):
+                    fallback = session_id or str(row.get("scope_id") or "")
+                    if self._resolve_session is not None and fallback:
+                        try:
+                            session_id = str(self._resolve_session(fallback) or "")
+                        except Exception:  # noqa: BLE001
+                            session_id = ""
+                if not session_id or ":" not in session_id or session_id.startswith("shared:"):
                     continue
                 hint = str(row.get("content") or "").strip()
                 if not hint:
@@ -278,6 +302,32 @@ class ProactiveManager:
                         1.0, float(row.get("importance") or 0.5) + 0.2
                     ),
                     reason="lt_task",
+                )
+                _keep_best(best, candidate)
+
+        if "silence" in configured:
+            try:
+                recent = getattr(self._store, "recent_sessions", None)
+                rows = list(recent(limit=200) or []) if callable(recent) else []
+            except Exception:  # noqa: BLE001
+                rows = []
+            for row in rows:
+                session_id = str(row.get("session_id") or "")
+                if not session_id or session_id.startswith("shared:") or ":" not in session_id:
+                    continue
+                if not self._store.session_last_active(session_id):
+                    continue
+                try:
+                    hint = self._store.latest_topic_title(session_id) or "最近怎么样"
+                except Exception:  # noqa: BLE001
+                    hint = "最近怎么样"
+                candidate = Candidate(
+                    session_id=session_id,
+                    persona_key=await self._persona(session_id),
+                    kind=KIND_CHECK_IN,
+                    content_hint=hint[:80],
+                    confidence=0.65,
+                    reason="silence",
                 )
                 _keep_best(best, candidate)
 

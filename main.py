@@ -240,6 +240,7 @@ class CtmPlugin(Star):
         # M2 主动行为：实例在 initialize() 里才装配（需要长期记忆 store）。
         self._proactive: ProactiveManager | None = None
         self._proactive_task: asyncio.Task | None = None
+        self._last_proactive_summary: dict[str, Any] = {}
         logger.info(f"[{PLUGIN_NAME}] 实例已构造 | 数据目录={self.data_dir}")
 
     # ------------------------------------------------------------------ handler 接线
@@ -2282,6 +2283,7 @@ class CtmPlugin(Star):
                 character_getter=self._character_for_gate,
                 polish=self._polish_proactive,
                 scene_renderer=self._proactive_scene,
+                session_resolver=self._resolve_proactive_session,
                 log=self._proactive_log,
             )
             self._proactive_task = asyncio.create_task(self._proactive_loop())
@@ -2297,9 +2299,12 @@ class CtmPlugin(Star):
     async def _proactive_loop(self) -> None:
         """后台扫描：只做只读候选 + 闸门，真正发送走注入的 sender。"""
         interval = max(60.0, self.cfg.proactive.scan_interval_minutes * 60.0)
+        first_scan = True
         while self._started and self._proactive is not None:
+            delay = min(interval, 15.0) if first_scan else interval
+            first_scan = False
             try:
-                await asyncio.sleep(interval)
+                await asyncio.sleep(delay)
             except asyncio.CancelledError:
                 raise
             if not self._started or self._proactive is None:
@@ -2311,6 +2316,7 @@ class CtmPlugin(Star):
             except Exception as exc:  # noqa: BLE001 - 单轮失败继续下一轮
                 logger.warning(f"[{PLUGIN_NAME}] 主动行为扫描失败：{exc}")
                 continue
+            self._last_proactive_summary = dict(summary)
             sent = int(summary.get("sent") or 0)
             acked = int(summary.get("acked") or 0)
             if sent or acked:
@@ -2321,6 +2327,14 @@ class CtmPlugin(Star):
                     acked=acked,
                     created=int(summary.get("created") or 0),
                 )
+            elif summary.get("candidates"):
+                logger.info(
+                    f"[{PLUGIN_NAME}] 主动扫描：候选 {summary.get('candidates')}，"
+                    f"创建 {summary.get('created')}，发送 {sent}，"
+                    f"跳过 {summary.get('skipped')}"
+                )
+            else:
+                logger.debug(f"[{PLUGIN_NAME}] 主动扫描：暂无候选")
 
     async def _send_proactive(self, session_id: str, text: str) -> bool:
         """CTM 自发送：只回原会话（`context.send_message`）。
@@ -2400,6 +2414,15 @@ class CtmPlugin(Star):
     def _character_for_gate(self, persona_key: str) -> Any:
         """主动行为的精力门：读不到状态按满精力处理。"""
         return self._load_character_state(persona_key)
+
+    def _resolve_proactive_session(self, source_session: Any) -> str:
+        """共享记忆的 follow_up 任务没有原平台会话时，回落到该 alias 的一个成员会话。"""
+        raw = str(source_session or "")
+        if not raw.startswith("shared:"):
+            return raw
+        alias = raw.split(":", 1)[1]
+        sessions = self.cfg.memory.shared_sessions.get(alias) or []
+        return str(sessions[0]) if sessions else ""
 
     async def _proactive_scene(self, session_id: str, intent: Any) -> str:
         """主动消息发送前的人格场景片段；未开启时返回空串（行为不变）。"""

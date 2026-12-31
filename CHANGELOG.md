@@ -5,9 +5,24 @@ CTM（AstrBot 话题织机）的变更记录。这里只写对用户可见或行
 **发布通道**
 
 - `main`：市场正式版 `v0.9.1`（稳定线）
-- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.42`（已推送 GitHub preview，未发布市场）
+- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.43`（已推送 GitHub preview，未发布市场）
 
 > 下文“预览版”默认指 GitHub `preview` 分支，不等于市场正式版。
+
+---
+
+## v0.9.2-preview.43 · 主动消息激活修复
+
+- 新增 `silence` 主动来源：会话沉默超过 `min_silence_hours`（默认改为 4 小时）后生成轻问候；
+  每个会话仍受每日去重、24h 最小间隔、静音时段、精力和每日上限约束。
+- `sources` 默认改为 `promise / tension / follow_up / silence`；`follow_up` 的共享记忆任务
+  会解析回真实平台会话，不再尝试发往 `shared:<alias>` 伪会话。
+- `tension_threshold` 与 `confidence_threshold` 默认降到 `0.35`，让真实关系张力能过闸门。
+- 过老的 pending promise（超过 14 天，带 created_at 的记录）不再作为主动候选。
+- 启动/重载后约 15 秒先扫描一次；每轮候选/创建/发送/跳过原因记入 `last_scan`（overview API），
+  有候选但未发送时写 INFO 日志，解决“几乎没激活过且看不到原因”。
+- 长期记忆 `source_session` 保留真实会话（scope 仍走共享映射）；旧数据迁移也保留源会话。
+- 全量 441 tests OK。
 
 ---
 

@@ -410,7 +410,9 @@ class HelpersTest(unittest.TestCase):
         default = load_config({}).proactive
         self.assertTrue(default.enabled)
         self.assertTrue(default.self_send)
-        self.assertEqual(default.sources, ("promise", "tension"))
+        self.assertEqual(
+            default.sources, ("promise", "tension", "follow_up", "silence")
+        )
 
         parsed = load_config(
             {
