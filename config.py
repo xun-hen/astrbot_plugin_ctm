@@ -332,6 +332,7 @@ class IntentConfig:
         persona_shadow: 影子模式（只计算建议，不实际切换）。
         min_residence_turns: 人格切换最小驻留轮数。
         relation_nudge: 是否用意图关系信号微调亲密度/张力。
+        persona_mode_prompts: daily/comfort/playful/serious 四种响应模式的软约束提示词。
     """
 
     enabled: bool = True
@@ -345,6 +346,14 @@ class IntentConfig:
     persona_shadow: bool = False
     min_residence_turns: int = 2
     relation_nudge: bool = True
+    persona_mode_prompts: dict[str, str] = field(
+        default_factory=lambda: {
+            "daily": "保持自然、简洁；不主动翻旧账，不强行抒情。",
+            "comfort": "先接住情绪再给建议；不要讲大道理，不要否定对方的感受。",
+            "playful": "可以适度玩笑与调侃；但先确认对方此刻接得住玩笑。",
+            "serious": "收敛玩笑；涉及承诺、约定、冲突时逐条确认，不臆测。",
+        }
+    )
 
 
 @dataclass(frozen=True)
@@ -655,6 +664,13 @@ def _load_expression(raw: dict[str, Any]) -> ExpressionConfig:
 def _load_intent(raw: dict[str, Any]) -> IntentConfig:
     """解析 `intent` 分组；缺键/非法值回退默认。"""
     defaults = IntentConfig()
+    mode_prompts = dict(defaults.persona_mode_prompts)
+    raw_prompts = raw.get("persona_mode_prompts")
+    if isinstance(raw_prompts, dict):
+        for key, fallback in defaults.persona_mode_prompts.items():
+            value = str(raw_prompts.get(key) or "").strip()
+            if value:
+                mode_prompts[key] = value
     return IntentConfig(
         enabled=_bool(raw, "enabled", defaults.enabled),
         rules_enabled=_bool(raw, "rules_enabled", defaults.rules_enabled),
@@ -692,6 +708,7 @@ def _load_intent(raw: dict[str, Any]) -> IntentConfig:
         relation_nudge=_bool(
             raw, "relation_nudge", defaults.relation_nudge
         ),
+        persona_mode_prompts=mode_prompts,
     )
 
 

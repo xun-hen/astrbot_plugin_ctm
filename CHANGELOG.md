@@ -5,9 +5,20 @@ CTM（AstrBot 话题织机）的变更记录。这里只写对用户可见或行
 **发布通道**
 
 - `main`：市场正式版 `v0.9.1`（稳定线）
-- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.43`（已推送 GitHub preview，未发布市场）
+- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.44`（已推送 GitHub preview，未发布市场）
 
 > 下文“预览版”默认指 GitHub `preview` 分支，不等于市场正式版。
+
+---
+
+## v0.9.2-preview.44 · 人格模式提示词可在设置中编辑
+
+- 说明：`daily / comfort / playful / serious` 是 CTM 按意图自动选择的四种回应模式，
+  不是 AstrBot 人格列表；之前只有 `intent.persona_router` 开关，没有可编辑的模式内容。
+- 设置 → 意图新增「人格模式提示词（daily / comfort / playful / serious）」对象分组，
+  可分别编辑四种模式的软约束；默认值与内置文案一致。
+- `IntentConfig.persona_mode_prompts` + `InjectionBuilder` 读取设置；留空回退默认。
+- schema 快照/配置快照更新；全量 441 tests OK。
 
 ---
 

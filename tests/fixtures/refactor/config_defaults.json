@@ -51,6 +51,12 @@
     "inject": true,
     "min_residence_turns": 2,
     "model_mode": "parallel",
+    "persona_mode_prompts": {
+      "comfort": "先接住情绪再给建议；不要讲大道理，不要否定对方的感受。",
+      "daily": "保持自然、简洁；不主动翻旧账，不强行抒情。",
+      "playful": "可以适度玩笑与调侃；但先确认对方此刻接得住玩笑。",
+      "serious": "收敛玩笑；涉及承诺、约定、冲突时逐条确认，不臆测。"
+    },
     "persona_router": true,
     "persona_shadow": false,
     "provider_id": "",

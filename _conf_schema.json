@@ -738,6 +738,33 @@
         "type": "bool",
         "default": true,
         "hint": "用意图关系信号小幅调整亲密度/张力。"
+      },
+      "persona_mode_prompts": {
+        "description": "人格模式提示词（daily / comfort / playful / serious）",
+        "type": "object",
+        "hint": "意图路由自动切到其中一种响应模式；这里可自定义每种模式的软约束。daily/comfort/playful/serious 不是 AstrBot 人格，而是 CTM 的四种回应方式。",
+        "items": {
+          "daily": {
+            "description": "daily：日常",
+            "type": "string",
+            "default": "保持自然、简洁；不主动翻旧账，不强行抒情。"
+          },
+          "comfort": {
+            "description": "comfort：安抚",
+            "type": "string",
+            "default": "先接住情绪再给建议；不要讲大道理，不要否定对方的感受。"
+          },
+          "playful": {
+            "description": "playful：轻松/玩笑",
+            "type": "string",
+            "default": "可以适度玩笑与调侃；但先确认对方此刻接得住玩笑。"
+          },
+          "serious": {
+            "description": "serious：认真",
+            "type": "string",
+            "default": "收敛玩笑；涉及承诺、约定、冲突时逐条确认，不臆测。"
+          }
+        }
       }
     }
   },

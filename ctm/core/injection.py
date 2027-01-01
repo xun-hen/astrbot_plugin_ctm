@@ -141,7 +141,7 @@ class InjectionBuilder:
             assertions=assertions,
             episodes=episodes,
             persona_mode=decision.persona_mode.value,
-            persona_constraint=PERSONA_CONSTRAINTS.get(decision.persona_mode, ""),
+            persona_constraint=self._mode_constraint(decision.persona_mode),
         )
         if relationship is None:
             start = text.find("【关系状态】")
@@ -225,6 +225,14 @@ class InjectionBuilder:
             used += cost
         return "\n".join(kept)
 
+    def _mode_constraint(self, mode: Any) -> str:
+        """读取设置里对应模式的软约束提示词；缺失时回退内置默认。"""
+        key = str(getattr(mode, "value", mode) or "")
+        intent_cfg = getattr(self._cfg, "intent", None)
+        prompts = getattr(intent_cfg, "persona_mode_prompts", None)
+        value = prompts.get(key) if isinstance(prompts, dict) else ""
+        return str(value or PERSONA_CONSTRAINTS.get(mode, ""))
+
     def _fixed_text(
         self,
         *,
@@ -239,7 +247,7 @@ class InjectionBuilder:
             f"上一话题：{previous_topic or '无'}\n"
             f"切换类型：{topic_action.value}\n"
             f"【人格提示】{persona_mode.value}\n"
-            f"约束：{PERSONA_CONSTRAINTS.get(persona_mode, '')}\n"
+            f"约束：{self._mode_constraint(persona_mode)}\n"
             f"【关系状态】亲密度 {relationship.intimacy if relationship else 0.5:.2f}；"
             f"张力 {relationship.tension if relationship else 0.0:.2f}\n"
         )
