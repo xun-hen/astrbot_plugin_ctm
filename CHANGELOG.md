@@ -5,9 +5,24 @@ CTM（AstrBot 话题织机）的变更记录。这里只写对用户可见或行
 **发布通道**
 
 - `main`：市场正式版 `v0.9.1`（稳定线）
-- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.45`（已推送 GitHub preview，未发布市场）
+- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.46`（已推送 GitHub preview，未发布市场）
 
 > 下文“预览版”默认指 GitHub `preview` 分支，不等于市场正式版。
+
+---
+
+## v0.9.2-preview.46 · QQ空间改为随机时间心血来潮发布
+
+- 不再在每条主动聊天消息送达后同步发空间。
+- 新增独立 QQ 空间随机说说循环（`_qzone_loop`）：
+  - 首次延迟基准 `qzone_first_delay_minutes=20`，实际约 10–30 分钟；
+  - 之后在 `qzone_min_interval_hours=4`–`qzone_max_interval_hours=12` 之间均匀随机；
+  - 静音时段自动顺延；`qzone:next_post_at` 持久化在 `plugin_meta`，reload 不重置；
+  - Qzone 插件晚加载时每 5 分钟探测；失败后约 5–30 分钟再试。
+- 随机说说不依赖 proactive intent：借用最近真实会话的模型/人格生成，只给角色心情/精力/健康与随机日常主题，不传私聊内容；模型失败用安全模板。
+- 概览 `proactive.qzone_next_at` 暴露下次计划；设置新增 `qzone_first_delay_minutes`、`qzone_min_interval_hours`、`qzone_max_interval_hours`。
+- 手动 `/ctm qzone status|post <文本>` 保留。
+- 全量 441 tests OK。
 
 ---
 

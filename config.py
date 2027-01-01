@@ -281,7 +281,10 @@ class ProactiveConfig:
         callback_plugins: 允许接管的宿主插件名；空=任意注册了钩子的插件。
         scan_interval_minutes: 后台扫描间隔（分钟）。
         allowed_platforms: 允许主动投递的平台名（空=全部）；用于避免串通道。
-        qzone_enabled: 检测到 astrbot_plugin_qzone 时，主动意图送达后同步发一条 QQ 空间说说。
+        qzone_enabled: 检测到 astrbot_plugin_qzone 时，随机时间主动发 QQ 空间说说。
+        qzone_min_interval_hours: 两次 QQ 空间说说最小间隔（小时）。
+        qzone_max_interval_hours: 两次 QQ 空间说说最大间隔（小时）。
+        qzone_first_delay_minutes: 首次随机说说的最小延迟基准（分钟）。
         timezone: 计算静音时段与每日上限用的时区（来自 basic.timezone）。
     """
 
@@ -301,6 +304,9 @@ class ProactiveConfig:
     scan_interval_minutes: int = 10
     allowed_platforms: tuple[str, ...] = ()
     qzone_enabled: bool = True
+    qzone_min_interval_hours: int = 4
+    qzone_max_interval_hours: int = 12
+    qzone_first_delay_minutes: int = 20
     timezone: str = "Asia/Shanghai"
 
 
@@ -652,6 +658,27 @@ def _load_proactive(raw: dict[str, Any], timezone: str) -> ProactiveConfig:
             raw, "allowed_platforms", defaults.allowed_platforms
         ),
         qzone_enabled=_bool(raw, "qzone_enabled", defaults.qzone_enabled),
+        qzone_min_interval_hours=_int(
+            raw,
+            "qzone_min_interval_hours",
+            defaults.qzone_min_interval_hours,
+            1,
+            168,
+        ),
+        qzone_max_interval_hours=_int(
+            raw,
+            "qzone_max_interval_hours",
+            defaults.qzone_max_interval_hours,
+            1,
+            336,
+        ),
+        qzone_first_delay_minutes=_int(
+            raw,
+            "qzone_first_delay_minutes",
+            defaults.qzone_first_delay_minutes,
+            1,
+            1440,
+        ),
         timezone=timezone,
     )
 

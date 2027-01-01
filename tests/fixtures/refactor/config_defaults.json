@@ -169,6 +169,9 @@
     "quiet_fuzz_minutes": 30,
     "quiet_hours": "23:00-08:00",
     "qzone_enabled": true,
+    "qzone_first_delay_minutes": 20,
+    "qzone_max_interval_hours": 12,
+    "qzone_min_interval_hours": 4,
     "scan_interval_minutes": 10,
     "self_send": true,
     "sources": [

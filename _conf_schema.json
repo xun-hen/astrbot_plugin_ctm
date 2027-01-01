@@ -969,7 +969,28 @@
         "description": "主动发 QQ 空间（检测到 astrbot_plugin_qzone 时）",
         "type": "bool",
         "default": true,
-        "hint": "主动意图实际送达后，用当前模型生成一条简短日常说说，经 QQ空间插件公开 API 发布；插件不存在/失败自动跳过，不影响聊天主动消息。"
+        "hint": "检测到 astrbot_plugin_qzone 时，按随机间隔主动发 QQ 空间说说（不是每条主动消息都发）；插件不存在/失败自动跳过。"
+      },
+      "qzone_min_interval_hours": {
+        "description": "QQ空间随机发说说的最小间隔（小时）",
+        "type": "int",
+        "default": 4,
+        "hint": "两次随机说说之间的最小间隔；默认 4 小时。",
+        "collapsed": true
+      },
+      "qzone_max_interval_hours": {
+        "description": "QQ空间随机发说说的最大间隔（小时）",
+        "type": "int",
+        "default": 12,
+        "hint": "两次随机说说之间的最大间隔；默认 12 小时（实际间隔在最小~最大之间随机）。",
+        "collapsed": true
+      },
+      "qzone_first_delay_minutes": {
+        "description": "QQ空间首次随机说说延迟基准（分钟）",
+        "type": "int",
+        "default": 20,
+        "hint": "启用/首次启动后随机等待约 0.5–1.5 倍该时间再发第一条；默认 20 分钟。",
+        "collapsed": true
       }
     }
   },

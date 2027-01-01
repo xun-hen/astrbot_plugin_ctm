@@ -18,6 +18,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import random
 import time
 from collections import deque
 from dataclasses import replace
@@ -63,7 +64,7 @@ from .ctm.perception import (
     component_types,
     with_media_placeholder,
 )
-from .ctm.proactive import ProactiveManager
+from .ctm.proactive import ProactiveManager, in_quiet_hours
 from .ctm.relationship import RelationshipManager
 from .ctm.runtime import default_active_plugin_slot
 from .ctm.store import Store
@@ -121,7 +122,7 @@ PROACTIVE_POLISH_PROMPT = """你是陪伴型助手。把给定的一句主动问
 保留原有事实与意图，不要新增任何信息，不要提问以外的新话题，只输出这一句话（不超过 40 字）。"""
 
 #: 主动意图送达后可选发一条 QQ 空间；只发安全的日常内容，不泄露私聊。
-PROACTIVE_QZONE_PROMPT = """你是角色本人，要在 QQ 空间发一条简短的日常说说。
+PROACTIVE_QZONE_PROMPT = """你是角色本人，突然有点心血来潮，想在 QQ 空间发一条简短的日常说说。
 只写 25–80 字中文正文，自然、口语、有一点生活感；可以体现此刻的心情或状态。
 不要提及聊天记录、具体用户、私事、承诺、健康诊断或任何隐私；不要提问、不要 Markdown、
 不要引号、不要链接、不要 emoji 堆砌。只输出说说正文，不要解释。"""
@@ -246,6 +247,7 @@ class CtmPlugin(Star):
         # M2 主动行为：实例在 initialize() 里才装配（需要长期记忆 store）。
         self._proactive: ProactiveManager | None = None
         self._proactive_task: asyncio.Task | None = None
+        self._qzone_task: asyncio.Task | None = None
         self._last_proactive_summary: dict[str, Any] = {}
         logger.info(f"[{PLUGIN_NAME}] 实例已构造 | 数据目录={self.data_dir}")
 
@@ -493,6 +495,8 @@ class CtmPlugin(Star):
         self._started = True
         if self.cfg.proactive.enabled:
             self._start_proactive()
+        if self.cfg.proactive.enabled and self.cfg.proactive.qzone_enabled:
+            self._start_qzone_loop()
         try:
             from .ctm.web_api import register_page_api
 
@@ -524,6 +528,13 @@ class CtmPlugin(Star):
             ):
                 await asyncio.wait_for(self._proactive_task, 3.0)
             self._proactive_task = None
+        if self._qzone_task is not None:
+            self._qzone_task.cancel()
+            with contextlib.suppress(
+                asyncio.CancelledError, asyncio.TimeoutError, Exception
+            ):
+                await asyncio.wait_for(self._qzone_task, 3.0)
+            self._qzone_task = None
         await self._await_bounded("archiver.stop", self.archiver.stop(3.0), 6.0)
         if self.lt is not None:
             await self._await_bounded("longterm.close", self.lt.close(), 3.0)
@@ -2290,7 +2301,6 @@ class CtmPlugin(Star):
                 polish=self._polish_proactive,
                 scene_renderer=self._proactive_scene,
                 session_resolver=self._resolve_proactive_session,
-                qzone_publisher=self._publish_proactive_qzone,
                 log=self._proactive_log,
             )
             self._proactive_task = asyncio.create_task(self._proactive_loop())
@@ -2431,31 +2441,147 @@ class CtmPlugin(Star):
         sessions = self.cfg.memory.shared_sessions.get(alias) or []
         return str(sessions[0]) if sessions else ""
 
-    async def _compose_qzone_post(self, intent: Any) -> str:
+    def _qzone_pick_session(self) -> str:
+        """随机说说借用一个最近真实会话的模型/人格，但不把该会话内容发出去。"""
+        try:
+            rows = self.store.recent_sessions(limit=50)
+        except Exception:  # noqa: BLE001
+            rows = []
+        for row in rows:
+            sid = str(row.get("session_id") or "")
+            if sid and ":" in sid and not sid.startswith("shared:"):
+                return sid
+        return ""
+
+    def _qzone_next_allowed(self, ts: float) -> float:
+        """如果落在静音时段，顺延到静音结束后的几分钟内随机一个点。"""
+        probe = float(ts)
+        cfg = self.cfg.proactive
+        for _ in range(24 * 12):
+            if not in_quiet_hours(
+                probe, cfg.quiet_hours, cfg.timezone, cfg.quiet_fuzz_minutes
+            ):
+                return probe
+            probe += 300.0
+        return probe
+
+    def _qzone_delay_seconds(self, *, initial: bool) -> float:
+        """随机间隔：首次约 0.5–1.5 倍首次延迟基准，之后在 min–max 之间均匀取。"""
+        cfg = self.cfg.proactive
+        if initial:
+            base = max(60.0, float(cfg.qzone_first_delay_minutes) * 60.0)
+            return random.uniform(base * 0.5, base * 1.5)
+        lo = min(cfg.qzone_min_interval_hours, cfg.qzone_max_interval_hours) * 3600.0
+        hi = max(cfg.qzone_min_interval_hours, cfg.qzone_max_interval_hours) * 3600.0
+        return random.uniform(max(60.0, lo), max(60.0, hi))
+
+    def _start_qzone_loop(self) -> None:
+        if self._qzone_task is not None and not self._qzone_task.done():
+            return
+        try:
+            self._qzone_task = asyncio.create_task(self._qzone_loop())
+            logger.info(
+                f"[{PLUGIN_NAME}] QQ空间随机说说已启用："
+                f"首次基准={self.cfg.proactive.qzone_first_delay_minutes}min，"
+                f"间隔={self.cfg.proactive.qzone_min_interval_hours}–"
+                f"{self.cfg.proactive.qzone_max_interval_hours}h"
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[{PLUGIN_NAME}] QQ空间随机说说启动失败：{exc}")
+
+    async def _qzone_loop(self) -> None:
+        """随机时间发 QQ 空间（心血来潮）；持久化 next_post_at，reload 不重置。"""
+        while self._started and self.cfg.proactive.qzone_enabled:
+            try:
+                now = time.time()
+                due = float(self.store.get_meta("qzone:next_post_at", 0.0) or 0.0)
+                if due <= 0:
+                    due = now + self._qzone_delay_seconds(initial=True)
+                    self.store.set_meta("qzone:next_post_at", due)
+                elif due < now - 120.0:
+                    # 长时间停机后的旧计划：不立刻打卡，像人一样过一会儿再发。
+                    due = now + random.uniform(30.0, 180.0)
+                    self.store.set_meta("qzone:next_post_at", due)
+                wait = max(1.0, min(due - time.time(), 3600.0))
+                await asyncio.sleep(wait)
+                if not self._started or not self.cfg.proactive.qzone_enabled:
+                    return
+                now = time.time()
+                if now < due - 0.5:
+                    continue
+                allowed = self._qzone_next_allowed(now)
+                if allowed > now + 0.5:
+                    self.store.set_meta("qzone:next_post_at", allowed)
+                    continue
+                from .ctm.integrations.qzone import find_qzone_plugin
+
+                if find_qzone_plugin() is None:
+                    # 插件可能晚于 CTM 加载；5 分钟后再探测，不提前消耗随机间隔。
+                    self.store.set_meta("qzone:next_post_at", now + 300.0)
+                    continue
+                ok = await self._publish_qzone_now()
+                if ok:
+                    logger.info(f"[{PLUGIN_NAME}] QQ空间随机说说已发布")
+                    delay = self._qzone_delay_seconds(initial=False)
+                else:
+                    delay = min(1800.0, max(300.0, self._qzone_delay_seconds(initial=True) * 0.5))
+                next_due = self._qzone_next_allowed(time.time() + delay)
+                self.store.set_meta("qzone:next_post_at", next_due)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - 单轮失败继续下一轮
+                logger.warning(f"[{PLUGIN_NAME}] QQ空间随机说说循环异常：{exc}")
+                try:
+                    self.store.set_meta("qzone:next_post_at", time.time() + 300.0)
+                except Exception:  # noqa: BLE001
+                    pass
+                await asyncio.sleep(60.0)
+
+    async def _compose_qzone_post(self, intent: Any | None = None) -> str:
         """生成一条不泄露私聊的 QQ 空间日常说说；模型失败时回退人格模板。"""
-        persona_key = str(getattr(intent, "persona_key", "default") or "default")
+        session_id = ""
+        persona_key = "default"
+        role_theme = ""
+        if intent is not None:
+            session_id = str(getattr(intent, "session_id", "") or "")
+            persona_key = str(getattr(intent, "persona_key", "default") or "default")
+            kind = str(getattr(intent, "kind", "check_in") or "check_in")
+            role_theme = {
+                "promise": "想起一件记挂的小事（不要写具体内容）",
+                "follow_up": "惦记的事情有了新的进展（不要写具体内容）",
+                "tension": "安静地缓一缓心情",
+                "check_in": "记录此刻的日常",
+            }.get(kind, "记录此刻的日常")
+        else:
+            session_id = self._qzone_pick_session()
+            if session_id:
+                try:
+                    persona_key = str(
+                        await self._persona_key_for(session_id) or "default"
+                    )
+                except Exception:  # noqa: BLE001
+                    persona_key = "default"
+            role_theme = random.choice(
+                [
+                    "随手记一笔此刻的日常，有一点心血来潮",
+                    "忽然想起的某个平常瞬间（不要写具体人和事）",
+                    "今天的一点小心情",
+                    "像普通人发空间一样，记录此刻的状态",
+                ]
+            )
         state = self._load_character_state(persona_key)
         mood_state = str(getattr(state, "mood_state", "calm") or "calm")
         health_state = str(getattr(state, "health_state", "healthy") or "healthy")
         energy = float(getattr(state, "energy", 1.0) or 0.0)
         mood_cn = character_mod.MOOD_STATE_CN.get(mood_state, "平静")
         health_cn = character_mod.HEALTH_STATE_CN.get(health_state, "健康")
-        kind = str(getattr(intent, "kind", "check_in") or "check_in")
-        theme = {
-            "promise": "想起一件记挂的小事（不要写具体内容）",
-            "follow_up": "惦记的事情有了新的进展（不要写具体内容）",
-            "tension": "安静地缓一缓心情",
-            "check_in": "记录此刻的日常",
-        }.get(kind, "记录此刻的日常")
         user = (
             f"当前时间：{time.strftime('%Y-%m-%d %H:%M', time.localtime())}\n"
             f"角色状态：心情{mood_cn}，精力{energy:.2f}，健康{health_cn}\n"
-            f"主题：{theme}\n请写这条 QQ 空间说说。"
+            f"主题：{role_theme}\n请写这条 QQ 空间说说。"
         )
         try:
-            provider = await self._resolve_provider(
-                str(getattr(intent, "session_id", "") or ""), ""
-            )
+            provider = await self._resolve_provider(session_id, "")
         except Exception:  # noqa: BLE001
             provider = None
         if provider is not None and hasattr(provider, "text_chat"):
@@ -2484,8 +2610,8 @@ class CtmPlugin(Star):
             return "今天有点累，给自己留一点发呆的时间。"
         return "今天也在好好生活，记一笔平淡的小日常。"
 
-    async def _publish_proactive_qzone(self, intent: Any) -> bool:
-        """主动意图送达后，若检测到 astrbot_plugin_qzone 则发一条空间说说。"""
+    async def _publish_qzone_now(self) -> bool:
+        """随机时间发布一条 QQ 空间说说（仅当 astrbot_plugin_qzone 已加载）。"""
         if not bool(getattr(self.cfg.proactive, "qzone_enabled", True)):
             return False
         try:
@@ -2493,21 +2619,21 @@ class CtmPlugin(Star):
 
             if find_qzone_plugin() is None:
                 return False
-            text = await self._compose_qzone_post(intent)
+            text = await self._compose_qzone_post(None)
             if not text:
                 return False
             result = await publish_qzone_text(text)
             if not result.get("ok"):
                 logger.warning(
-                    f"[{PLUGIN_NAME}] 主动发 QQ 空间失败：{result.get('error')}"
+                    f"[{PLUGIN_NAME}] QQ空间随机说说发布失败：{result.get('error')}"
                 )
                 return False
             logger.info(
-                f"[{PLUGIN_NAME}] 主动发 QQ 空间成功 tid={result.get('tid') or '-'}"
+                f"[{PLUGIN_NAME}] QQ空间随机说说成功 tid={result.get('tid') or '-'}"
             )
             return True
-        except Exception as exc:  # noqa: BLE001 - QQ空间失败不影响主动聊天消息
-            logger.warning(f"[{PLUGIN_NAME}] 主动发 QQ 空间异常：{exc}")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[{PLUGIN_NAME}] QQ空间随机说说异常：{exc}")
             return False
 
     async def _proactive_scene(self, session_id: str, intent: Any) -> str:
