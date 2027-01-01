@@ -213,9 +213,16 @@ class PageApi:
             )
         except Exception:  # noqa: BLE001
             pending = 0
+        try:
+            from .integrations.qzone import qzone_available
+
+            qzone_on = qzone_available()
+        except Exception:  # noqa: BLE001
+            qzone_on = False
         return {
             "enabled": True,
             "pending": pending,
+            "qzone_available": bool(qzone_on),
             "last_scan": getattr(plugin, "_last_proactive_summary", {}) or {},
         }
 

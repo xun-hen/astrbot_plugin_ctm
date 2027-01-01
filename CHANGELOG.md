@@ -5,9 +5,24 @@ CTM（AstrBot 话题织机）的变更记录。这里只写对用户可见或行
 **发布通道**
 
 - `main`：市场正式版 `v0.9.1`（稳定线）
-- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.44`（已推送 GitHub preview，未发布市场）
+- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.45`（已推送 GitHub preview，未发布市场）
 
 > 下文“预览版”默认指 GitHub `preview` 分支，不等于市场正式版。
+
+---
+
+## v0.9.2-preview.45 · 主动发 QQ 空间（可选接入 astrbot_plugin_qzone）
+
+- 检测已加载的 `astrbot_plugin_qzone`（Zhalstar）实例与公开 `qzone_api`；插件不存在/未激活时
+  静默跳过，不影响原有聊天主动消息。
+- 每次主动意图实际送达（`sent` 或宿主 `acked`）后，可选同步发布一条 QQ 空间说说：
+  - 当前会话模型按「角色此刻 + 主题」生成 25–80 字日常内容；失败回退安全模板；
+  - 不把私聊记录/具体用户/承诺/健康诊断交给模型，只给心情/精力/健康与通用主题；
+  - 通过 `qzone_api.publish(text, images=[], client=...)` 发布，`client` 用 Qzone 插件的 `cfg.get_client()`。
+- 新增 `proactive.qzone_enabled`（默认 true）；`ProactiveManager` 新增 `qzone_publisher` 回调，
+  `last_scan` 增加 `qzone` 计数；概览 `proactive.qzone_available` 显示是否检测到插件。
+- 新增 `/ctm qzone status|post <文本>`（管理员命令），用于检测插件和手动测试发布。
+- 新增 `ctm/integrations/qzone.py`；schema/配置快照更新；全量 441 tests OK。
 
 ---
 

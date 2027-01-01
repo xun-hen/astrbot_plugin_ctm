@@ -168,6 +168,7 @@
     "polish_provider_id": "",
     "quiet_fuzz_minutes": 30,
     "quiet_hours": "23:00-08:00",
+    "qzone_enabled": true,
     "scan_interval_minutes": 10,
     "self_send": true,
     "sources": [

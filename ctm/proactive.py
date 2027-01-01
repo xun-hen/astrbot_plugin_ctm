@@ -184,6 +184,7 @@ class ProactiveManager:
         polish: Callable[[str, str], Awaitable[str | None]] | None = None,
         scene_renderer: Callable[[str, Any], Awaitable[str]] | None = None,
         session_resolver: Callable[[str], str] | None = None,
+        qzone_publisher: Callable[[ProactiveIntent], Awaitable[bool]] | None = None,
         log: Callable[..., None] | None = None,
     ) -> None:
         """初始化。
@@ -199,6 +200,7 @@ class ProactiveManager:
             character_getter: `(persona_key) -> CharacterState | None`，精力门用。
             polish: `async (session_id, text) -> text | None`，可选润色。
             session_resolver: 把共享记忆 scope 的 `shared:<alias>` 解析回真实平台会话。
+            qzone_publisher: 可选；主动意图送达后同步发 QQ 空间，返回是否成功。
             log: 结构化日志回调。
         """
         self._store = store
@@ -212,6 +214,7 @@ class ProactiveManager:
         self._polish = polish
         self._scene_renderer = scene_renderer
         self._resolve_session = session_resolver
+        self._qzone_publisher = qzone_publisher
         self._log = log or (lambda *args, **kwargs: None)
 
     # ------------------------------------------------------------------ 扫描
@@ -437,6 +440,7 @@ class ProactiveManager:
             "acked": 0,
             "pending": 0,
             "skipped": {},
+            "qzone": 0,
             "purged": 0,
         }
         if not self._cfg.enabled:
@@ -469,6 +473,19 @@ class ProactiveManager:
                 summary["acked"] += 1
             else:
                 summary["pending"] += 1
+            if (
+                status in (STATUS_SENT, STATUS_ACKED)
+                and self._qzone_publisher is not None
+            ):
+                try:
+                    if bool(await self._qzone_publisher(intent)):
+                        summary["qzone"] = int(summary.get("qzone") or 0) + 1
+                except Exception as exc:  # noqa: BLE001 - 空间发布失败不影响聊天主动消息
+                    self._log(
+                        "WARN_PROACTIVE_QZONE",
+                        session_id=intent.session_id,
+                        error=str(exc),
+                    )
         return summary
 
     def _persist(self, candidate: Candidate, now: float) -> ProactiveIntent | None:

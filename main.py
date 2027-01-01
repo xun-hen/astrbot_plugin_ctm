@@ -120,6 +120,12 @@ SUMMARY_SYSTEM_PROMPT = """你是对话归档员。把给定的对话片段压�
 PROACTIVE_POLISH_PROMPT = """你是陪伴型助手。把给定的一句主动问候改写得自然、口语化、有温度，
 保留原有事实与意图，不要新增任何信息，不要提问以外的新话题，只输出这一句话（不超过 40 字）。"""
 
+#: 主动意图送达后可选发一条 QQ 空间；只发安全的日常内容，不泄露私聊。
+PROACTIVE_QZONE_PROMPT = """你是角色本人，要在 QQ 空间发一条简短的日常说说。
+只写 25–80 字中文正文，自然、口语、有一点生活感；可以体现此刻的心情或状态。
+不要提及聊天记录、具体用户、私事、承诺、健康诊断或任何隐私；不要提问、不要 Markdown、
+不要引号、不要链接、不要 emoji 堆砌。只输出说说正文，不要解释。"""
+
 
 class CtmPlugin(Star):
     """与你的记忆相伴插件主体（原「对话认知中枢」）。"""
@@ -2284,6 +2290,7 @@ class CtmPlugin(Star):
                 polish=self._polish_proactive,
                 scene_renderer=self._proactive_scene,
                 session_resolver=self._resolve_proactive_session,
+                qzone_publisher=self._publish_proactive_qzone,
                 log=self._proactive_log,
             )
             self._proactive_task = asyncio.create_task(self._proactive_loop())
@@ -2423,6 +2430,85 @@ class CtmPlugin(Star):
         alias = raw.split(":", 1)[1]
         sessions = self.cfg.memory.shared_sessions.get(alias) or []
         return str(sessions[0]) if sessions else ""
+
+    async def _compose_qzone_post(self, intent: Any) -> str:
+        """生成一条不泄露私聊的 QQ 空间日常说说；模型失败时回退人格模板。"""
+        persona_key = str(getattr(intent, "persona_key", "default") or "default")
+        state = self._load_character_state(persona_key)
+        mood_state = str(getattr(state, "mood_state", "calm") or "calm")
+        health_state = str(getattr(state, "health_state", "healthy") or "healthy")
+        energy = float(getattr(state, "energy", 1.0) or 0.0)
+        mood_cn = character_mod.MOOD_STATE_CN.get(mood_state, "平静")
+        health_cn = character_mod.HEALTH_STATE_CN.get(health_state, "健康")
+        kind = str(getattr(intent, "kind", "check_in") or "check_in")
+        theme = {
+            "promise": "想起一件记挂的小事（不要写具体内容）",
+            "follow_up": "惦记的事情有了新的进展（不要写具体内容）",
+            "tension": "安静地缓一缓心情",
+            "check_in": "记录此刻的日常",
+        }.get(kind, "记录此刻的日常")
+        user = (
+            f"当前时间：{time.strftime('%Y-%m-%d %H:%M', time.localtime())}\n"
+            f"角色状态：心情{mood_cn}，精力{energy:.2f}，健康{health_cn}\n"
+            f"主题：{theme}\n请写这条 QQ 空间说说。"
+        )
+        try:
+            provider = await self._resolve_provider(
+                str(getattr(intent, "session_id", "") or ""), ""
+            )
+        except Exception:  # noqa: BLE001
+            provider = None
+        if provider is not None and hasattr(provider, "text_chat"):
+            try:
+                response = await asyncio.wait_for(
+                    provider.text_chat(
+                        system_prompt=PROACTIVE_QZONE_PROMPT,
+                        contexts=[{"role": "user", "content": user}],
+                        request_max_retries=1,
+                    ),
+                    timeout=10.0,
+                )
+                text = str(getattr(response, "completion_text", "") or "").strip()
+                text = text.splitlines()[0].strip().strip("“”\"'")[:160] if text else ""
+                if text:
+                    return text
+            except Exception:  # noqa: BLE001 - 模型失败回退安全模板
+                pass
+        if health_state in ("sick", "weak"):
+            return "今天状态一般，想把脚步放慢一点，早点休息。"
+        if mood_state in ("sad", "low"):
+            return "今天有点安静，先把心情放在这里，慢慢来。"
+        if mood_state in ("happy", "excited"):
+            return "今天心情不错，随手记一笔，愿明天也一样好。"
+        if energy < 0.35:
+            return "今天有点累，给自己留一点发呆的时间。"
+        return "今天也在好好生活，记一笔平淡的小日常。"
+
+    async def _publish_proactive_qzone(self, intent: Any) -> bool:
+        """主动意图送达后，若检测到 astrbot_plugin_qzone 则发一条空间说说。"""
+        if not bool(getattr(self.cfg.proactive, "qzone_enabled", True)):
+            return False
+        try:
+            from .ctm.integrations.qzone import find_qzone_plugin, publish_qzone_text
+
+            if find_qzone_plugin() is None:
+                return False
+            text = await self._compose_qzone_post(intent)
+            if not text:
+                return False
+            result = await publish_qzone_text(text)
+            if not result.get("ok"):
+                logger.warning(
+                    f"[{PLUGIN_NAME}] 主动发 QQ 空间失败：{result.get('error')}"
+                )
+                return False
+            logger.info(
+                f"[{PLUGIN_NAME}] 主动发 QQ 空间成功 tid={result.get('tid') or '-'}"
+            )
+            return True
+        except Exception as exc:  # noqa: BLE001 - QQ空间失败不影响主动聊天消息
+            logger.warning(f"[{PLUGIN_NAME}] 主动发 QQ 空间异常：{exc}")
+            return False
 
     async def _proactive_scene(self, session_id: str, intent: Any) -> str:
         """主动消息发送前的人格场景片段；未开启时返回空串（行为不变）。"""

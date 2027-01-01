@@ -30,6 +30,7 @@ USAGE = """CTM 管理命令：
 /ctm stale mark <id前缀>  把一条过期事实标为 stale（不再注入）
 /ctm character           查看本会话 persona 的角色状态（M1）
 /ctm sessions            列出最近的会话 ID（用于设置共享记忆）
+/ctm qzone status|post <text>  检测/手动测试 astrbot_plugin_qzone 集成
 /ctm intents [n]         查看最近的主动意图（M2）
 /ctm expression off|on|status  本会话临时关闭/开启分句（EVL）
 /ctm persona status|diff|log|revert|anchor show|reset confirm  人格状态层
@@ -79,6 +80,8 @@ class CtmCommands:
             return await self.longterm(event, args)
         if command == "sessions":
             return await self.sessions(event, args)
+        if command == "qzone":
+            return await self.qzone(event, args)
         if command == "forget":
             return await self.forget(event, args)
         if command == "persona":
@@ -291,6 +294,33 @@ class CtmCommands:
                 when = "-"
             lines.append(f"{sid}  [{tag}]  {when}")
         return "\n".join(lines)
+
+    async def qzone(self, event: Any, args: list[str]) -> str:
+        """`/ctm qzone status|post <text>`：检测并手动测试 QQ空间插件集成。"""
+        plugin = self._plugin
+        from .integrations.qzone import find_qzone_plugin, publish_qzone_text
+
+        action = args[0] if args else "status"
+        if action == "status":
+            found = find_qzone_plugin()
+            enabled = bool(getattr(plugin.cfg.proactive, "qzone_enabled", True))
+            if found is None:
+                return "未检测到已加载的 astrbot_plugin_qzone；主动发 QQ 空间会自动跳过。"
+            return (
+                "已检测到 astrbot_plugin_qzone（qzone_api 可用）；"
+                f"主动发 QQ 空间：{'开' if enabled else '关'}。"
+            )
+        if action == "post":
+            text = " ".join(args[1:]).strip()
+            if not text:
+                return "用法：/ctm qzone post <文本>"
+            if find_qzone_plugin() is None:
+                return "未检测到已加载的 astrbot_plugin_qzone。"
+            result = await publish_qzone_text(text)
+            if result.get("ok"):
+                return "已发布到 QQ 空间。"
+            return f"发布失败：{result.get('error') or 'unknown'}"
+        return "用法：/ctm qzone status|post <文本>"
 
     async def forget(self, event: Any, args: list[str]) -> str:
         """`/ctm forget <id前缀>`：撤销误写入的长期记忆（memory.revoke 入口）。"""

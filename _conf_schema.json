@@ -964,6 +964,12 @@
         "default": [],
         "hint": "留空=全部平台；可避免串通道。",
         "collapsed": true
+      },
+      "qzone_enabled": {
+        "description": "主动发 QQ 空间（检测到 astrbot_plugin_qzone 时）",
+        "type": "bool",
+        "default": true,
+        "hint": "主动意图实际送达后，用当前模型生成一条简短日常说说，经 QQ空间插件公开 API 发布；插件不存在/失败自动跳过，不影响聊天主动消息。"
       }
     }
   },
