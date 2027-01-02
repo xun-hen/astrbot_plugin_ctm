@@ -394,27 +394,40 @@ class Retriever:
     def _mmr_order(
         self, scored: list[tuple[float, dict[str, Any]]]
     ) -> list[tuple[float, dict[str, Any]]]:
-        """最大边际相关重排：分数高但和已选内容重叠的候选降序。"""
-        remaining = list(scored)
+        """最大边际相关重排：只重排头部候选，预计算 2-gram 避免 O(n²) 超时。"""
+        if len(scored) <= 1:
+            return list(scored)
+        head_size = 48
+        head = list(scored[:head_size])
+        tail = list(scored[head_size:])
+        grams = {
+            index: _bigrams(str(row.get("content") or ""))
+            for index, (_score, row) in enumerate(head)
+        }
+        remaining = list(range(len(head)))
         ordered: list[tuple[float, dict[str, Any]]] = []
-        chosen_texts: list[str] = []
+        chosen: list[set[str]] = []
         lam = max(0.0, min(1.0, float(self.cfg.recall_mmr_lambda)))
         while remaining:
-            best_index = 0
+            best_pos = 0
             best_mmr = -1.0
-            for index, (score, row) in enumerate(remaining):
-                text = str(row.get("content") or "")
-                redundancy = max(
-                    (_overlap(text, other) for other in chosen_texts), default=0.0
-                )
+            for pos, index in enumerate(remaining):
+                score, _row = head[index]
+                gram = grams[index]
+                redundancy = 0.0
+                for other in chosen:
+                    if gram and other:
+                        redundancy = max(
+                            redundancy, len(gram & other) / min(len(gram), len(other))
+                        )
                 mmr = score * (1.0 - lam * redundancy)
                 if mmr > best_mmr:
                     best_mmr = mmr
-                    best_index = index
-            score, row = remaining.pop(best_index)
-            ordered.append((score, row))
-            chosen_texts.append(str(row.get("content") or ""))
-        return ordered
+                    best_pos = pos
+            index = remaining.pop(best_pos)
+            ordered.append(head[index])
+            chosen.append(grams[index])
+        return ordered + tail
 
     def _near_duplicate(
         self, row: dict[str, Any], selected: list[dict[str, Any]]

@@ -1110,6 +1110,7 @@ class LongTermMemory:
         result = Retriever(cfg).select(rows, query=query or "")
         return {
             "query": query,
+            "strategy": "bm25+mmr" if cfg.recall_bm25_enabled else "overlap",
             "scopes": [f"{a}:{b}" for a, b in scopes],
             "hits": result.hits,
             "injected": len(result.rows),
