@@ -1,380 +1,428 @@
 # 与你的记忆相伴（CTM）技术设计
 
-> **实现状态：v0.2 已落地**。长期记忆（`ctm/longterm/`）、话题软边界、关系状态、
-> 异步归档与单点注入均已实现并通过 `tests/`；本文档作为设计基线保留，适配器与
-> Embedding 等增强仍按 §10 里程碑推进。
-
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | TDD-CTM-001 |
-| 版本 | **v0.2-framework**（骨架定稿：模块边界 / 接口 / DDL / 失败码 / 里程碑） |
-| 状态 | v0.2 已实现（骨架 + 长期记忆 + 话题/关系/归档）；适配器与 Embedding 为后续里程碑 |
-| 最后更新 | 2026-10-26 |
+| 版本 | **v0.9.2-preview.48**（2027-01-02） |
+| 状态 | 已实现；预览线（`preview` 分支），未发布市场 |
 | 目标平台 | AstrBot `>= 4.26`，Python 3.10+ |
-| 代码基线 | 本地 `astrbot-src/`（hook 与 `ProviderRequest` 已核对） |
-| 关联 | `astrbot_plugin_topic_router_pro`（迁移来源，源码不在本仓库）、`astrbot_plugin_msg_aggregator`（聚合层教训来源） |
+| 数据库 | SQLite，schema v7；当前 19 张表（含 `sqlite_sequence`） |
+| 配置分组 | 14 组：`basic / memory / longterm / topic / intent / character / proactive / expression / evl / relationship / injection / adapter / observability / persona` |
+| 参考 | `MEMORY_UPGRADE_PLAN.md`（生命周期/召回/一致性/证据/面板已实施） |
 
 ### 变更记录
 
 | 版本 | 变更 |
 | --- | --- |
-| v0.1 | 首版：话题栈 + 软边界 + 统一注入 + 决策日志 |
-| v0.2 | 详细设计：断言/情节、关系状态、预算装箱、适配器、DDL、测试矩阵、迁移点 |
-| **v0.2-framework** | **本次**：落成可填实现的骨架。新增 §2 文件地图、§5 十条工程不变量、§8 失败码矩阵、§12 已知缺口（D1、GAP-1~7、Q1~Q6）；修正 v0.2 中三处"设计成立但落地缺表/缺触发器"的问题 |
-
-> **骨架版的判断**：v0.2 的设计在"做什么"上已经完整，但有三处只在纸上成立：
-> ① 话题状态机需要**逐轮持久化三个会话级计数**，DDL 里没有表（D1）；
-> ② 文档给了 `pop_to_previous()` 却没定义**何时**弹栈（GAP-2）；
-> ③ `turns_since_switch` 的语义没写死，直接实现会与 `min_turns_before_switch`
-> 互相抵消（GAP-3）。这三处不先钉死，M1 写出来的东西会"能跑但判定永远不触发"。
+| v0.2 | 首版架构：话题栈 + 软边界 + 统一注入 + 长期记忆 + 关系 |
+| v0.4–v0.8 | 消息聚合、长短期记忆、TopicJudge、适配器、面板与自检、市场审查修正 |
+| v0.9.0-preview | M1 角色状态 / M2 主动行为 / M3 表达编排 / M4 策略可视化 / M5 拓展注册 / M6 平台能力；登录页与同行小屋 |
+| v0.9.0-preview.31–33 | 记忆模块化、人格状态层 L/M/S、proactive 场景渲染 |
+| v0.9.2-preview.34–37 | 异步人格抽取、M/S 来源分流、人格就寝决策与除夕/跨年规则、长期记忆特殊日例外 |
+| v0.9.2-preview.38–40 | 单滑块情绪、角色健康（只跟角色自身）、同行小屋/同行空间角色面板 |
+| v0.9.2-preview.41–42 | 多会话共享记忆、设置页共享列表、旧记忆迁移 |
+| v0.9.2-preview.43–46 | 主动消息激活修复（silence/follow_up/阈值/首扫）、人格模式提示词、QQ空间随机说说 |
+| v0.9.2-preview.47 | 白天休息恢复精力（rest window + 空闲休息） |
+| **v0.9.2-preview.48** | **记忆系统升级：生命周期/TTL、BM25+MMR、修订号校验、证据链、管理面板** |
 
 ---
 
 ## 1. 定位与边界
 
-CTM 是**边界传感器 + 上下文编排器**，不是"更大的记忆插件"：
+CTM 是 **对话认知与表达层**，不是替代 AstrBot 的平台或模型层：
 
-* 它决定"话题变没变"（边界），决定"这一轮该带哪些记忆"（编排），
-  并用一个人格模式解释"为什么这样接话"（解释）；
-* 它不负责平台适配、不做消息发送、不做命令解析（交给 AstrBot 与其他插件）；
-* 它不重新实现向量检索；向量只是 §3.2 相似度栈的一个可选实现。
+- **记忆**：短期记忆（话题摘要/断言/情节）+ 长期记忆（`lt_memories`）两路；按预算注入；
+- **连续性**：话题软边界/回溯/硬切；关系状态、角色状态与人格状态 L/M/S；
+- **人味**：意图感知、人格模式路由（daily/comfort/playful/serious）、表达变异（EVL）、短消息分段；
+- **主动**：promise/tension/follow_up/silence 候选 → 闸门 → 原会话自发送；可选随机发 QQ 空间；
+- **自包含**：本地 SQLite、单连接 + 单写 worker、零第三方依赖；外部适配器/插件均可降级；
+- **可解释**：`turn_logs`、`/ctm why`、`last_recall`、`/memory/trace`、`/memory/recall-test`。
 
-### 1.1 做什么 / 不做什么
+### 不做
 
-| 做 | 不做 |
-| --- | --- |
-| 每轮一次联合决策（`TurnDecision`） | 每个模块各注入一段 Prompt |
-| 软边界压栈、回溯弹栈 | 换话题就清空上下文 |
-| 按 Token 预算装箱注入 | 无上限地把所有记忆塞进 Prompt |
-| 归档异步、单 worker 串行写 | 在消息链路上做同步数据库写 |
-| 适配外部记忆后端，失败回退 | 依赖外部插件才能启动 |
-| 决策可回放（`turn_logs`） | 只写"已注入"日志，无法解释为什么 |
-
-### 1.2 与三个既有件的关系
-
-| 既有件 | 关系 | 落地方式 |
-| --- | --- | --- |
-| 话题路由器Pro | 升级来源：它的感知与话题判定并入 CTM | §13 的 patch 点；旧插件在 CTM 启用后应停用 |
-| msg_aggregator | **不得同装**：CTM 自带聚合层（priority=1000） | 聚合实现见 GAP-4（v0.1 先逐条处理） |
-| LivingMemory / memory_companion | 可选后端 | `ctm/adapters/`，失败回退 SQLite，永不阻塞启动 |
+- 不把 LivingMemory / FAISS / Embedding / 图谱作为依赖或默认后端；
+- 不把 CTM 改成第三方记忆插件的消费者；
+- 不改写 `system_prompt`（市场审查约束）；
+- 不在消息热路径做同步 LLM 或同步大 DB 写；
+- 不做跨会话/群发主动消息；Qzone 只通过已安装的 `astrbot_plugin_qzone` 公开接口发布。
 
 ---
 
-## 2. 文件地图与依赖方向
+## 2. 文件地图（当前）
 
 ```
 astrbot_plugin_ctm/
-├── metadata.yaml          插件元数据
-├── _conf_schema.json      面板 schema（默认值的唯一来源之一）
-├── config.py              强类型配置（另一个默认值来源）+ load_config()
-├── main.py                接线：4 个 hook、生命周期、单例、DB 路径解析
+├── main.py                      唯一装配点：hook、生命周期、主动/QQ空间循环、页面注册
+├── config.py                    强类型配置 + load_config()（与 _conf_schema.json 对齐）
+├── _conf_schema.json            面板 schema（14 组）
 ├── ctm/
-│   ├── enums.py           全部字符串枚举（与 DB 列/JSON 一一对应）
-│   ├── observability.py   LogCode + log_event + Diag 计数
-│   ├── perception.py      PerceptionSignal / Perception（纯规则，<5ms）
-│   ├── textsim.py         SimilarityScorer / LexicalScorer / topic_similarity
-│   ├── topic_state.py     TopicNode / TopicState / TopicStateMachine
-│   ├── memory_store.py    RecallItem / MemoryStore（召回 + 打分 + 写入）
-│   ├── relationship.py    RelationshipState / RelationshipManager
-│   ├── cognition.py       TurnDecision / Cognition（决策顺序的唯一实现）
-│   ├── injection.py       InjectionBuilder（plan/pack/build/cap）+ 模板
-│   ├── archiver.py        ArchiveJob / Archiver（asyncio 单 worker）
-│   ├── store.py           Store：唯一 SQL 出入口
-│   ├── commands.py        CtmCommands（/ctm 子命令）
-│   ├── adapters/          MemoryAdapter + sqlite / living_memory / memory_companion
-│   └── sql/001_init.sql   DDL
-├── docs/DESIGN.md         本文件
-└── tests/                 测试计划与后续用例
+│   ├── core/
+│   │   ├── memory_caller.py     core → memory 的唯一接线（召回/写入/工具/就寝检索）
+│   │   └── injection.py         InjectionBuilder：模板/预算/临时内容注入（旧 ctm/injection.py 为兼容门面）
+│   ├── memory/                  recall/write/store/agentic 子模块（short/long/fusion/conflict）
+│   ├── memory_store.py          短期记忆评分（relevance/salience/recency/usage + 缓存）
+│   ├── longterm/
+│   │   ├── store.py             lt_memories / lt_audit / lt_evidence；迁移前 backup；生命周期 SQL
+│   │   ├── manager.py           抽取队列、候选合并、TTL、supersede、use_count、修订号校验、管理方法
+│   │   ├── retriever.py         overlap + BM25/IDF + MMR + 近重复压制 + 探索位
+│   │   ├── config.py            LongTermConfig（回召权重、TTL、MCP 预算等）
+│   │   └── extractor.py / prompts.py
+│   ├── persona/                 L/M/S 状态、抽取、演化、渲染、存储；sleep.py 就寝决策
+│   ├── character.py             精力/心情滑块/健康/休息；角色片段渲染
+│   ├── proactive.py             主动候选/闸门/落库/投递；qzone_publisher 可选钩子
+│   ├── intent/                  意图规则+模型融合、人格路由、关系微调
+│   ├── evl/                     分句、语气词、模糊、不完美、typing
+│   ├── shared/                  types、session_groups（共享 alias）、session_migration
+│   ├── integrations/qzone.py    可选检测 astrbot_plugin_qzone 并调用 qzone_api
+│   ├── adapters/                记忆适配器（sqlite / living_memory / memory_companion 兼容）
+│   ├── store.py                 CTM 主 SQLite 入口（唯一 SQL 出口之一；longterm 另有独立 store）
+│   ├── commands.py              /ctm 管理命令
+│   ├── web_api.py               /memory/detail、/memory/trace、/memory/recall-test 等页面 API
+│   ├── sql/                     001–007 迁移（sessions/topics/memories/…/persona_changes）
+│   ├── auth.py / selfcheck.py / strategies.py / registry.py / capabilities.py / ...
+├── pages/login/                 同行小屋（登录/新手/长期记忆/角色/主动/策略/健康）
+├── pages/status/                旧「同行空间」只读状态页（含角色状态面板）
+├── docs/                        DESIGN / MEMORY_UPGRADE_PLAN / PERSONA / ROADMAP / ...
+└── tests/                       441 条测试（标准库 unittest）
 ```
 
-### 2.1 依赖规则
+### 依赖规则（更新）
 
-| 规则 | 理由 |
+| 规则 | 说明 |
 | --- | --- |
-| `ctm/*` **不得 import `astrbot`** | 核心逻辑可脱离 AstrBot 单测；唯一依赖点在 `main.py`，两个外部适配器只接收 `Context` 参数 |
-| `ctm/store.py` 不 import 上层模块，只收发 `dict` | 避免"实体类 ↔ 持久层"循环；行结构由 DDL 定义 |
-| `ctm/injection.py` 只在 `TYPE_CHECKING` 下 import `cognition` | 打破 cognition ↔ injection 的运行时循环 |
-| `config.py` 是叶子模块 | 被 `main.py` 与 `ctm/*` 单向消费；它不 import 任何业务模块 |
-
-`main.py` 是唯一的装配点：它构造 Store → 四个门面 → Archiver，并把
-`event.set_extra("ctm_decision", ...)` 作为唯一跨 hook 的传递通道。
+| 记忆/状态核心尽量不 import AstrBot | `ctm/longterm`、`memory`、`persona`、`character`、`proactive` 可脱框架测试 |
+| 边界适配延迟/容错导入 | `web_api.py` 导入 `astrbot.api.web`；`integrations/qzone.py` 延迟导入 `star_map`；失败降级 |
+| `memory` 包不 import `ctm.core` | 只接收 shared types；`core/memory_caller.py` 是唯一接线 |
+| `main.py` 构造所有长生命周期对象 | Store / MemoryCaller / PersonaCaller / Archiver / LongTermMemory / ProactiveManager |
+| 召回与写入隔离 | 召回只读；写入由归档 worker/长期 worker 串行执行 |
 
 ---
 
-## 3. 每轮时序
+## 3. 每轮主链路
 
 ```
-消息事件（priority=1000）
-  ├─ on_message
-  │    ├─ [聚合]（GAP-4：v0.1 逐条）
-  │    ├─ Perception.extract → PerceptionSignal
-  │    ├─ is_command ? → 放行（不决策）
-  │    ├─ TopicStateMachine.load
-  │    ├─ MemoryStore.recall_candidates
-  │    ├─ RelationshipManager.load
-  │    ├─ Cognition.decide → TurnDecision
-  │    ├─ _apply_topic_action（状态落地 + 保存）
-  │    └─ event.set_extra("ctm_decision", decision)
-  │
-  ├─ on_llm_request
-  │    ├─ 取决策；缺失 → WARN_NO_DECISION，不注入
-  │    ├─ InjectionBuilder.build（预算装箱结果已在决策里）
-  │    ├─ cap_by_ratio（注入 ≤ 原 prompt 25%）
-  │    ├─ req.extra_user_content_parts.append(TextPart(...).mark_as_temp())
-  │    ├─ 记录 turn_logs（可晚一拍）
-  │    └─ soft_boundary_once → 清除 pending 标记
-  │
-  ├─ LLM
-  │
-  └─ on_llm_response
-       ├─ 组装 ArchiveJob（只带文本与快照）
-       └─ Archiver.enqueue（满则丢弃并记 WARN_ARCHIVE_DROPPED）
+消息入口 (priority=1000, ctm_on_event)
+  → 媒体窗口/聚合（aggregation/adaptive）
+  → Perception.extract
+  → 话题判定（规则 + 可选并行/合并模型，TopicJudge）
+  → MemoryCaller.recall_short（MemoryStore，缓存）
+  → 关系状态/角色状态 advance
+  → Intent 规则+模型融合；PersonaRouter（daily/comfort/playful/serious，带驻留）
+  → Character.apply_turn（情绪滑块/健康/休息触发）；Persona.observe_turn
+  → Cognition.decide → TurnDecision
+  → 话题动作落地（压栈/弹栈/硬切）
+  → event.set_extra(DECISION_EXTRA)
+
+on_llm_request
+  → 取决策；缺/失败降级不阻断
+  → MemoryCaller.recall_long（BM25+MMR、scope、预算、修订号）
+  → InjectionBuilder.build + 预算装箱 + cap_by_ratio
+  → _attach_temp_part(TextPart.mark_as_temp)（不改 system_prompt）
+  → Persona/Character 片段注入；persona 开关/影子；turn_logs
+
+LLM
+
+on_llm_response
+  → Archiver.enqueue（摘要/断言/情节；传入会话修订号）
+  → MemoryCaller.write_longterm（roleplay/irony 拦截；共享 scope；revision 快照）
+  → LongTermMemory worker：抽取 → 修订号校验 → 候选合并/生命周期/证据 → prune(归档)
+  → 主动行为扫描与 QQ 空间随机说说独立循环
 ```
 
-### 3.1 入口点速查
+### 3.1 hook 与入口
 
-| 阶段 | 函数 | 位置 | 关键约束 |
-| --- | --- | --- | --- |
-| 消息入口 | `ctm_on_event` → `CtmPlugin.on_message` | `main.py` | 吞异常；不阻断；指令放行 |
-| 请求前 | `ctm_on_llm_request` → `CtmPlugin.on_llm_request` | `main.py` | 只追加；不改会话；失败降级 |
-| 响应后 | `ctm_on_llm_response` | `main.py` | 只入队；不 await 归档结果 |
-| 命令 | `ctm_command` | `main.py` | 仅管理员；群聊拒绝 export |
-| 卸载 | `CtmPlugin.terminate` | `main.py` | flush ≤5s；checkpoint；关连接 |
-
-### 3.2 异常路径
-
-| 场景 | 行为 | 日志码 |
+| 阶段 | 入口 | 约束 |
 | --- | --- | --- |
-| 请求前拿不到决策 | 不注入，正常放行 | `WARN_NO_DECISION` |
-| 注入构建抛异常 | 追加"最小关系块"；关系也没有则完全不注入 | `ERROR_INJECTION` |
-| 注入超预算 | 按优先级截断，记录 dropped；固定块超限先砍低优先级固定块 | `WARN_BUDGET_OVERFLOW` |
-| 注入超过原 prompt 比例 | 按行截断（保留模板骨架） | `WARN_PROMPT_GROWTH_CAPPED` |
-| 归档单阶段失败 | 重试 2 次（0.5s/1s 退避），最终落 `archive_failures` | `ERROR_ARCHIVE` |
-| 归档队列满 | 丢弃该轮并计数；**不反压消息链路** | `WARN_ARCHIVE_DROPPED` |
-| 外部适配器不可用 | 回退 SQLite（无论 `fallback_sqlite` 开关） | `WARN_ADAPTER_FALLBACK` |
-| 数据库读失败 | 返回空状态/空候选，判定退化为"延续" | `ERROR_STORE` |
+| 消息 | `ctm_on_event` → `on_message` | 吞异常、不阻断；命令放行；管理员 `/ctm` |
+| 请求前 | `ctm_on_llm_request` → `on_llm_request` | 只追加；失败降级；不得改 system_prompt |
+| 响应后 | `ctm_on_llm_response` | 只入队；不 await 归档 |
+| 命令 | `ctm_command` | `/ctm` 仅管理员；`/ctm qzone status|post` 等 |
+| 卸载 | `terminate` | 限时取消 proactive/qzone/worker、flush、checkpoint、关闭 DB |
 
 ---
 
-## 4. 接口契约
+## 4. 数据模型
 
-### 4.1 数据结构
+### 4.1 CTM 主表（15 张）
 
-| 类型 | 关键字段 | 不变量 |
+`sessions / session_state / topics / topic_stack / memories / relationship_state / turn_logs /
+archive_failures / plugin_meta / character_state / proactive_intents / local_accounts /
+auth_sessions / character_history / persona_changes`
+
+- `memories`：短期记忆 `summary / assertion / episode`；字段含 `keywords / emotional_salience /
+  importance / confidence / recall_count / corrected_count / source_turn_id`；
+- `session_state`：话题切换计数；`plugin_meta`：跨重载小状态（含 `session_revision:*`、`qzone:next_post_at`、就寝计划等）；
+- `character_state`：`energy / mood / extra_json / updated_at / reasons_json`（健康、休息窗口、生病日期都在 extra）；
+- `character_history`：每 persona 每分钟采样、保留 7 天；
+- `plugin_meta` 不随 `purge_sessions` 删除，修订号因此能阻止旧任务写回。
+
+### 4.2 长期记忆表（3 张 + 基础设施）
+
+`lt_memories` 字段：
+
+`id, scope_type, scope_id, platform_id, source_session, kind, slot_key, content, importance,
+confidence, status, source, dedupe_hash UNIQUE, evidence_count, use_count, created_at,
+updated_at, last_used_at, expires_at, superseded_by, superseded_at, archived_at,
+dormant_until, ttl_kind`
+
+- 状态：`active / candidate / dormant / archived / superseded / stale`
+- kind：`profile / preference / event / task / fact`
+- `lt_audit`：审计；`lt_evidence`：来源对话摘要（独立表，不参与检索/排序）；
+- `LongTermStore.init` 负责建表；旧库缺列时**先 SQLite backup API 备份**再 ALTER；失败不删旧库。
+
+### 4.3 作用域与共享
+
+- 普通私聊：`user = platform:sender`；群聊可读 `group = platform:group` + 用户 scope；
+- 共享映射：`memory.shared_sessions` / 设置页 `shared_session_ids + shared_session_alias`；
+  - 短期记忆键：`shared:<alias>`；
+  - 长期 scope：`user:shared:<alias>`（合成 platform=shared, sender=alias）；
+  - 话题栈、角色、关系、主动 followup 仍按原 session 隔离；
+  - 启动时 `session_migration` 幂等迁移旧短/长期记忆，旧行保留。
+
+---
+
+## 5. 记忆系统（v0.9.2-preview.48 升级后）
+
+### 5.1 短期记忆
+
+- `MemoryStore.recall_candidates`：按 `session_id`（共享映射后）取候选，按
+  relevance/salience/recency/usage 加权；`summary/assertion/episode` 上限与预算独立；
+- `RecallItem` 增加 `components` 字典（relevance/salience/recency/usage），服务可解释；
+- 短期缓存：`_cache` 按 `(session, topic, emotion, limits)`；写入/删除/`mark_recalled` 失效；
+- 归档写入 `memories` 使用共享 canonical session；不参与长期生命周期。
+
+### 5.2 长期记忆生命周期
+
+| 状态 | 进入方式 | 注入 | 恢复 |
+| --- | --- | --- | --- |
+| active | 新写入/转正/恢复 | 是 | — |
+| candidate | 低置信/重复不足 | 否（候选） | 再次证据转正 |
+| dormant | TTL 到期（`expire_due`） | 否 | `restore` 清 TTL |
+| archived | 手动归档 / 整理/溢出 (`_prune_scope`) | 否 | `restore` |
+| superseded | 同槽新值替代旧值 | 否 | 可恢复（旧值） |
+| stale | 旧事实手动/自动标记 | 否 | 可通过 restore |
+
+- **TTL 默认**：event 7d / task 14d / preference 180d / fact 365d / profile 永久（0）；
+  版本/配置类 fact 额外 7 天；新行写入 `expires_at/ttl_kind`；旧行无 TTL 保持可召回；
+- **同槽替代**：`_try_update_slot` 创建新 row，旧行 `superseded` + `superseded_by`，
+  旧 dedupe_hash 改为历史哈希以保留唯一键；`_apply_candidate` 同 hash 不同内容也走替代；
+- **强化**：自动注入不再 `touch`；显式 `search`/工具调用才 `use_count+1`、`last_used_at`；
+- **整理**：`_prune_scope` 超限/超 retention 改为 archive；`_try_merge_similar` 合并证据，
+  不靠相似度直接删除相反陈述；
+- **过期回收**：`_build_recall_text` 先 `apply_lifecycle`；`list_scope` 仍只读 active。
+
+### 5.3 召回（长期）
+
+```
+用户 query（+ 当前话题标题扩展）
+  → scope active rows（最多 200）
+  → apply_lifecycle
+  → _collapse_slots（同槽最新）
+  → Retriever.score：
+       词面 = 0.45*旧 overlap + 0.55*BM25/IDF（可关）
+       + importance*w + recency*w
+       - repetition penalty（use_count）
+  → MMR 头部重排（最多 48 条，预计算 bigram；lambda=0.1，可关）
+  → min_score/profile cap/profile_off/max_items/near_dup/budget
+  → 探索位（全部用过→换入未使用长尾）
+  → 渲染块 + last_recall(query/strategy/scopes/hits/scores/dropped/rows)
+```
+
+- BM25：`_build_corpus_stats` 统计候选内 df/avgdl；`_bm25_lexical` 按 IDF 与
+  长度归一化返回 0..1；无 corpus/关闭时回退旧 overlap；
+- MMR 只重排头部，避免 O(n²) 超时；管理页 recall-test 真机 200 候选约 0.15s；
+- Query expansion 只在 `MemoryCaller.recall_long` 追加当前话题标题（有限范围），不翻长期历史；
+- 自动召回不 touch；`use_count` 为显式使用强化，探索位仍保留。
+
+### 5.4 写入一致性与证据
+
+- **会话修订号**：`Store.session_revision(sid)` / `bump_session_revision` /
+  `bump_session_revisions_prefix`；`/new`（自动/手动）、`/ctm switch hard`、`/ctm purge` 递增；
+- `WriteEvent.revision` 随任务携带；`LongTermMemory` 在调用模型前、写候选前两次 `_job_still_valid`；
+  旧任务作废不写库；`purge_sessions` 不删 `plugin_meta` 修订号；
+- **备份**：长期库迁移前 `backups/ctm-lt-<ts>-before-migration.db`；
+- **证据链**：`lt_evidence`：`memory_id, session_id, turn_id, role, excerpt, content_hash, created_at`；
+  创建/合并/替代/更新写入；`store.list_evidence` 只给管理页；不参与 BM25/MMR/Prompt；
+- **幂等**：`dedupe_hash` 唯一、同 hash 只累计证据；归档/恢复重复调用幂等；
+- **失败边界**：抽取失败/取消不写；证据/审计失败不阻塞；迁移失败不删除旧库。
+
+---
+
+## 6. 人格、角色与就寝
+
+### 6.1 人格状态层（persona，默认开启）
+
+- L（锚点白名单特质/速率限制）、M（情绪/关系趋向）、S（来源分流的动态状态）；
+- 规则信号 + 异步 LLM 抽取（间隔/强反馈；roleplay/反讽/followup 不调度）；
+- `PersonaCaller`：状态、日志、回滚、锚点；`/ctm persona`；`persona.enabled` 默认 true；
+- `core/injection.py` 人格软约束；`persona_mode_prompts` 可在设置编辑
+  daily/comfort/playful/serious 四种模式的约束；
+- `persona.sleep`：每晚 `sleep_plan_hour`（默认 20:00）后按日期/人格/长期记忆/模型决定
+  bedtime；范围 21:00–03:00；跨年夜、除夕规则回退 00:30；特殊日模型可 `exception=true`
+  （须 reason 依据；`sleep_exception_enabled`）；按夜缓存；`/ctm sleep [status|decide]`。
+
+### 6.2 角色状态（character，默认开启）
+
+- `energy`：清醒衰减 2%/h、夜间睡眠恢复 18%/h、白天休息恢复 12%/h；
+- **情绪单滑块**：`mood` 0..1 → 难过/低落/平静/轻松/开心/兴奋；每轮最多 ±0.08；不同时叠加；
+- **健康（角色自己的）**：`health` + 五档健康状态；只由角色睡眠/精力透支/角色事件演进；
+  用户症状不改角色健康；低精力时按 persona+日期确定性概率着凉生病；睡眠/休息恢复；
+- **白天休息**：消息含午休/午睡/小憩/休息一下/躺一会等开 rest window（默认 45min）；
+  `/ctm rest [minutes]`；空闲超过 `rest_idle_after_hours=2` 后超出部分按空闲休息；
+  休息时段不扣清醒衰减；与夜间睡眠重叠不重复；`energy` 低时 `format_segment` 显示；
+- 注入「角色此刻」：精力/心情标签/健康/时段；`/ctm character`、`/api/character`；
+- 状态存 `character_state`，健康/休息窗口在 `extra_json`；不改 schema。
+
+---
+
+## 7. 主动行为与 QQ 空间
+
+### 7.1 主动消息
+
+- 候选来源：`promise`（未完成承诺，超过 14 天的旧承诺忽略）、`tension`（关系张力）、
+  `follow_up`（长期 task，共享 scope 解析回真实平台会话）、`silence`（沉默后的轻问候，
+  kind=`check_in`）；
+- 闸门顺序：enabled → allowed_platforms → quiet_hours(+fuzz) → active窗口48h →
+  min_silence（默认 4h）→ min_interval（24h）→ daily_cap → energy_floor(.3) →
+  confidence_threshold(.35) → daily dedupe；`tension_threshold=.35`；
+- 首扫：启动/重载约 15s 后先扫一次；scan_interval 默认 10min；
+- `last_scan`：候选/created/sent/acked/skipped/qzone/purged；有候选未发送写 INFO；
+- 只投递原会话；`_send_proactive` 用 `context.send_message`；失败重试一次后 skipped；
+- 宿主插件可 `on_ctm_proactive_intent` 接管（`acked`）；`last_proactive_sent` 让首条回复识别为
+  `proactive_followup`；
+- 发送前可选 `render_scene` 人格润色；`proactive.polish_provider_id` 留空不润色；
+- `/ctm intents` 查看；页面「主动关怀」。
+
+### 7.2 QQ 空间随机说说（可选）
+
+- 检测 `star_map` 中已激活且带 `qzone_api.publish` 的 `astrbot_plugin_qzone`（Zhalstar）；
+- **不绑定主动聊天**：独立 `_qzone_loop`：
+  - 首次延迟基准 `qzone_first_delay_minutes=20`（约 10–30 分钟随机）；
+  - 之后在 `qzone_min_interval_hours=4`–`qzone_max_interval_hours=12` 均匀随机；
+  - 静音时段（复用 proactive.quiet_hours/fuzz）顺延；`qzone:next_post_at` 持久化，
+    reload 不重置；插件晚加载每 5 分钟探测；失败 5–30 分钟重试；
+- 内容：`_compose_qzone_post` 用当前模型按角色心情/精力/健康 + 随机日常主题生成 25–80 字；
+  不传私聊正文/具体用户/承诺/健康诊断；模型失败回退安全模板；
+- 发布：`qzone_api.publish(text, images=[], client=qzone.cfg.get_client())`；
+- `proactive.qzone_enabled` 默认 true；`/ctm qzone status|post <text>`（管理员）；
+- 概览 `qzone_available/qzone_next_at`；`last_scan.qzone`（历史字段）。
+
+---
+
+## 8. 意图、表达与注入
+
+- **意图**：规则 + 可选 parallel/merged 模型；`IntentConfig`；`persona_router` 带 min_residence；
+  `persona_mode_prompts` 可编辑四种模式；`/ctm intent` 无（由注入和日志体现）；
+- **人格模式**：`daily / comfort / playful / serious` 是 CTM 自动选择，不是 AstrBot 人格；
+- **EVL**：sentence 分句、filler、fuzzer、imperfection（受控关）、typing 分段；
+- **注入**：唯一 `InjectionBuilder`（`ctm/core/injection.py`）；不修改 `system_prompt`，
+  一律 `_attach_temp_part` 追加临时 TextPart；预算 `memory.injection_budget_tokens` +
+  `injection.*`；`cap_by_ratio` 防止 prompt 暴涨；
+- `InjectionBuilder.build` 读取 `persona_constraint` 时优先使用设置的
+  `intent.persona_mode_prompts`，缺失回退内置默认。
+
+---
+
+## 9. 配置、管理命令与页面
+
+### 9.1 配置
+
+`basic`（总开关/时区/数据库/认证）→ `memory`（预算、共享会话）→ `longterm`
+（抽取/召回/工具/隐私/lifecycle TTL）→ `topic` → `intent` → `character` → `proactive`
+→ `expression` → `evl` → `relationship` → `injection` → `adapter` → `observability` → `persona`。
+
+默认值双写：`config.py` 与 `_conf_schema.json` 必须一致；`load_config({})` 生成快照 fixture；
+旧配置缺新键回退默认；`memory.shared_session_ids` 是列表（面板可添加），`shared_sessions` 保留 JSON 高级项。
+
+### 9.2 命令（`/ctm`，管理员）
+
+`status / topics / memory / longterm / forget / stale / character / rest [minutes] / intents /
+expression / persona / sleep / switch hard / reset-auth / export / replay / why / purge /
+health / doctor`，以及
+`/ctm sessions`（最近 session ID）、`/ctm qzone status|post <text>`（QQ空间检测/测试）。
+
+### 9.3 页面 API（仅插件页面 bridge 使用；页面已登录管理员）
+
+- 长期记忆：`GET /memories`；`GET /memory/detail?id=`（状态/TTL/使用/证据）；
+  `GET /memory/trace`（last_recall + 状态统计 + lifecycle TTL）；`GET /memory/recall-test?query=&scope=`
+  （Retriever 探测，不注入不 touch）；
+- 写操作：`POST /longterm/archive`、`/restore`、`/edit`、`/delete`、`/stale`；
+  `POST /memory/delete`、`/memory/edit`；
+- 角色/主动/策略/健康：`/character`、`/character/history`、`/relation`、`/intents`、
+  `/intents/ack`、`/strategies`、`/health`、`/selfcheck` 等；
+- 页面：「同行小屋」长期记忆 tab 增加生命周期统计、召回追踪、召回测试、详情/证据、归档/恢复；
+  「同行空间」读取 `/character` 显示角色状态；静态资源带版本 query 避免旧 JS 缓存。
+
+---
+
+## 10. 工程不变量（当前）
+
+| 编号 | 不变量 | 检查点 |
 | --- | --- | --- |
-| `PerceptionSignal` | session_id / user_id / message_id / text / sticky_hit / emotion_hint / emotion_score | 不可变；字段缺失降级为空串，不抛异常 |
-| `TopicNode` | topic_id / title / summary / status / last_active_at | `status` 只取 active/archived/popped |
-| `TopicState` | stack / current_topic / previous_topic / turns_since_switch / last_switch_at / soft_boundary_pending | `current_topic == stack[-1].title`；读取一律走 `focus()` |
-| `RecallItem` | memory_id / memory_type / content / score / 四个分量 / reason | 分数已加权；`reason` 必填 |
-| `TurnDecision` | turn_id / topic_action / persona_mode / recall_items / estimated_tokens / dropped_items / reason / relationship 快照 | 不可变；注入与归档只读它 |
-| `RelationshipState` | intimacy / tension / pending_promises / updated_at | 两个数值恒在 [0,1] |
-| `ArchiveJob` | turn_id / user_text / response_text / topic_action / decision_json / injected_tokens | **不含 event 对象**；决策以 JSON 快照随任务携带 |
-
-### 4.2 类与方法
-
-| 类 | 文件 | 公开方法（骨架已给签名） |
-| --- | --- | --- |
-| `Perception` | perception.py | `extract` / `_detect_emotion` / `_check_sticky` / `_looks_like_command` / `_is_question` |
-| `TopicStateMachine` | topic_state.py | `load` / `save` / `should_soft_boundary` / `should_pop_back` / `soft_boundary` / `pop_to_previous` / `hard_switch` / `title_for` / `is_sticky` |
-| `MemoryStore` | memory_store.py | `recall_candidates` / `mark_recalled` / `update_importance` / `save_summary` / `save_assertion` / `save_episode` / `_score` / `_recency` / `_relevance` |
-| `RelationshipManager` | relationship.py | `load` / `save` / `update_after_turn` / `decay` / `level` / `detect_promises` / `pending_summary` |
-| `Cognition` | cognition.py | `decide` / `_topic_action` / `_pick_persona` / `_new_turn_id` |
-| `InjectionBuilder` | injection.py | `plan` / `pack` / `build` / `estimate_tokens` / `cap_by_ratio` |
-| `Archiver` | archiver.py | `start` / `stop` / `enqueue` / `archive_async` / `_archive_one` / `_summarize_topic` / `_extract_assertions` / `_detect_episode` |
-| `Store` | store.py | 会话/话题/栈/记忆/关系/日志/失败/导出，共 20+ 个方法 |
-| `CtmCommands` | commands.py | `dispatch` + 9 个子命令 |
-
-`Cognition` 的构造签名比 v0.2 多一个 `topic_sm` 参数：决策需要"要不要切"的判定，
-但**不复制**该逻辑，也不在决策里改状态——状态变更由 `on_message` 在决策后
-统一落地（`_apply_topic_action`）。这样"决策"保持纯函数，"状态"只有一个写入者。
+| I1 | 不改 `system_prompt`；临时 TextPart 追加；唯一注入构建器 | code review + 测试/entry_fallback |
+| I2 | 两个 LLM hook 只追加不阻断 | code review/测试 |
+| I3 | 硬切不在 `on_llm_request` 执行 | callsite/命令 |
+| I4 | `TurnDecision` 有 reason 并落 turn_logs | `/ctm replay` / `why` |
+| I5 | 注入有预算 + 比例上限 | `cap_by_ratio` / pack |
+| I6 | 归档队列不持有 event/消息链对象 | ArchiveJob 只带文本快照 |
+| I7 | 任何失败不得阻断消息 | 异常吞掉/降级 |
+| I8 | 召回按 session/共享 scope 隔离 | SQL/共享测试 |
+| I9 | `config.py` 与 schema 默认值一致、snapshot fixture 同步 | `test_config_schema_parity` / `test_refactor_guardrails` |
+| I10 | 卸载限时，超时可取消 | `terminate` / Task cancel |
+| I11 | 只有显式 search/工具调用强化 `use_count`；自动注入不 touch | manager/recall 测试 |
+| I12 | 长期写入必须受修订号校验；旧任务不得写新记忆 | `_job_still_valid` |
+| I13 | 迁移前备份；过期/归档不物理删除；旧数据可召回 | `LongTermStore.init` / lifecycle 验证 |
+| I14 | 证据原文只在 `lt_evidence`，不参与检索/Prompt | manager/store/API |
+| I15 | 自动注入与主动行为同一轮不重复/不刷屏（去重/间隔/预算） | proactive gates/dedupe |
 
 ---
 
-## 5. 工程不变量
+## 11. 失败降级与可观测
 
-| 编号 | 不变量 | 违反后果 | 检查点 |
-| --- | --- | --- | --- |
-| I1 | 全系统**不改** `system_prompt`；注入一律走临时内容块（`extra_user_content_parts`） | 破坏 provider 缓存前缀、重复注入 | code review + T10 |
-| I2 | 两个 LLM hook 只追加，不 `return`/不阻断 | 本轮请求被吞 | code review |
-| I3 | 硬切不在 `on_llm_request` 内执行 | 本轮召回被清空 | `hard_switch` 调用点仅消息入口/命令 |
-| I4 | 每个 `TurnDecision` 必有 `reason`，并写 `turn_logs` | 无法解释"为什么没切/为什么注入这条" | T05/T12 + `/ctm replay` |
-| I5 | 注入量有硬上限（固定块 + 记忆块） | 小模型上下文挤爆 | T05 + `cap_by_ratio` |
-| I6 | 归档队列不持有 event/消息链对象 | 内存泄漏、平台连接被拖住 | code review |
-| I7 | 任何失败路径都不得阻断消息 | 用户发消息没人回 | 异常兜底 + §3.2 |
-| I8 | 一切召回按 `session_id` 隔离 | 跨会话泄露 | T06/T12 + SQL 检查 |
-| I9 | `config.py` 与 `_conf_schema.json` 默认值逐项一致 | 用户看到的 ≠ 生效的 | `test_config_schema_parity.py` |
-| I10 | 卸载时 flush ≤ 5s，超时可取消 | AstrBot 卸载卡住 | T08 + `terminate` |
-
----
-
-## 6. 数据库
-
-DDL 在 `ctm/sql/001_init.sql`，与 v0.2 §4 的差异只有 **D1**：
-
-* 新增 `session_state(session_id, turns_since_switch, last_switch_at,
-  soft_boundary_pending, updated_at)`。v0.2 的状态机字段需要逐轮持久化，
-  §4 的 DDL 没有落这三项；不落地则重启后 `min_turns` / `cooldown` 全部失真。
-
-另加两个索引：`idx_memories_session_type_recalled`（§9 的候选过滤）与
-`idx_turn_logs_turn_id`（`/ctm replay` 按 turn_id 查）。
-
-| 表 | 写入者 | 读频率 | 保留策略 |
-| --- | --- | --- | --- |
-| sessions / session_state | on_message（每轮） | 每轮 | 与会话同生命周期 |
-| topics / topic_stack | TopicStateMachine | 每轮 | 永久（摘要可归档） |
-| memories | Archiver | 每轮 | 单会话 1 万条以内建议 |
-| relationship_state | Archiver | 每轮 | 永久 |
-| turn_logs | Archiver（晚一拍） | 命令/排障 | 30 天（`purge_turn_logs`） |
-| archive_failures | Archiver | 排障 | 永久（人工清理） |
-
-写入模型：**单连接 + 单写 worker**。WAL 允许多读一写；多写者会互相
-`database is locked`，所以不做连接池。运维见 §14。
-
----
-
-## 7. 配置
-
-分组见 `_conf_schema.json`：`basic / topic / memory / relationship / adapter /
-injection / observability`。三条规则：
-
-1. **默认值双写**：`config.py` 与 `_conf_schema.json` 各写一次，测试断言一致（I9）；
-2. **非法值回退默认并记 WARN**，不让插件启动失败；
-3. **热更新白名单**：`topic.threshold / min_turns / cooldown / limits / weights /
-   include_meta / log_*` 可热改；`enabled / db_path / adapter.backend`
-   改变资源生命周期，必须重载才生效（与 msg_aggregator 的结论一致）。
-
-`db_path` 默认 `ctm.sqlite3`，相对路径相对于**插件数据目录**
-（`data/plugin_data/astrbot_plugin_ctm/`），而不是 AstrBot 的 `data/` 根。
-理由：备份、卸载、迁移都按插件边界走，避免多个插件往同一个目录塞库。
-
----
-
-## 8. 失败码矩阵（`ctm/observability.py`）
-
-| 码 | 触发 | 行为 | 用户可见 |
-| --- | --- | --- | --- |
-| `INFO_DECISION` | 每轮决策完成 | 记 topic_action / persona / tokens | 日志（`log_decisions`） |
-| `INFO_DROPPED` | 候选被预算/上限丢弃 | 记 memory_id 与原因 | 日志（`log_dropped_items`） |
-| `WARN_NO_DECISION` | 请求前无决策 | 跳过注入 | 日志 |
-| `ERROR_INJECTION` | 渲染/追加异常 | 最小关系块兜底 | 日志 |
-| `WARN_BUDGET_OVERFLOW` | 固定块超预算 | 砍低优先级固定块 | 日志 |
-| `WARN_PROMPT_GROWTH_CAPPED` | 超过 25% 比例 | 按行截断 | 日志 |
-| `WARN_DUPLICATE_INJECTION` | 检测到同类插件自动注入 | 只告警，不改对方配置 | 日志 + `/ctm health` |
-| `WARN_ADAPTER_FALLBACK` | 外部后端不可用 | 回退 SQLite | 日志 + `/ctm health` |
-| `ERROR_STORE` | SQL 失败 | 空结果降级 | 日志 + `/ctm health` |
-| `ERROR_ARCHIVE` | 归档最终失败 | 落 `archive_failures` | `/ctm health` 计数 |
-| `WARN_ARCHIVE_DROPPED` | 队列满 | 丢弃该轮归档 | 日志 |
-
----
-
-## 9. 性能预算与测量点
-
-| 项 | 目标 | 测量位置 | 约束 |
-| --- | --- | --- | --- |
-| Perception P99 | < 5ms | `on_message` 前后 | 只做词表/正则，禁止 IO 与 LLM |
-| 决策 P99 | < 20ms | `Cognition.decide` 前后 | 读库只走索引；候选有上限 |
-| 注入构建 P99 | < 10ms | `build` 前后 | 纯字符串拼接 |
-| 归档延迟 | < 2s | 入队到落库 | 单 worker，批内串行 |
-| 单会话记忆量 | ≤ 1 万条 | `/ctm health` | 超限提示清理 |
-| 单会话库大小 | < 50MB | `/ctm health` | 定期 VACUUM |
-
-测量方式：`Diag` 同步计数 + 每次决策耗时写 DEBUG 日志；不引入 metrics 依赖。
-
----
-
-## 10. 里程碑与验收
-
-| 里程碑 | 内容 | 交付物 | 验收 |
-| --- | --- | --- | --- |
-| **M0（本次）** | 骨架：文件、签名、DDL、schema、设计文档 | 本目录全部文件可编译；schema 合法 | `compileall` 通过；文档评审 |
-| M1（v0.1） | SQLite 话题栈 + 软边界 + 统一注入 + 决策日志 | `store.init/migrate`、Perception、TopicStateMachine、Cognition、InjectionBuilder 基础版、`/ctm status|topics|health` | T02、T03、T09 通过 |
-| M2（v0.2） | 断言/情节抽取 + 关系状态 + 预算装箱 | MemoryStore 写入路径、RelationshipManager、pack/plan | T01、T05、T07、T10 通过 |
-| M3（v0.3） | 适配器 + 管理命令全量 | adapters 工厂、memory 子命令、export | T06、T11 通过 |
-| M4（v0.4） | 人格动态 + 承诺追踪 + 手动修正降权 | persona 映射、pending_promises、corrected_count | 人工对比 50 轮连贯性 |
-| M5（v0.5+） | 面板 / 回放 / 阈值调优 / 向量后端 | `/ctm replay`、`ctm_diag`、可选 sqlite-vec | T04、T08、T12 通过 |
-
-每个里程碑完成后跑一遍全量用例 + 一次 50 轮多话题回归（软切 vs 硬切对比）。
-
----
-
-## 11. 测试矩阵映射
-
-| 编号 | 场景 | 用例文件（待实现） | 断言要点 |
-| --- | --- | --- | --- |
-| T01 | 粘性关键词命中 | `tests/test_t01_t03_switch.py` | 不切；`reason` 含 sticky |
-| T02 | 连续 2 轮内新话题 | 同上 | `min_turns` 生效 |
-| T03 | 冷却期内新话题 | 同上 | `cooldown` 生效 |
-| T04 | 软切后回溯旧话题 | `tests/test_t04_backtrack.py` | 弹栈 + 提示注入一次 |
-| T05 | 预算不足 | `tests/test_t05_budget.py` | 按优先级截断；dropped 记录 |
-| T06 | 记忆插件不可用 | `tests/test_t06_adapter_fallback.py` | 回退 SQLite；不抛 |
-| T07 | 注入异常 | `tests/test_t07_injection_fallback.py` | 最小关系块兜底 |
-| T08 | 归档失败 | `tests/test_t08_archive.py` | 重试后落 failures；下一轮正常 |
-| T09 | 硬切命令 | `tests/test_t09_hard_switch.py` | 清栈；不进 on_llm_request |
-| T10 | 重复注入检测 | `tests/test_t10_duplicate.py` | 告警一次；不重复注入 |
-| T11 | 记忆手动修正 | `tests/test_t11_correction.py` | `corrected_count+1`；降权 |
-| T12 | 导出/导入 | `tests/test_t12_export.py` | 数据完整；ID 映射正确 |
-| — | 配置双写一致 | `tests/test_config_schema_parity.py` | 逐项相等 |
-| — | 模板占位一致 | `tests/test_injection_template.py` | 占位符 ↔ 字段一一对应 |
-
----
-
-## 12. 已知缺口与待定问题
-
-### 12.1 已决策
-
-| 编号 | 问题 | 决策 |
-| --- | --- | --- |
-| D1 | 会话级计数无表 | 新增 `session_state`（§6） |
-| GAP-3 | `turns_since_switch` 语义 | **切换当轮归零，之后每轮 +1**；`should_soft_boundary` 要求 `>= min_turns_before_switch`，即切换后至少再过 3 轮才允许再次切换 |
-| GAP-6 | 人格提示与原人设冲突 | 注入文本只能是"建议式约束"，不得覆盖原始 persona；模板已按此写 |
-
-### 12.2 待定（实现前必须落一项）
-
-| 编号 | 问题 | 选项 | 建议 |
-| --- | --- | --- | --- |
-| GAP-2 | 回溯旧话题（弹栈）的触发器未定义 | A. 相似度指向更早话题即弹栈；B. 显式"我们接着说 X"规则；C. A+B | 先 A（B 作为 A 的加权），`should_pop_back` 已留签名 |
-| GAP-4 | 聚合层是内建还是复用 msg_aggregator | A. 内建（文档原意）；B. 依赖外部插件 | A，但 M1 前先确认群聊可达性；v0.1 逐条处理 |
-| GAP-5 | 关系粒度：群聊 umo 是"群"不是"人" | A. 按 (umo, sender)；B. 按 umo | A；否则群友共享一个 intimacy，表现会失真 |
-| GAP-7 | 摘要/断言是否调模型 | A. 纯规则；B. 轻量模型；C. 规则优先 + 模型兜底 | C；`Archiver(summarizer=...)` 已留注入点 |
-| Q1 | Embedding Provider 配置放哪 | 独立分组 / 复用 AstrBot provider | v1.0 再定，`SimilarityScorer` 已隔离 |
-| Q2 | `max_prompt_growth_ratio` 按字符还是 Token | 字符近似 / tokenizer | v0.1 用字符近似，接 tokenizer 后切换 |
-
----
-
-## 13. 从话题路由器Pro迁移的 patch 点
-
-| # | v0.2 的迁移点 | 落到本骨架 |
-| --- | --- | --- |
-| 1 | 新增 `soft` 分支，`auto` 不再直接 `/new` | `TopicStateMachine.soft_boundary` + `auto_switch_strategy` |
-| 2 | 注入权收口：原 hint 逻辑迁移到 `InjectionBuilder` | `injection.build()` 是唯一渲染点；原插件只产出决策 |
-| 3 | 消息聚合保留 priority=1000 | `main.MESSAGE_PRIORITY`；与 msg_aggregator 不同装 |
-| 4 | 硬切保留为配置项，默认关闭 | `switch_hard()` + `auto_switch_strategy=hard`（默认 soft） |
-| 5 | 关闭重复压缩 | 若接外部记忆后端，README 注明关闭内置压缩 |
-| 6 | 观测一周再调阈值 | `turn_logs` + `/ctm replay` + 每日 `ctm_diag` |
-
-回退开关：`auto_switch_strategy=hard` 恢复旧行为；`enabled=false` 完全停用；
-数据可 `export`，不锁定格式。
-
----
-
-## 14. 运维
-
-| 操作 | 做法 |
+| 场景 | 行为 |
 | --- | --- |
-| 备份 | 停写后 `PRAGMA wal_checkpoint(TRUNCATE)`，拷 `ctm.sqlite3`（含 `-wal` 更稳） |
-| 清理 | `turn_logs` 保留 30 天；`archive_failures` 人工清理 |
-| 体检 | `/ctm health`：DB 大小、表数、适配器、队列长度 |
-| 诊断 | `ctm_diag` 输出：触发率、误判率、平均注入 Token、召回命中率 |
-| 迁移 | `/ctm export` 导出 JSON；导入工具 v1.0 提供 |
+| 请求前无决策 | 不注入，正常回复 |
+| 长期召回超时/异常（默认 800ms） | 放弃注入；`last_recall.degraded` 标记；不影响回复 |
+| 无 provider/模型失败 | 规则回退；就寝/润色/主动/Qzone 均回退安全模板 |
+| 数据库读失败 | 返回空状态，判定退化为延续 |
+| 归档/队列满 | 丢弃该轮并计数；不反压消息链路 |
+| 长期抽取失败/取消 | 不写；不删除旧库；迁移失败告警 |
+| Qzone 插件缺失/失败 | 跳过，不影响聊天主动消息 |
+| 共享记忆迁移失败 | 只告警，启动继续；旧行保留 |
+| 人格抽取失败 | 规则信号兜底 |
 
-隐私（§10 文档）：默认本地库；`log_redact=true`；导出/删除必须可达；
-多用户严格按 `session_id` 隔离（GAP-5 的按人粒度是**收紧**，不是放宽）。
+日志码：`INFO_DECISION / INFO_MEMORY / INFO_CHARACTER / INFO_LONGTERM ...`、`WARN_* / ERROR_*`；
+`last_recall`、`last_scan`、`health.selfcheck`、`/ctm health|doctor|why|replay`。
 
 ---
 
-## 15. 结论
+## 12. 性能与验证
 
-骨架版把"可落地"拆成三件可检查的事：**接口是否闭合**（§4 的每个方法都有归属）、
-**失败是否可见**（§8 的每个码都有行为）、**状态是否只有一个写入者**
-（§5 的 I1/I3/I6）。这三件事成立之后，实现阶段剩下的只是把 `NotImplementedError`
-逐条替换成算法，而不是边写边改结构。
+| 项 | 目标/约束 |
+| --- | --- |
+| Perception/决策 | 规则 <20ms；LLM 可选层独立超时 |
+| 长期召回 | 仅索引读；默认 timeout 800ms；recall-test 21s→0.15s（MMR 头部限制+bigram 预计算） |
+| 自动注入 | 不 touch 数据库；`use_count` 只由显式调用更新 |
+| 归档 | 单 worker，失败重试/落 archive_failures；队列满不反压 |
+| 迁移 | 旧库缺列才 backup + ALTER；旧行不补 TTL；幂等 |
+| 测试 | 当前 `441 tests OK`；临时验证脚本覆盖 TTL/dormant/restore/superseded/证据/修订号/BM25 |
+
+**本地验证记录（2027-01-02）**
+
+- 全量 441 测试通过；
+- TTL 到期→dormant、恢复 active、archive/restore、同槽 superseded + 新值 active；
+- 自动 `recall` 不改 `use_count`，显式 `search` +1；
+- 修订号变化使旧抽取任务失效；BM25/MMR 可解释；
+- 真机：`v0.9.2-preview.48`，19 张表（含 sqlite_sequence），长期记忆 467 条，
+  `/memory/trace` 正常，`/memory/recall-test` 0.15s `hits=200 injected=20 strategy=bm25+mmr`。
+
+---
+
+## 13. 已知边界与后续
+
+- 向量/重排/图谱仍为可选实验，不在默认依赖；本次只落地 BM25/IDF + MMR；
+- 证据原文默认仅管理页可见；如需“深读/重新总结”可在后续接模型，不改检索索引；
+- `memory.shared_sessions` 迁移为幂等复制，不物理删除旧 scope 行；
+- `lt_evidence` 为新增表（schema v7 不变；表数 19 含 sqlite_sequence），旧库自动补列/建表；
+- 主动消息/Qzone 的 `last_scan` 结构可能随版本扩展，页面按字段可选读取；
+- 细节规范见 `MEMORY_MODULES.md`、`PERSONA.md`、`ROADMAP.md`、`TESTING.md`。
