@@ -221,13 +221,17 @@ class PageApi:
             qzone_on = False
         try:
             qzone_next_at = float(plugin.store.get_meta("qzone:next_post_at", 0.0) or 0.0)
+            qzone_next_reply_at = float(plugin.store.get_meta("qzone:next_reply_at", 0.0) or 0.0)
         except Exception:  # noqa: BLE001
             qzone_next_at = 0.0
+            qzone_next_reply_at = 0.0
         return {
             "enabled": True,
             "pending": pending,
             "qzone_available": bool(qzone_on),
             "qzone_next_at": qzone_next_at,
+            "qzone_reply_enabled": bool(getattr(plugin.cfg.proactive, "qzone_reply_enabled", True)),
+            "qzone_next_reply_at": qzone_next_reply_at,
             "last_scan": getattr(plugin, "_last_proactive_summary", {}) or {},
         }
 

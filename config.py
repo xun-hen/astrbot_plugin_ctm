@@ -291,6 +291,9 @@ class ProactiveConfig:
         qzone_min_interval_hours: 两次 QQ 空间说说最小间隔（小时）。
         qzone_max_interval_hours: 两次 QQ 空间说说最大间隔（小时）。
         qzone_first_delay_minutes: 首次随机说说的最小延迟基准（分钟）。
+        qzone_reply_enabled: 随机时间回复自己 QQ 空间说说下的一级评论。
+        qzone_reply_first_delay_minutes: 首次回复的延迟基准（分钟）。
+        qzone_reply_min_interval_hours/qzone_reply_max_interval_hours: 两次评论回复的随机间隔范围。
         timezone: 计算静音时段与每日上限用的时区（来自 basic.timezone）。
     """
 
@@ -313,6 +316,10 @@ class ProactiveConfig:
     qzone_min_interval_hours: int = 4
     qzone_max_interval_hours: int = 12
     qzone_first_delay_minutes: int = 20
+    qzone_reply_enabled: bool = True
+    qzone_reply_first_delay_minutes: int = 15
+    qzone_reply_min_interval_hours: int = 1
+    qzone_reply_max_interval_hours: int = 4
     timezone: str = "Asia/Shanghai"
 
 
@@ -705,6 +712,30 @@ def _load_proactive(raw: dict[str, Any], timezone: str) -> ProactiveConfig:
             defaults.qzone_first_delay_minutes,
             1,
             1440,
+        ),
+        qzone_reply_enabled=_bool(
+            raw, "qzone_reply_enabled", defaults.qzone_reply_enabled
+        ),
+        qzone_reply_first_delay_minutes=_int(
+            raw,
+            "qzone_reply_first_delay_minutes",
+            defaults.qzone_reply_first_delay_minutes,
+            1,
+            1440,
+        ),
+        qzone_reply_min_interval_hours=_int(
+            raw,
+            "qzone_reply_min_interval_hours",
+            defaults.qzone_reply_min_interval_hours,
+            1,
+            168,
+        ),
+        qzone_reply_max_interval_hours=_int(
+            raw,
+            "qzone_reply_max_interval_hours",
+            defaults.qzone_reply_max_interval_hours,
+            1,
+            336,
         ),
         timezone=timezone,
     )

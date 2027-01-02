@@ -1057,6 +1057,33 @@
         "default": 20,
         "hint": "启用/首次启动后随机等待约 0.5–1.5 倍该时间再发第一条；默认 20 分钟。",
         "collapsed": true
+      },
+      "qzone_reply_enabled": {
+        "description": "随机回复 QQ 空间评论",
+        "type": "bool",
+        "default": true,
+        "hint": "读取自己空间说说下的一级评论，随机挑一条未回复的评论，用当前模型生成自然回复；楼中楼跳过。"
+      },
+      "qzone_reply_first_delay_minutes": {
+        "description": "首次回复评论延迟基准（分钟）",
+        "type": "int",
+        "default": 15,
+        "hint": "首次随机等待约 0.5–1.5 倍该时间。",
+        "collapsed": true
+      },
+      "qzone_reply_min_interval_hours": {
+        "description": "回复评论最小间隔（小时）",
+        "type": "int",
+        "default": 1,
+        "hint": "两次回复之间的最小随机间隔；默认 1 小时。",
+        "collapsed": true
+      },
+      "qzone_reply_max_interval_hours": {
+        "description": "回复评论最大间隔（小时）",
+        "type": "int",
+        "default": 4,
+        "hint": "两次回复之间的最大随机间隔；默认 4 小时。",
+        "collapsed": true
       }
     }
   },

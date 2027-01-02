@@ -5,9 +5,25 @@ CTM（AstrBot 话题织机）的变更记录。这里只写对用户可见或行
 **发布通道**
 
 - `main`：市场正式版 `v0.9.1`（稳定线）
-- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.48`（已推送 GitHub preview，未发布市场）
+- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.49`（已推送 GitHub preview，未发布市场）
 
 > 下文“预览版”默认指 GitHub `preview` 分支，不等于市场正式版。
+
+---
+
+## v0.9.2-preview.49 · 随机回复 QQ 空间评论
+
+- 新增独立随机循环 `_qzone_reply_loop`：首次约 7–22 分钟，之后 1–4 小时随机；
+  静音时段顺延；`qzone:next_reply_at` 持久化，reload 不重置。
+- 读取机器人自己的空间说说（`service.query_feeds(target_id=uin, with_detail=True)`），
+  只回一级评论；跳过自己、楼中楼、空评论、无 tid、已有机器人回复及已回复记录。
+- 当前模型按说说正文 + 评论者昵称 + 评论内容生成 10–60 字回复；失败回退安全模板；
+  不把私聊/隐私提供进 Prompt。经 Qzone `service.reply_to_comment` 发布。
+- 新增设置：`qzone_reply_enabled`（默认 true）、`qzone_reply_first_delay_minutes=15`、
+  `qzone_reply_min_interval_hours=1`、`qzone_reply_max_interval_hours=4`。
+- 概览增加 `qzone_reply_enabled` / `qzone_next_reply_at`；`/ctm qzone status` 显示开关；
+  新增 `/ctm qzone reply` 手动测试一条。
+- 全量 441 tests OK。
 
 ---
 

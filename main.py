@@ -127,6 +127,10 @@ PROACTIVE_QZONE_PROMPT = """你是角色本人，突然有点心血来潮，想�
 不要提及聊天记录、具体用户、私事、承诺、健康诊断或任何隐私；不要提问、不要 Markdown、
 不要引号、不要链接、不要 emoji 堆砌。只输出说说正文，不要解释。"""
 
+PROACTIVE_QZONE_REPLY_PROMPT = """你是角色本人，正在 QQ 空间回复别人在你说说下的评论。
+只写一条 10–60 字的中文回复，自然、口语、有温度；不要泄露私聊/隐私，不编造事实，
+不要@对方、不要 Markdown、不要引号、不要解释。只输出回复正文。"""
+
 
 class CtmPlugin(Star):
     """与你的记忆相伴插件主体（原「对话认知中枢」）。"""
@@ -248,6 +252,7 @@ class CtmPlugin(Star):
         self._proactive: ProactiveManager | None = None
         self._proactive_task: asyncio.Task | None = None
         self._qzone_task: asyncio.Task | None = None
+        self._qzone_reply_task: asyncio.Task | None = None
         self._last_proactive_summary: dict[str, Any] = {}
         logger.info(f"[{PLUGIN_NAME}] 实例已构造 | 数据目录={self.data_dir}")
 
@@ -498,6 +503,12 @@ class CtmPlugin(Star):
             self._start_proactive()
         if self.cfg.proactive.enabled and self.cfg.proactive.qzone_enabled:
             self._start_qzone_loop()
+        if (
+            self.cfg.proactive.enabled
+            and self.cfg.proactive.qzone_enabled
+            and self.cfg.proactive.qzone_reply_enabled
+        ):
+            self._start_qzone_reply_loop()
         try:
             from .ctm.web_api import register_page_api
 
@@ -536,6 +547,13 @@ class CtmPlugin(Star):
             ):
                 await asyncio.wait_for(self._qzone_task, 3.0)
             self._qzone_task = None
+        if self._qzone_reply_task is not None:
+            self._qzone_reply_task.cancel()
+            with contextlib.suppress(
+                asyncio.CancelledError, asyncio.TimeoutError, Exception
+            ):
+                await asyncio.wait_for(self._qzone_reply_task, 3.0)
+            self._qzone_reply_task = None
         await self._await_bounded("archiver.stop", self.archiver.stop(3.0), 6.0)
         if self.lt is not None:
             await self._await_bounded("longterm.close", self.lt.close(), 3.0)
@@ -2638,6 +2656,195 @@ class CtmPlugin(Star):
         except Exception as exc:  # noqa: BLE001
             logger.warning(f"[{PLUGIN_NAME}] QQ空间随机说说异常：{exc}")
             return False
+
+    def _qzone_reply_delay_seconds(self, *, initial: bool) -> float:
+        cfg = self.cfg.proactive
+        if initial:
+            base = max(60.0, float(cfg.qzone_reply_first_delay_minutes) * 60.0)
+            return random.uniform(base * 0.5, base * 1.5)
+        lo = min(cfg.qzone_reply_min_interval_hours, cfg.qzone_reply_max_interval_hours) * 3600.0
+        hi = max(cfg.qzone_reply_min_interval_hours, cfg.qzone_reply_max_interval_hours) * 3600.0
+        return random.uniform(max(60.0, lo), max(60.0, hi))
+
+    def _start_qzone_reply_loop(self) -> None:
+        if self._qzone_reply_task is not None and not self._qzone_reply_task.done():
+            return
+        try:
+            self._qzone_reply_task = asyncio.create_task(self._qzone_reply_loop())
+            logger.info(
+                f"[{PLUGIN_NAME}] QQ空间随机回复评论已启用："
+                f"首次基准={self.cfg.proactive.qzone_reply_first_delay_minutes}min，"
+                f"间隔={self.cfg.proactive.qzone_reply_min_interval_hours}–"
+                f"{self.cfg.proactive.qzone_reply_max_interval_hours}h"
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[{PLUGIN_NAME}] QQ空间随机回复启动失败：{exc}")
+
+    async def _qzone_reply_loop(self) -> None:
+        """随机时间回复自己空间说说下的一级评论（不固定 cron）。"""
+        while (
+            self._started
+            and self.cfg.proactive.qzone_enabled
+            and self.cfg.proactive.qzone_reply_enabled
+        ):
+            try:
+                now = time.time()
+                due = float(self.store.get_meta("qzone:next_reply_at", 0.0) or 0.0)
+                if due <= 0:
+                    due = now + self._qzone_reply_delay_seconds(initial=True)
+                    self.store.set_meta("qzone:next_reply_at", due)
+                elif due < now - 120.0:
+                    due = now + random.uniform(30.0, 180.0)
+                    self.store.set_meta("qzone:next_reply_at", due)
+                allowed = self._qzone_next_allowed(due)
+                if allowed > due + 0.5:
+                    due = allowed
+                    self.store.set_meta("qzone:next_reply_at", due)
+                wait = max(1.0, min(due - time.time(), 3600.0))
+                await asyncio.sleep(wait)
+                if not self._started or not self.cfg.proactive.qzone_reply_enabled:
+                    return
+                now = time.time()
+                if now < due - 0.5:
+                    continue
+                from .ctm.integrations.qzone import find_qzone_plugin
+
+                if find_qzone_plugin() is None:
+                    self.store.set_meta("qzone:next_reply_at", now + 300.0)
+                    continue
+                ok = await self._reply_one_qzone_comment()
+                if ok:
+                    delay = self._qzone_reply_delay_seconds(initial=False)
+                else:
+                    delay = min(
+                        1800.0,
+                        max(300.0, self._qzone_reply_delay_seconds(initial=True) * 0.5),
+                    )
+                next_due = self._qzone_next_allowed(time.time() + delay)
+                self.store.set_meta("qzone:next_reply_at", next_due)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(f"[{PLUGIN_NAME}] QQ空间随机回复循环异常：{exc}")
+                try:
+                    self.store.set_meta("qzone:next_reply_at", time.time() + 300.0)
+                except Exception:  # noqa: BLE001
+                    pass
+                await asyncio.sleep(60.0)
+
+    def _qzone_has_bot_reply(self, post: Any, comment: Any, uin: int) -> bool:
+        for c in getattr(post, "comments", None) or []:
+            try:
+                if int(getattr(c, "uin", 0) or 0) != int(uin):
+                    continue
+            except (TypeError, ValueError):
+                continue
+            if str(getattr(c, "parent_tid", "") or "") == str(getattr(comment, "tid", "") or "") and getattr(
+                c, "parent_uin", None
+            ) in (None, getattr(comment, "uin", None)):
+                return True
+        return False
+
+    async def _reply_one_qzone_comment(self) -> bool:
+        """找一个未回复的一级评论，生成自然回复并调用 QQ空间插件回复。"""
+        try:
+            from .ctm.integrations.qzone import list_qzone_own_posts, reply_qzone_comment
+
+            found = await list_qzone_own_posts(limit=5)
+            if not found.get("ok"):
+                return False
+            uin = int(found.get("uin") or 0)
+            posts = found.get("posts") or []
+            replied_raw = self.store.get_meta("qzone:replied_comments", []) or []
+            replied = [str(item) for item in replied_raw] if isinstance(replied_raw, list) else []
+            replied_set = set(replied)
+            candidates: list[tuple[Any, Any, str]] = []
+            for post in posts:
+                for comment in getattr(post, "comments", None) or []:
+                    if getattr(comment, "parent_tid", None) is not None:
+                        continue  # 只回一级评论，楼中楼跳过
+                    try:
+                        if int(getattr(comment, "uin", 0) or 0) == uin:
+                            continue
+                    except (TypeError, ValueError):
+                        continue
+                    tid = getattr(comment, "tid", None)
+                    if tid is None or str(tid) == "":
+                        continue
+                    if not str(getattr(comment, "content", "") or "").strip():
+                        continue
+                    ref = str(getattr(post, "reference", "") or getattr(post, "tid", "") or "")
+                    key = f"{ref}:{tid}"
+                    if key in replied_set:
+                        continue
+                    if self._qzone_has_bot_reply(post, comment, uin):
+                        continue
+                    candidates.append((post, comment, key))
+            if not candidates:
+                return False
+            post, comment, key = random.choice(candidates)
+            text = await self._compose_qzone_reply(post, comment)
+            if not text:
+                return False
+            result = await reply_qzone_comment(post, comment, text)
+            if not result.get("ok"):
+                logger.warning(
+                    f"[{PLUGIN_NAME}] QQ空间回复评论失败：{result.get('error')}"
+                )
+                return False
+            replied.append(key)
+            self.store.set_meta("qzone:replied_comments", replied[-300:])
+            logger.info(f"[{PLUGIN_NAME}] QQ空间已回复评论 {key}")
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(f"[{PLUGIN_NAME}] QQ空间回复评论异常：{exc}")
+            return False
+
+    async def _compose_qzone_reply(self, post: Any, comment: Any) -> str:
+        session_id = self._qzone_pick_session()
+        try:
+            comment_text = str(
+                getattr(comment, "plain_content", None)
+                or getattr(comment, "content", "")
+                or ""
+            ).strip()[:300]
+        except Exception:  # noqa: BLE001
+            comment_text = str(getattr(comment, "content", "") or "")[:300]
+        post_text = str(getattr(post, "text", "") or "")[:400]
+        nickname = str(getattr(comment, "nickname", "") or "")[:40]
+        user = (
+            f"你的说说：{post_text}\n"
+            f"评论者昵称：{nickname}\n"
+            f"评论内容：{comment_text}\n"
+            "请写这条回复。"
+        )
+        try:
+            provider = await self._resolve_provider(session_id, "")
+        except Exception:  # noqa: BLE001
+            provider = None
+        if provider is not None and hasattr(provider, "text_chat"):
+            try:
+                response = await asyncio.wait_for(
+                    provider.text_chat(
+                        system_prompt=PROACTIVE_QZONE_REPLY_PROMPT,
+                        contexts=[{"role": "user", "content": user}],
+                        request_max_retries=1,
+                    ),
+                    timeout=10.0,
+                )
+                text = str(getattr(response, "completion_text", "") or "").strip()
+                text = text.splitlines()[0].strip().strip("“”\"'")[:120] if text else ""
+                if text:
+                    return text
+            except Exception:  # noqa: BLE001
+                pass
+        if any(token in comment_text for token in ("?", "？", "怎么", "为什么", "吗")):
+            return "看到你的评论啦，我回头再慢慢回你～"
+        return "谢谢你的评论，看到啦～"
+
+    async def trigger_qzone_reply(self) -> bool:
+        """供 /ctm qzone reply 手动测试：尝试回复一条未回复的一级评论。"""
+        return await self._reply_one_qzone_comment()
 
     async def _proactive_scene(self, session_id: str, intent: Any) -> str:
         """主动消息发送前的人格场景片段；未开启时返回空串（行为不变）。"""

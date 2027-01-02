@@ -182,6 +182,10 @@
     "qzone_first_delay_minutes": 20,
     "qzone_max_interval_hours": 12,
     "qzone_min_interval_hours": 4,
+    "qzone_reply_enabled": true,
+    "qzone_reply_first_delay_minutes": 15,
+    "qzone_reply_max_interval_hours": 4,
+    "qzone_reply_min_interval_hours": 1,
     "scan_interval_minutes": 10,
     "self_send": true,
     "sources": [

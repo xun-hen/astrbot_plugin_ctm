@@ -32,6 +32,67 @@ def qzone_available() -> bool:
     return find_qzone_plugin() is not None
 
 
+def _bind_qzone_client(star: Any) -> str:
+    """尽量绑定 Qzone 的 OneBot 客户端；返回错误串（空=成功）。"""
+    cfg = getattr(star, "cfg", None)
+    get_client = getattr(cfg, "get_client", None)
+    if not callable(get_client):
+        service = getattr(star, "service", None)
+        service_cfg = getattr(service, "cfg", None)
+        get_client = getattr(service_cfg, "get_client", None)
+    if callable(get_client):
+        try:
+            client = get_client()
+        except Exception as exc:  # noqa: BLE001
+            return f"qzone_client:{exc}"
+        if client is None:
+            return "qzone_client_missing"
+    return ""
+
+
+async def list_qzone_own_posts(limit: int = 5) -> dict[str, Any]:
+    """读取机器人自己的 QQ 空间说说（带评论详情）。"""
+    found = find_qzone_plugin()
+    if found is None:
+        return {"ok": False, "error": "qzone_plugin_not_loaded", "posts": []}
+    star, _api = found
+    service = getattr(star, "service", None)
+    if service is None:
+        return {"ok": False, "error": "qzone_service_missing", "posts": []}
+    err = _bind_qzone_client(star)
+    if err:
+        return {"ok": False, "error": err, "posts": []}
+    try:
+        uin = await service.get_uin()
+        posts = await service.query_feeds(
+            target_id=str(uin), pos=0, num=max(1, min(int(limit), 10)), with_detail=True
+        )
+        return {"ok": True, "uin": int(uin), "posts": list(posts or [])}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc), "posts": []}
+
+
+async def reply_qzone_comment(
+    post: Any, comment: Any, text: str
+) -> dict[str, Any]:
+    """通过 QQ空间插件的 service.reply_to_comment 回复一条评论。"""
+    found = find_qzone_plugin()
+    if found is None:
+        return {"ok": False, "error": "qzone_plugin_not_loaded"}
+    star, _api = found
+    service = getattr(star, "service", None)
+    if service is None:
+        return {"ok": False, "error": "qzone_service_missing"}
+    err = _bind_qzone_client(star)
+    if err:
+        return {"ok": False, "error": err}
+    try:
+        reply = await service.reply_to_comment(post, comment, content=str(text or ""))
+        return {"ok": True, "tid": str(getattr(reply, "tid", "") or "")}
+    except Exception as exc:  # noqa: BLE001
+        return {"ok": False, "error": str(exc)}
+
+
 async def publish_qzone_text(
     text: str, images: list[str] | None = None
 ) -> dict[str, Any]:

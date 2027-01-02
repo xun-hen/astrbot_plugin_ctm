@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | TDD-CTM-001 |
-| 版本 | **v0.9.2-preview.48**（2027-01-02） |
+| 版本 | **v0.9.2-preview.49**（2027-01-02） |
 | 状态 | 已实现；预览线（`preview` 分支），未发布市场 |
 | 目标平台 | AstrBot `>= 4.26`，Python 3.10+ |
 | 数据库 | SQLite，schema v7；当前 19 张表（含 `sqlite_sequence`） |
@@ -24,6 +24,7 @@
 | v0.9.2-preview.43–46 | 主动消息激活修复（silence/follow_up/阈值/首扫）、人格模式提示词、QQ空间随机说说 |
 | v0.9.2-preview.47 | 白天休息恢复精力（rest window + 空闲休息） |
 | **v0.9.2-preview.48** | **记忆系统升级：生命周期/TTL、BM25+MMR、修订号校验、证据链、管理面板** |
+| **v0.9.2-preview.49** | **随机回复 QQ 空间一级评论（独立随机循环、去重、模型回复、可手动测试）** |
 
 ---
 
@@ -181,7 +182,7 @@ dormant_until, ttl_kind`
 
 ---
 
-## 5. 记忆系统（v0.9.2-preview.48 升级后）
+## 5. 记忆系统（v0.9.2-preview.49 升级后）
 
 ### 5.1 短期记忆
 
@@ -307,6 +308,25 @@ dormant_until, ttl_kind`
 - `proactive.qzone_enabled` 默认 true；`/ctm qzone status|post <text>`（管理员）；
 - 概览 `qzone_available/qzone_next_at`；`last_scan.qzone`（历史字段）。
 
+### 7.3 随机回复空间评论（v0.9.2-preview.49）
+
+- 独立 `_qzone_reply_loop`（任务 `_qzone_reply_task`），不与主动聊天/随机说说绑定：
+  - 首次基准 `qzone_reply_first_delay_minutes=15`（约 7–22 分钟随机）；
+  - 之后在 `qzone_reply_min_interval_hours=1`–`qzone_reply_max_interval_hours=4` 随机；
+  - 静音时段顺延；`qzone:next_reply_at` 持久化；插件晚加载每 5 分钟探测；
+- 读取：`ctm/integrations/qzone.py::list_qzone_own_posts` 调用 Qzone `service.query_feeds(
+  target_id=str(uin), num=5, with_detail=True)`，只查机器人自己的空间说说；
+- 候选：只取 `parent_tid is None` 的一级评论、排除自己（`uin == bot_uin`）、空内容、
+  无 `tid`、已被机器人回复（`parent_tid == comment.tid` 且 `parent_uin` 匹配）以及
+  `qzone:replied_comments` 中的 key（`post_ref:comment_tid`，保留最近 300）；
+- 随机选一条后 `_compose_qzone_reply`：当前模型按「说说正文 + 评论者昵称 + 评论正文」
+  生成 10–60 字，不传私聊/隐私；失败回退安全模板；
+- 发布：`reply_qzone_comment` → Qzone `service.reply_to_comment(post, comment, content=...)`；
+  成功后记录 replied key；
+- 配置：`qzone_reply_enabled/qzone_reply_first_delay_minutes/qzone_reply_min_interval_hours/
+  qzone_reply_max_interval_hours`；概览 `qzone_reply_enabled/qzone_next_reply_at`；
+- 管理命令：`/ctm qzone status` 显示开关，`/ctm qzone reply` 手动尝试回复一条。
+
 ---
 
 ## 8. 意图、表达与注入
@@ -413,7 +433,7 @@ health / doctor`，以及
 - TTL 到期→dormant、恢复 active、archive/restore、同槽 superseded + 新值 active；
 - 自动 `recall` 不改 `use_count`，显式 `search` +1；
 - 修订号变化使旧抽取任务失效；BM25/MMR 可解释；
-- 真机：`v0.9.2-preview.48`，19 张表（含 sqlite_sequence），长期记忆 467 条，
+- 真机：`v0.9.2-preview.49`，19 张表（含 sqlite_sequence），长期记忆 467 条，
   `/memory/trace` 正常，`/memory/recall-test` 0.15s `hits=200 injected=20 strategy=bm25+mmr`。
 
 ---

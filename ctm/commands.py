@@ -32,7 +32,7 @@ USAGE = """CTM 管理命令：
 /ctm character           查看本会话 persona 的角色状态（M1）
 /ctm rest [minutes]      让角色现在开始白天休息（恢复精力，默认 rest_duration_minutes）
 /ctm sessions            列出最近的会话 ID（用于设置共享记忆）
-/ctm qzone status|post <text>  检测/手动测试 astrbot_plugin_qzone 集成
+/ctm qzone status|post <text>|reply  检测/手动测试 QQ空间发布与评论回复
 /ctm intents [n]         查看最近的主动意图（M2）
 /ctm expression off|on|status  本会话临时关闭/开启分句（EVL）
 /ctm persona status|diff|log|revert|anchor show|reset confirm  人格状态层
@@ -313,9 +313,11 @@ class CtmCommands:
             enabled = bool(getattr(plugin.cfg.proactive, "qzone_enabled", True))
             if found is None:
                 return "未检测到已加载的 astrbot_plugin_qzone；主动发 QQ 空间会自动跳过。"
+            reply_enabled = bool(getattr(plugin.cfg.proactive, "qzone_reply_enabled", True))
             return (
                 "已检测到 astrbot_plugin_qzone（qzone_api 可用）；"
-                f"主动发 QQ 空间：{'开' if enabled else '关'}。"
+                f"主动发 QQ 空间：{'开' if enabled else '关'}；"
+                f"随机回复评论：{'开' if reply_enabled else '关'}。"
             )
         if action == "post":
             text = " ".join(args[1:]).strip()
@@ -327,7 +329,12 @@ class CtmCommands:
             if result.get("ok"):
                 return "已发布到 QQ 空间。"
             return f"发布失败：{result.get('error') or 'unknown'}"
-        return "用法：/ctm qzone status|post <文本>"
+        if action == "reply":
+            if find_qzone_plugin() is None:
+                return "未检测到已加载的 astrbot_plugin_qzone。"
+            ok = await plugin.trigger_qzone_reply()
+            return "已回复一条空间评论。" if ok else "没有找到未回复的一级评论（或发布失败，详见日志）。"
+        return "用法：/ctm qzone status|post <文本>|reply"
 
     async def forget(self, event: Any, args: list[str]) -> str:
         """`/ctm forget <id前缀>`：撤销误写入的长期记忆（memory.revoke 入口）。"""
