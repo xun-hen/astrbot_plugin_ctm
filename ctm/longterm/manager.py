@@ -55,6 +55,35 @@ _STALE_FACT_RE = re.compile(r"(?:[a-zA-Z][\w.]*\s*[=:：]\s*\d|(?:^|\s)v?\d+\.\d
 FACT_TTL_DAYS = 7.0
 
 ProviderGetter = Callable[[str], Awaitable[Any]]
+RevisionGetter = Callable[[str], int]
+
+
+def _ttl_days(cfg: LongTermConfig, kind: str) -> int:
+    """按记忆类型取 TTL 天数；0 表示永久。"""
+    return int(
+        getattr(
+            cfg,
+            {
+                "event": "ttl_event_days",
+                "task": "ttl_task_days",
+                "preference": "ttl_preference_days",
+                "fact": "ttl_fact_days",
+                "profile": "ttl_profile_days",
+            }.get(kind, "ttl_fact_days"),
+            0,
+        )
+        or 0
+    )
+
+
+def _expiry_for(
+    cfg: LongTermConfig, kind: str, content: str, now: float
+) -> float | None:
+    """新记忆的到期时间；易过期的事实类再取更短的 7 天。"""
+    days = _ttl_days(cfg, kind)
+    if kind == "fact" and _looks_stale_fact(content):
+        days = min(days, int(FACT_TTL_DAYS)) if days > 0 else int(FACT_TTL_DAYS)
+    return now + days * 86400.0 if days > 0 else None
 
 
 def _normalize(text: str) -> str:
@@ -237,6 +266,7 @@ class LongTermMemory:
         store: LongTermStore,
         cfg: LongTermConfig,
         provider_getter: ProviderGetter,
+        revision_getter: RevisionGetter | None = None,
     ) -> None:
         """初始化。
 
@@ -244,10 +274,12 @@ class LongTermMemory:
             store: 持久层。
             cfg: 配置快照。
             provider_getter: 异步函数，接收 `session_id` 返回 chat provider。
+            revision_getter: 可选；读取会话修订号，用于丢弃过期归档任务。
         """
         self.store = store
         self.cfg = cfg
         self._provider_getter = provider_getter
+        self._revision_getter = revision_getter
         self._queue: asyncio.Queue[dict[str, Any]] | None = None
         self._worker: asyncio.Task | None = None
         self._closed = False
@@ -276,6 +308,13 @@ class LongTermMemory:
             await self._worker
         self._worker = None
         self._queue = None
+
+    def apply_lifecycle(self, now: float | None = None) -> int:
+        """把到期记忆转为 dormant（不注入）；幂等、只改状态不删行。"""
+        try:
+            return int(self.store.expire_due(now) or 0)
+        except Exception:  # noqa: BLE001
+            return 0
 
     # ------------------------------------------------------------------ recall
     async def recall(
@@ -369,6 +408,7 @@ class LongTermMemory:
         if not scopes:
             return None
         now = time.time()
+        self.apply_lifecycle(now)
         rows: list[dict[str, Any]] = []
         for scope_type, scope_id in scopes:
             rows.extend(
@@ -397,6 +437,9 @@ class LongTermMemory:
         )
         if result.empty:
             self.last_recall = {
+                "query": query,
+                "scopes": [f"{a}:{b}" for a, b in scopes],
+                "strategy": "bm25+mmr" if cfg.recall_bm25_enabled else "overlap",
                 "hits": result.hits,
                 "injected": 0,
                 "ids": [],
@@ -410,6 +453,9 @@ class LongTermMemory:
             }
             return None
         self.last_recall = {
+            "query": query,
+            "scopes": [f"{a}:{b}" for a, b in scopes],
+            "strategy": "bm25+mmr" if cfg.recall_bm25_enabled else "overlap",
             "hits": result.hits,
             "injected": len(result.rows),
             "ids": [str(row.get("id") or "")[:8] for row in result.rows],
@@ -434,7 +480,7 @@ class LongTermMemory:
                 for row, score in zip(result.rows, result.scores)
             ],
         }
-        self.store.touch([str(row["id"]) for row in result.rows])
+        # 自动注入不算“使用强化”：只有显式 search/工具调用才 touch（计划 Phase 1）。
         return result.text
 
     # ------------------------------------------------------------------ write
@@ -448,6 +494,8 @@ class LongTermMemory:
         is_group: bool,
         user_text: str,
         assistant_text: str,
+        revision: int = 0,
+        turn_id: str = "",
     ) -> None:
         """在回复完成后调度一次抽取（同步、非阻塞）。
 
@@ -489,6 +537,8 @@ class LongTermMemory:
                 "scopes": scopes,
                 "user_text": user_text,
                 "assistant_text": assistant_text,
+                "revision": int(revision or 0),
+                "turn_id": str(turn_id or ""),
             }
             self._enqueue(job)
         except Exception:  # noqa: BLE001
@@ -523,8 +573,20 @@ class LongTermMemory:
             finally:
                 self._queue.task_done()
 
+    def _job_still_valid(self, job: dict[str, Any]) -> bool:
+        """会话回滚/清空后修订号已变，旧归档任务必须作废。"""
+        if self._revision_getter is None:
+            return True
+        try:
+            current = int(self._revision_getter(str(job.get("session_id") or "")) or 0)
+        except Exception:  # noqa: BLE001
+            return True
+        return int(job.get("revision") or 0) == current
+
     async def _process_job(self, job: dict[str, Any]) -> None:
         session_id = str(job["session_id"])
+        if not self._job_still_valid(job):
+            return
         if not self._allow_call(session_id):
             return
         provider = await self._provider_getter(session_id)
@@ -557,6 +619,8 @@ class LongTermMemory:
                 for candidate in candidates
                 if not is_sensitive(candidate.content)
             ]
+        if not self._job_still_valid(job):
+            return
         for candidate in candidates:
             try:
                 self._apply_candidate(job, candidate)
@@ -585,37 +649,86 @@ class LongTermMemory:
         slot: str,
         content: str,
         confidence: float,
+        *,
+        importance: float = 0.5,
+        job: dict[str, Any] | None = None,
     ) -> bool:
-        """同槽位存在时按旧规则更新；返回是否命中并处理。"""
-        if slot:
-            slot_row = self.store.find_by_slot(
-                scope_type, scope_id, kind, slot
+        """同槽位存在时更新；新值与旧值不同则旧行 superseded、新行 active。"""
+        if not slot:
+            return False
+        slot_row = self.store.find_by_slot(scope_type, scope_id, kind, slot)
+        if slot_row is None:
+            return False
+        if confidence < float(slot_row["confidence"]) - 0.1:
+            return True
+        old_content = str(slot_row.get("content") or "")
+        if old_content == content:
+            self.store.update(
+                str(slot_row["id"]),
+                confidence=max(confidence, float(slot_row["confidence"])),
+                evidence_count=int(slot_row["evidence_count"]) + 1,
             )
-            if slot_row is not None:
-                if confidence >= float(slot_row["confidence"]) - 0.1:
-                    self.store.update(
-                        str(slot_row["id"]),
-                        content=content,
-                        confidence=max(confidence, float(slot_row["confidence"])),
-                        evidence_count=int(slot_row["evidence_count"]) + 1,
-                        dedupe_hash=_dedupe_hash(
-                            scope_type,
-                            scope_id,
-                            kind,
-                            slot,
-                            content,
-                        ),
-                    )
-                    self.store.audit(
-                        memory_id=str(slot_row["id"]),
-                        scope_type=scope_type,
-                        scope_id=scope_id,
-                        action="update",
-                        detail=json.dumps({"content": content}, ensure_ascii=False),
-                    )
-                return True
-
-        return False
+            if job is not None:
+                self._attach_evidence(str(slot_row["id"]), job)
+            return True
+        now = time.time()
+        new_id = str(uuid.uuid4())
+        new_status = (
+            "active"
+            if confidence >= self._promote_threshold(kind)
+            else "candidate"
+        )
+        new_row = {
+            "id": new_id,
+            "scope_type": scope_type,
+            "scope_id": scope_id,
+            "platform_id": str((job or {}).get("platform_id") or ""),
+            "source_session": str((job or {}).get("session_id") or ""),
+            "kind": kind,
+            "slot_key": slot,
+            "content": content,
+            "importance": max(float(slot_row.get("importance") or 0), importance),
+            "confidence": confidence,
+            "status": new_status,
+            "source": "auto",
+            "dedupe_hash": _dedupe_hash(scope_type, scope_id, kind, slot, content),
+            "evidence_count": int(slot_row.get("evidence_count") or 1) + 1,
+            "use_count": 0,
+            "created_at": now,
+            "updated_at": now,
+            "last_used_at": None,
+            "expires_at": _expiry_for(self.cfg, kind, content, now),
+            "ttl_kind": kind,
+        }
+        # 槽位 dedupe_hash 不含 content；先给旧行换一个历史 hash，释放唯一键给新值。
+        self.store.update(
+            str(slot_row["id"]),
+            dedupe_hash=f"{slot_row.get('dedupe_hash', '')}:superseded:{str(slot_row['id'])[:8]}",
+        )
+        self.store.insert(new_row)
+        self.store.update(
+            str(slot_row["id"]),
+            status="superseded",
+            superseded_by=new_id,
+            superseded_at=now,
+        )
+        self.store.audit(
+            memory_id=str(slot_row["id"]),
+            scope_type=scope_type,
+            scope_id=scope_id,
+            action="supersede",
+            detail=json.dumps({"by": new_id, "content": content}, ensure_ascii=False),
+        )
+        self.store.audit(
+            memory_id=new_id,
+            scope_type=scope_type,
+            scope_id=scope_id,
+            action="create",
+            detail=json.dumps({"content": content}, ensure_ascii=False),
+        )
+        if job is not None:
+            self._attach_evidence(new_id, job)
+        return True
 
     def _try_merge_similar(
         self,
@@ -625,6 +738,8 @@ class LongTermMemory:
         content: str,
         confidence: float,
         importance: float,
+        *,
+        job: dict[str, Any] | None = None,
     ) -> bool:
         """同义条目合并；返回是否命中并处理。"""
         # 同义条目合并（问题 5）：精确 hash 与槽位都没命中时，再找一条高度重合的
@@ -656,6 +771,8 @@ class LongTermMemory:
                     ensure_ascii=False,
                 ),
             )
+            if job is not None:
+                self._attach_evidence(str(similar["id"]), job)
             return True
 
         return False
@@ -703,6 +820,19 @@ class LongTermMemory:
                 continue
         return promoted
 
+    def _attach_evidence(self, memory_id: str, job: dict[str, Any]) -> None:
+        """把来源对话摘要存到独立证据表（不参与检索）。"""
+        try:
+            self.store.add_evidence(
+                memory_id=memory_id,
+                session_id=str(job.get("session_id") or ""),
+                turn_id=str(job.get("turn_id") or ""),
+                user_text=str(job.get("user_text") or ""),
+                assistant_text=str(job.get("assistant_text") or ""),
+            )
+        except Exception:  # noqa: BLE001 - 证据失败不影响记忆写入
+            pass
+
     def _apply_candidate(
         self,
         job: dict[str, Any],
@@ -731,9 +861,17 @@ class LongTermMemory:
         )
         existing = self.store.get_by_hash(dedupe)
         if existing is not None:
+            if slot and str(existing.get("content") or "") != content:
+                if self._try_update_slot(
+                    scope_type, scope_id, candidate.kind, slot, content,
+                    confidence, importance=candidate.importance, job=job,
+                ):
+                    return
             new_confidence = min(1.0, max(existing["confidence"], confidence) + 0.03)
             new_status = existing["status"]
-            if new_status == "candidate" and (
+            if new_status in ("dormant", "archived", "superseded", "stale"):
+                new_status = "active"
+            elif new_status == "candidate" and (
                 new_confidence >= promote_threshold
                 or (
                     candidate.kind != "event"
@@ -746,12 +884,23 @@ class LongTermMemory:
                 "confidence": new_confidence,
                 "importance": max(float(existing["importance"]), candidate.importance),
                 "status": new_status,
+                "archived_at": None,
+                "dormant_until": None,
+                "superseded_by": "",
+                "superseded_at": None,
             }
+            if new_status == "active":
+                updates["expires_at"] = _expiry_for(
+                    self.cfg, candidate.kind, str(existing.get("content") or content), time.time()
+                )
             # 槽位就是身份：同一槽位的新值直接覆盖（旧行只是上一版的值）。
             old_content = str(existing.get("content") or "")
             if slot and old_content != content:
                 updates["content"] = content
+            if existing["status"] in ("archived", "dormant", "superseded", "stale"):
+                self.store.restore(str(existing["id"]))
             self.store.update(str(existing["id"]), **updates)
+            self._attach_evidence(str(existing["id"]), job)
             if new_status != existing["status"]:
                 self.store.audit(
                     memory_id=str(existing["id"]),
@@ -762,7 +911,14 @@ class LongTermMemory:
             return
 
         if slot and self._try_update_slot(
-            scope_type, scope_id, candidate.kind, slot, content, confidence
+            scope_type,
+            scope_id,
+            candidate.kind,
+            slot,
+            content,
+            confidence,
+            importance=candidate.importance,
+            job=job,
         ):
             return
         if self._try_merge_similar(
@@ -772,6 +928,7 @@ class LongTermMemory:
             content,
             confidence,
             candidate.importance,
+            job=job,
         ):
             return
 
@@ -795,14 +952,12 @@ class LongTermMemory:
             "created_at": now,
             "updated_at": now,
             "last_used_at": None,
-            # 版本/配置类事实会过期（真机五条版本事实互相打脸，见 2026-12-02 报告 P2-1）。
-            "expires_at": (
-                now + FACT_TTL_DAYS * 86400.0
-                if candidate.kind == "fact" and _looks_stale_fact(content)
-                else None
-            ),
+            # 按 kind 的 TTL；版本/配置类事实额外缩短到 7 天。
+            "expires_at": _expiry_for(self.cfg, candidate.kind, content, now),
+            "ttl_kind": candidate.kind,
         }
         self.store.insert(row)
+        self._attach_evidence(str(row["id"]), job)
         self.store.audit(
             memory_id=row["id"],
             scope_type=scope_type,
@@ -872,7 +1027,11 @@ class LongTermMemory:
         live_rows = [entry for entry in scored if not entry[2]]
         overflow = max(0, len(live_rows) - self.cfg.max_items_per_scope)
         for score, row, expired in expired_rows + live_rows[:overflow]:
-            self.store.delete(str(row["id"]))
+            # 归档而不是删除：可从管理页恢复，失败也不会丢旧数据。
+            self.store.archive(
+                str(row["id"]),
+                reason="retention" if expired else "overflow",
+            )
             self.store.audit(
                 memory_id=str(row["id"]),
                 scope_type=scope_type,
@@ -885,6 +1044,82 @@ class LongTermMemory:
             )
 
     # ------------------------------------------------------------------ management
+    def _owned_row(self, memory_id: str, platform_id: str, sender_id: str,
+                   group_id: str, is_group: bool) -> dict[str, Any] | None:
+        row = self.store.get(memory_id)
+        if row is None:
+            return None
+        scopes = self._scopes(platform_id, sender_id, group_id, is_group, self.cfg)
+        if (row.get("scope_type"), row.get("scope_id")) not in scopes:
+            return None
+        return row
+
+    def archive_item(
+        self, memory_id: str, *, platform_id: str, sender_id: str,
+        group_id: str, is_group: bool,
+    ) -> bool:
+        """手动归档一条记忆（保留并可在面板恢复）。"""
+        if not self._owned_row(memory_id, platform_id, sender_id, group_id, is_group):
+            return False
+        return self.store.archive(memory_id, reason="manual")
+
+    def restore_item(
+        self, memory_id: str, *, platform_id: str, sender_id: str,
+        group_id: str, is_group: bool,
+    ) -> bool:
+        """恢复 archived / dormant / stale / superseded 记忆并清空 TTL。"""
+        if not self._owned_row(memory_id, platform_id, sender_id, group_id, is_group):
+            return False
+        return self.store.restore(memory_id)
+
+    def detail(
+        self, memory_id: str, *, platform_id: str, sender_id: str,
+        group_id: str, is_group: bool,
+    ) -> dict[str, Any] | None:
+        row = self._owned_row(memory_id, platform_id, sender_id, group_id, is_group)
+        if row is None:
+            return None
+        out = dict(row)
+        out["evidence"] = self.store.list_evidence(memory_id)
+        out["ttl_days"] = _ttl_days(self.cfg, str(row.get("kind") or ""))
+        out["expired"] = bool(
+            row.get("expires_at") is not None and float(row["expires_at"]) <= time.time()
+        )
+        return out
+
+    def recall_probe(
+        self, *, platform_id: str, sender_id: str, group_id: str,
+        is_group: bool, query: str, limit: int = 12,
+    ) -> dict[str, Any]:
+        """管理页召回测试：返回候选/入选/丢弃原因/分数，不注入也不 touch。"""
+        self.apply_lifecycle()
+        scopes = self._scopes(platform_id, sender_id, group_id, is_group, self.cfg)
+        rows: list[dict[str, Any]] = []
+        for scope_type, scope_id in scopes:
+            rows.extend(
+                self.store.list_scope(
+                    scope_type, scope_id, statuses=("active",),
+                    limit=RECALL_CANDIDATE_LIMIT,
+                )
+            )
+        cfg = replace(
+            self.cfg,
+            recall_max_items=max(1, min(int(limit or 12), 50)),
+            recall_max_tokens=4000,
+        )
+        result = Retriever(cfg).select(rows, query=query or "")
+        return {
+            "query": query,
+            "scopes": [f"{a}:{b}" for a, b in scopes],
+            "hits": result.hits,
+            "injected": len(result.rows),
+            "ids": [str(row.get("id") or "")[:8] for row in result.rows],
+            "scores": result.scores,
+            "dropped": result.dropped[:50],
+            "explored": bool(result.explored),
+            "text": result.text,
+        }
+
     def search(
         self,
         *,
@@ -901,6 +1136,7 @@ class LongTermMemory:
         scopes = self._scopes(platform_id, sender_id, group_id, is_group, self.cfg)
         if scope in {"user", "group"}:
             scopes = [pair for pair in scopes if pair[0] == scope]
+        self.apply_lifecycle()
         rows: list[dict[str, Any]] = []
         for scope_type, scope_id in scopes:
             rows.extend(
@@ -918,11 +1154,17 @@ class LongTermMemory:
             recall_max_items=max(1, min(limit, 50)),
             recall_max_tokens=4000,
         )
-        return Retriever(cfg).select(
+        selected = Retriever(cfg).select(
             rows,
             query=query,
             review_mode=bool(_REVIEW_QUERY_RE.search(query or "")),
         ).rows
+        # 显式 search/工具调用才强化 use_count；自动注入不计（计划 Phase 1）。
+        try:
+            self.store.touch([str(row["id"]) for row in selected])
+        except Exception:  # noqa: BLE001
+            pass
+        return selected
 
     def save(
         self,
@@ -983,7 +1225,8 @@ class LongTermMemory:
             "created_at": now,
             "updated_at": now,
             "last_used_at": None,
-            "expires_at": None,
+            "expires_at": _expiry_for(self.cfg, kind, cleaned, now),
+            "ttl_kind": kind,
         }
         self.store.insert(row)
         self.store.audit(
@@ -1082,6 +1325,7 @@ class LongTermMemory:
         return {
             "scopes": len(scopes),
             "items": sum(int(item["count"]) for item in scopes),
+            "statuses": self.store.counts_by_status(),
             "top": scopes[:5],
         }
 

@@ -225,15 +225,18 @@ class CtmCommands:
                 return "记忆 ID 必须是整数。"
             if action == "delete":
                 deleted = self._plugin.store.delete_memory(memory_id)
+                self._plugin.memory.invalidate_cache()
                 return "已删除。" if deleted else "未找到该记忆。"
             if action == "pin":
                 self._plugin.store.adjust_importance(memory_id, 0.2)
+                self._plugin.memory.invalidate_cache()
                 return "已提高重要度。"
             content = " ".join(rest[1:]).strip()
             if not content:
                 return "用法：/ctm memory edit <id> <content>"
             self._plugin.store.mark_corrected(memory_id)
             self._plugin.store.update_memory_content(memory_id, content)
+            self._plugin.memory.invalidate_cache()
             log_event(LogCode.DECISION, session_id=session_id, action="memory_edit")
             return "已修正并降权。"
         return "用法：/ctm memory list|edit|delete|pin ..."
@@ -634,6 +637,7 @@ class CtmCommands:
         signal = self._plugin.perception.extract(event)
         state = self._plugin.topic_sm.load(session_id)
         self._plugin.topic_sm.hard_switch(signal, state)
+        self._plugin.store.bump_session_revision(session_id)
         log_event(LogCode.DECISION, session_id=session_id, action="hard_switch")
         return "已硬切换（旧话题已归档）。"
 
@@ -780,6 +784,7 @@ class CtmCommands:
         if len(prefix) < 4:
             return "前缀太短（至少 4 个字符），避免误删。"
         counts = self._plugin.store.purge_sessions(prefix)
+        self._plugin.store.bump_session_revisions_prefix(prefix)
         detail = "，".join(f"{name}={count}" for name, count in counts.items() if count)
         total = sum(int(value) for value in counts.values())
         operator = _sender_id(event)

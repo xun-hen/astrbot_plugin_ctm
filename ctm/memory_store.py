@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from ..config import MemoryConfig
@@ -25,6 +25,7 @@ class RecallItem:
     recency: float
     usage: float
     reason: str
+    components: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -52,6 +53,11 @@ class MemoryStore:
         self._cfg = cfg
         #: 最近一次短期召回的异常（供 memory.recall 标记 degraded）。
         self.last_error = ""
+        #: 短期召回缓存；写入/删除/标记召回后失效（避免读到旧分数或旧内容）。
+        self._cache: dict[tuple[Any, ...], list[RecallItem]] = {}
+
+    def invalidate_cache(self) -> None:
+        self._cache.clear()
 
     def recall_candidates(self, signal: Any, state: Any) -> list[RecallItem]:
         """召回本轮候选并按分数降序返回。"""
@@ -63,6 +69,17 @@ class MemoryStore:
             )
             topic_text = str(getattr(state, "current_topic", "") or "")
             emotion = float(getattr(signal, "emotion_score", 0.0) or 0.0)
+            cache_key = (
+                session_id,
+                topic_text,
+                round(emotion, 3),
+                self._cfg.summary_limit,
+                self._cfg.assertion_limit,
+                self._cfg.episode_limit,
+            )
+            cached = self._cache.get(cache_key)
+            if cached is not None:
+                return list(cached)
             rows = self._store.fetch_memories(
                 session_id,
                 [
@@ -108,10 +125,17 @@ class MemoryStore:
             counts[memory_type] += 1
             items.append(item)
         items.sort(key=lambda item: item.score, reverse=True)
+        if len(self._cache) > 64:
+            self._cache.clear()
+        try:
+            self._cache[cache_key] = list(items)
+        except NameError:
+            pass
         return items
 
     def mark_recalled(self, memory_ids: list[int]) -> None:
         """记录"这些记忆被注入了"。"""
+        self.invalidate_cache()
         if not memory_ids:
             return
         try:
@@ -121,6 +145,7 @@ class MemoryStore:
 
     def update_importance(self, memory_id: int, delta: float) -> None:
         """按固定增量调整重要度（结果裁剪到 [0,1]）。"""
+        self.invalidate_cache()
         try:
             self._store.adjust_importance(int(memory_id), float(delta))
         except Exception:  # noqa: BLE001
@@ -140,6 +165,7 @@ class MemoryStore:
             importance: 重要度；摘要（整段对话的结论）默认高于普通记忆，
                 归档器传入 0.8 以提高后续召回权重。
         """
+        self.invalidate_cache()
         return int(
             self._store.insert_memory(
                 session_id=session_id,
@@ -162,6 +188,7 @@ class MemoryStore:
         """写入用户断言；低于阈值返回 None。"""
         if confidence < self._cfg.assertion_confidence_threshold:
             return None
+        self.invalidate_cache()
         return int(
             self._store.insert_memory(
                 session_id=session_id,
@@ -185,6 +212,7 @@ class MemoryStore:
         """写入情节记忆；低于阈值返回 None。"""
         if salience < self._cfg.episode_salience_threshold:
             return None
+        self.invalidate_cache()
         return int(
             self._store.insert_memory(
                 session_id=session_id,
@@ -231,6 +259,12 @@ class MemoryStore:
             recency=recency,
             usage=usage,
             reason=f"rel={relevance:.2f},sal={salience:.2f},rec={recency:.2f}",
+            components={
+                "relevance": round(relevance, 4),
+                "salience": round(salience, 4),
+                "recency": round(recency, 4),
+                "usage": round(usage, 4),
+            },
         )
 
     def _recency(self, created_at: float, now: float) -> float:

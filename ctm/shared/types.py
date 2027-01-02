@@ -172,6 +172,7 @@ class WriteEvent:
     is_irony: bool = False
     source_turn_id: str = ""
     occurred_at: float = 0.0
+    revision: int = 0
 
 
 @dataclass

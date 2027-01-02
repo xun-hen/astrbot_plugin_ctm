@@ -5,9 +5,33 @@ CTM（AstrBot 话题织机）的变更记录。这里只写对用户可见或行
 **发布通道**
 
 - `main`：市场正式版 `v0.9.1`（稳定线）
-- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.47`（已推送 GitHub preview，未发布市场）
+- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.48`（已推送 GitHub preview，未发布市场）
 
 > 下文“预览版”默认指 GitHub `preview` 分支，不等于市场正式版。
+
+---
+
+## v0.9.2-preview.48 · 记忆系统升级（docs/MEMORY_UPGRADE_PLAN.md 全部阶段）
+
+- **生命周期**：`lt_memories` 增加 `superseded_by/superseded_at/archived_at/dormant_until/ttl_kind`；
+  `dormant`（TTL 到期）/`archived`（手动或整理归档）/`superseded`（同槽新值替代旧值）/
+  `stale`；手动恢复清空 TTL；旧库迁移前用 SQLite backup API 备份；旧行保留、旧数据可召回。
+- **TTL**：event 7d / task 14d / preference 180d / fact 365d / profile 永久（支持配置）；
+  版本/配置类事实仍按 7 天。整理/溢出改为归档，不再物理删除。
+- **强化**：自动注入不再 `use_count+1`；只有显式 `search`/记忆工具调用才强化；`last_recall` 增加
+  query/strategy/scopes 且保留 scores/dropped。
+- **召回**：IDF/BM25 词面权重 + 长度归一化，可选关闭；MMR 多样性；当前话题标题查询扩展；
+  保留近重复压制/探索位；旧 overlap 路径可降级。
+- **写入一致性**：`Store` 会话修订号；`/new`、自动新话题、`/ctm switch hard`、`/ctm purge`
+  递增；`LongTermMemory` 在调用模型前和提交候选前双重校验，旧任务不写新记忆；
+  迁移前备份、失败不删旧库；重复提交同 hash 幂等。
+- **证据链**：新增 `lt_evidence` 独立表（user/assistant 摘要，不参与检索）；创建/合并/替代/更新时记录；
+  `LongTermMemory.detail()` + 管理页详情。
+- **管理面板**：`GET /memory/detail`、`/memory/trace`、`/memory/recall-test`；
+  `POST /longterm/archive`、`/restore`、`/edit`；「同行小屋」长期记忆页加入状态统计、
+  生命周期 TTL、最近召回追踪、召回测试、详情/证据/归档/恢复。
+- 数据库表数 18→19（新增 `lt_evidence`）；schema v7 不变；全量 441 tests OK；
+  本地临时验证 TTL/superseded/归档恢复/自动不 touch/显式 touch/修订号失效/BM25/证据通过。
 
 ---
 
@@ -176,6 +200,6 @@ CTM（AstrBot 话题织机）的变更记录。这里只写对用户可见或行
 
 ### 说明
 
-- 数据库：当前预览线 schema v7（18 表）；v0.9.1 正式版为 schema v6（17 表）。
+- 数据库：当前预览线 schema v7（19 表）；v0.9.1 正式版为 schema v6（17 表）。
 - 预览版升级前仍建议备份 `ctm.sqlite3`；迁移会自动执行。
 - 测试数字仅对当时版本有效；最新版本以 `441 tests` 为准。

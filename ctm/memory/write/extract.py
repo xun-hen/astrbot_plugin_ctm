@@ -35,6 +35,8 @@ def enqueue_extraction(event: WriteEvent, backend: Any) -> WriteResult:
             is_group=event.is_group,
             user_text=event.user_text,
             assistant_text=event.assistant_text,
+            revision=event.revision,
+            turn_id=event.source_turn_id,
         )
     except Exception as exc:  # noqa: BLE001
         return WriteResult(

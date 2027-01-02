@@ -61,6 +61,9 @@ class LongTermConfig:
         block_sensitive: 是否拒绝保存密码、密钥、证件号等敏感内容。
         max_items_per_scope: 每个作用域的记忆条数上限。
         retention_days: 保留天数；0 表示永久。
+        ttl_event_days/task/preference/fact/profile: 按 kind 的 TTL（天；0=永久）。
+        recall_bm25_enabled: 召回词面使用 IDF/BM25 风格权重（可降级到原 overlap）。
+        recall_mmr_lambda: MMR 多样性惩罚系数（0=关闭）。
     """
 
     enabled: bool = True
@@ -92,6 +95,13 @@ class LongTermConfig:
     block_sensitive: bool = True
     max_items_per_scope: int = 300
     retention_days: int = 0
+    ttl_event_days: int = 7
+    ttl_task_days: int = 14
+    ttl_preference_days: int = 180
+    ttl_fact_days: int = 365
+    ttl_profile_days: int = 0
+    recall_bm25_enabled: bool = True
+    recall_mmr_lambda: float = 0.1
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any] | None) -> "LongTermConfig":
@@ -108,6 +118,7 @@ class LongTermConfig:
         recall = raw.get("recall") if isinstance(raw.get("recall"), dict) else {}
         tools = raw.get("tools") if isinstance(raw.get("tools"), dict) else {}
         privacy = raw.get("privacy") if isinstance(raw.get("privacy"), dict) else {}
+        lifecycle = raw.get("lifecycle") if isinstance(raw.get("lifecycle"), dict) else {}
         base = cls()
         return replace(
             base,
@@ -218,5 +229,29 @@ class LongTermConfig:
             ),
             retention_days=_as_int(
                 privacy.get("retention_days"), base.retention_days, 0, 3650
+            ),
+            ttl_event_days=_as_int(
+                lifecycle.get("ttl_event_days"), base.ttl_event_days, 0, 3650
+            ),
+            ttl_task_days=_as_int(
+                lifecycle.get("ttl_task_days"), base.ttl_task_days, 0, 3650
+            ),
+            ttl_preference_days=_as_int(
+                lifecycle.get("ttl_preference_days"),
+                base.ttl_preference_days,
+                0,
+                3650,
+            ),
+            ttl_fact_days=_as_int(
+                lifecycle.get("ttl_fact_days"), base.ttl_fact_days, 0, 3650
+            ),
+            ttl_profile_days=_as_int(
+                lifecycle.get("ttl_profile_days"), base.ttl_profile_days, 0, 3650
+            ),
+            recall_bm25_enabled=_as_bool(
+                recall.get("bm25_enabled"), base.recall_bm25_enabled
+            ),
+            recall_mmr_lambda=_as_float(
+                recall.get("mmr_lambda"), base.recall_mmr_lambda, 0.0, 1.0
             ),
         )

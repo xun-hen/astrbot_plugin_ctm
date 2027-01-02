@@ -280,6 +280,18 @@
             "description": "新近度权重",
             "type": "float",
             "default": 0.2
+          },
+          "bm25_enabled": {
+            "description": "BM25/IDF 词面权重",
+            "type": "bool",
+            "default": true,
+            "hint": "在 overlap 上叠加 IDF/BM25 长度归一化；关闭回到旧 overlap。"
+          },
+          "mmr_lambda": {
+            "description": "MMR 多样性系数",
+            "type": "float",
+            "default": 0.1,
+            "hint": "0=关闭；0.1 让高相似条目给长尾让位。"
           }
         },
         "hint": "读路径：按词面/重要度/新近度排序，超预算截断。"
@@ -322,6 +334,39 @@
         },
         "hint": "敏感信息过滤、单作用域容量与保留天数。",
         "collapsed": true
+      },
+      "lifecycle": {
+        "description": "记忆生命周期（按类型 TTL / 归档）",
+        "type": "object",
+        "hint": "到期→dormant（不注入，可恢复）；旧事实被新值替代→superseded；整理/手动归档→archived。",
+        "collapsed": true,
+        "items": {
+          "ttl_event_days": {
+            "description": "event 记忆 TTL（天）",
+            "type": "int",
+            "default": 7
+          },
+          "ttl_task_days": {
+            "description": "task 记忆 TTL（天）",
+            "type": "int",
+            "default": 14
+          },
+          "ttl_preference_days": {
+            "description": "preference 记忆 TTL（天）",
+            "type": "int",
+            "default": 180
+          },
+          "ttl_fact_days": {
+            "description": "fact 记忆 TTL（天）",
+            "type": "int",
+            "default": 365
+          },
+          "ttl_profile_days": {
+            "description": "profile 记忆 TTL（天，0=永久）",
+            "type": "int",
+            "default": 0
+          }
+        }
       }
     }
   },

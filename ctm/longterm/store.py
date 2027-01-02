@@ -8,6 +8,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import sqlite3
 import threading
 import time
@@ -34,7 +36,12 @@ CREATE TABLE IF NOT EXISTS lt_memories (
   created_at REAL NOT NULL,
   updated_at REAL NOT NULL,
   last_used_at REAL,
-  expires_at REAL
+  expires_at REAL,
+  superseded_by TEXT DEFAULT '',
+  superseded_at REAL,
+  archived_at REAL,
+  dormant_until REAL,
+  ttl_kind TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_lt_scope_status
   ON lt_memories(scope_type, scope_id, status);
@@ -53,6 +60,18 @@ CREATE TABLE IF NOT EXISTS lt_audit (
   created_at REAL NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_lt_audit_memory ON lt_audit(memory_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS lt_evidence (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  memory_id TEXT NOT NULL,
+  session_id TEXT DEFAULT '',
+  turn_id TEXT DEFAULT '',
+  role TEXT DEFAULT 'user',
+  excerpt TEXT DEFAULT '',
+  content_hash TEXT DEFAULT '',
+  created_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_lt_evidence_memory ON lt_evidence(memory_id, created_at DESC);
 """
 
 
@@ -80,8 +99,27 @@ class LongTermStore:
             conn.execute("PRAGMA journal_mode=WAL")
             conn.execute("PRAGMA busy_timeout=5000")
             conn.execute("PRAGMA foreign_keys=ON")
+            existing_cols = {
+                row[1] for row in conn.execute("PRAGMA table_info(lt_memories)").fetchall()
+            }
+            new_cols = {
+                "superseded_by": "TEXT DEFAULT ''",
+                "superseded_at": "REAL",
+                "archived_at": "REAL",
+                "dormant_until": "REAL",
+                "ttl_kind": "TEXT DEFAULT ''",
+            }
+            missing = [name for name in new_cols if existing_cols and name not in existing_cols]
+            if missing:
+                # 旧库迁移前强制备份；备份失败则不继续写 schema。
+                self._backup_database()
             conn.executescript(_SCHEMA)
-            conn.commit()
+            if missing:
+                for name in missing:
+                    conn.execute(
+                        f"ALTER TABLE lt_memories ADD COLUMN {name} {new_cols[name]}"
+                    )
+                conn.commit()
             self._conn = conn
 
     def close(self) -> None:
@@ -118,7 +156,13 @@ class LongTermStore:
 
     # ------------------------------------------------------------------ memories
     def insert(self, row: dict[str, Any]) -> dict[str, Any]:
-        """插入一条记忆并返回落库后的行。"""
+        """插入一条记忆并返回落库后的行（新列有默认值，兼容老调用方）。"""
+        full = dict(row)
+        full.setdefault("superseded_by", "")
+        full.setdefault("superseded_at", None)
+        full.setdefault("archived_at", None)
+        full.setdefault("dormant_until", None)
+        full.setdefault("ttl_kind", str(full.get("kind") or ""))
         with self._lock:
             conn = self._require()
             conn.execute(
@@ -127,18 +171,20 @@ class LongTermStore:
                   id, scope_type, scope_id, platform_id, source_session, kind,
                   slot_key, content, importance, confidence, status, source,
                   dedupe_hash, evidence_count, use_count, created_at, updated_at,
-                  last_used_at, expires_at
+                  last_used_at, expires_at, superseded_by, superseded_at,
+                  archived_at, dormant_until, ttl_kind
                 ) VALUES (
                   :id, :scope_type, :scope_id, :platform_id, :source_session, :kind,
                   :slot_key, :content, :importance, :confidence, :status, :source,
                   :dedupe_hash, :evidence_count, :use_count, :created_at, :updated_at,
-                  :last_used_at, :expires_at
+                  :last_used_at, :expires_at, :superseded_by, :superseded_at,
+                  :archived_at, :dormant_until, :ttl_kind
                 )
                 """,
-                row,
+                full,
             )
             conn.commit()
-        return row
+        return full
 
     def get(self, item_id: str) -> dict[str, Any] | None:
         """按 id 取一条记忆。"""
@@ -166,6 +212,128 @@ class LongTermStore:
             )
             conn.commit()
         return bool(cursor.rowcount)
+
+    def expire_due(self, now: float | None = None) -> int:
+        """TTL 到期：active/candidate → dormant（不注入但可恢复）。"""
+        moment = time.time() if now is None else float(now)
+        with self._lock:
+            conn = self._require()
+            rows = conn.execute(
+                "SELECT id, scope_type, scope_id FROM lt_memories "
+                "WHERE status IN ('active','candidate') AND expires_at IS NOT NULL "
+                "AND expires_at <= ?",
+                (moment,),
+            ).fetchall()
+            for row in rows:
+                conn.execute(
+                    "UPDATE lt_memories SET status='dormant', dormant_until=?, "
+                    "updated_at=? WHERE id=?",
+                    (moment, moment, row["id"]),
+                )
+            conn.commit()
+        for row in rows:
+            self.audit(
+                memory_id=str(row["id"]),
+                scope_type=str(row["scope_type"]),
+                scope_id=str(row["scope_id"]),
+                action="expire",
+                actor="lifecycle",
+                detail=json.dumps({"at": moment}),
+            )
+        return len(rows)
+
+    def archive(self, item_id: str, *, reason: str = "manual") -> bool:
+        """手动/整理归档：保留行，但不再进入召回。"""
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute(
+                "UPDATE lt_memories SET status='archived', archived_at=?, updated_at=? "
+                "WHERE id=? AND status NOT IN ('archived')",
+                (time.time(), time.time(), item_id),
+            )
+            conn.commit()
+        if cursor.rowcount:
+            self.audit(
+                memory_id=item_id, action="archive", actor="manual",
+                detail=json.dumps({"reason": reason}, ensure_ascii=False),
+            )
+        return bool(cursor.rowcount)
+
+    def restore(self, item_id: str) -> bool:
+        """从 archived / dormant / stale / superseded 恢复到 active（清空 TTL）。"""
+        now = time.time()
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute(
+                "UPDATE lt_memories SET status='active', archived_at=NULL, "
+                "dormant_until=NULL, superseded_by='', superseded_at=NULL, "
+                "expires_at=NULL, updated_at=? WHERE id=?",
+                (now, item_id),
+            )
+            conn.commit()
+        if cursor.rowcount:
+            self.audit(memory_id=item_id, action="restore", actor="manual")
+        return bool(cursor.rowcount)
+
+    def add_evidence(
+        self,
+        *,
+        memory_id: str,
+        session_id: str = "",
+        turn_id: str = "",
+        user_text: str = "",
+        assistant_text: str = "",
+        excerpt_chars: int = 240,
+    ) -> int:
+        """保存来源证据（原文独立表，不参与检索/排序）。"""
+        now = time.time()
+        added = 0
+        with self._lock:
+            conn = self._require()
+            for role, text in (("user", user_text), ("assistant", assistant_text)):
+                cleaned = str(text or "").strip()
+                if not cleaned or not memory_id:
+                    continue
+                excerpt = cleaned[:excerpt_chars]
+                h = hashlib.sha1(excerpt.encode("utf-8")).hexdigest()[:24]
+                exists = conn.execute(
+                    "SELECT 1 FROM lt_evidence WHERE memory_id=? AND role=? "
+                    "AND content_hash=? AND turn_id=? LIMIT 1",
+                    (memory_id, role, h, turn_id),
+                ).fetchone()
+                if exists is not None:
+                    continue
+                conn.execute(
+                    "INSERT INTO lt_evidence(memory_id, session_id, turn_id, role, "
+                    "excerpt, content_hash, created_at) VALUES (?,?,?,?,?,?,?)",
+                    (memory_id, session_id, turn_id, role, excerpt, h, now),
+                )
+                added += 1
+            conn.commit()
+        return added
+
+    def list_evidence(self, memory_id: str, limit: int = 20) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._require().execute(
+                "SELECT * FROM lt_evidence WHERE memory_id=? "
+                "ORDER BY created_at DESC LIMIT ?",
+                (memory_id, int(limit)),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def delete_evidence(self, memory_id: str) -> int:
+        with self._lock:
+            conn = self._require()
+            cursor = conn.execute("DELETE FROM lt_evidence WHERE memory_id=?", (memory_id,))
+            conn.commit()
+        return int(cursor.rowcount or 0)
+
+    def counts_by_status(self) -> dict[str, int]:
+        with self._lock:
+            rows = self._require().execute(
+                "SELECT status, COUNT(*) AS n FROM lt_memories GROUP BY status"
+            ).fetchall()
+        return {str(row["status"]): int(row["n"]) for row in rows}
 
     def promote_event_candidate(self, item_id: str) -> bool:
         """把候选 event 转正；保留原 updated_at（事件发生时间不能被改成今天）。"""
@@ -315,17 +483,25 @@ class LongTermStore:
             for row in rows
         ]
 
-    def recent_items(self, limit: int = 50) -> list[dict[str, Any]]:
-        """全局最近更新的长期记忆（页面用）。"""
+    def recent_items(
+        self, limit: int = 50, statuses: Iterable[str] | None = None
+    ) -> list[dict[str, Any]]:
+        """全局最近更新的长期记忆（页面用；默认仅 active/candidate）。"""
+        wanted = tuple(statuses or ("active", "candidate"))
+        if not wanted:
+            return []
+        placeholders = ",".join("?" for _ in wanted)
         with self._lock:
             rows = self._require().execute(
-                """
+                f"""
                 SELECT id, scope_type, scope_id, kind, slot_key, content,
-                       importance, confidence, status, updated_at
-                FROM lt_memories WHERE status IN ('active', 'candidate')
+                       importance, confidence, status, updated_at, expires_at,
+                       archived_at, dormant_until, superseded_by, ttl_kind,
+                       use_count, last_used_at, source_session, platform_id
+                FROM lt_memories WHERE status IN ({placeholders})
                 ORDER BY updated_at DESC LIMIT ?
                 """,
-                (int(limit),),
+                (*wanted, int(limit)),
             ).fetchall()
         return [dict(row) for row in rows]
 
@@ -399,6 +575,15 @@ class LongTermStore:
         return [dict(row) for row in rows]
 
     # ------------------------------------------------------------------ internal
+    def _backup_database(self) -> None:
+        """迁移前用 SQLite backup API 生成一致副本；失败抛出，绝不带病迁移。"""
+        backup_dir = self._path.parent / "backups"
+        backup_dir.mkdir(parents=True, exist_ok=True)
+        target = backup_dir / f"ctm-lt-{int(time.time())}-before-migration.db"
+        with sqlite3.connect(self._path) as src, sqlite3.connect(target) as dst:
+            src.backup(dst)
+        self._last_backup_path = str(target)
+
     def _require(self) -> sqlite3.Connection:
         if self._conn is None:
             raise sqlite3.Error("long-term store is not initialized")

@@ -42,6 +42,50 @@ def _overlap(left: str, right: str) -> float:
     return len(a & b) / min(len(a), len(b))
 
 
+def _build_corpus_stats(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """为 BM25 风格词面权重统计候选集内的 df / 平均文档长度。"""
+    df: dict[str, int] = {}
+    total_len = 0
+    for row in rows:
+        tokens = tokenize(
+            f"{row.get('slot_key') or ''} {row.get('content') or ''}"
+        )
+        total_len += len(tokens)
+        for token in tokens:
+            df[token] = df.get(token, 0) + 1
+    n = max(1, len(rows))
+    return {"n": n, "df": df, "avgdl": max(1.0, total_len / n)}
+
+
+def _bm25_lexical(
+    query_tokens: set[str],
+    item_tokens: set[str],
+    *,
+    item_len: int,
+    stats: dict[str, Any] | None,
+) -> float:
+    """IDF/BM25 风格的 0..1 词面分；无 corpus 时返回 -1 走旧 overlap。"""
+    if not query_tokens or not item_tokens or not stats:
+        return -1.0
+    n = int(stats.get("n") or 1)
+    avgdl = max(1.0, float(stats.get("avgdl") or 1.0))
+    df: dict[str, int] = stats.get("df") or {}
+    k1, b = 1.2, 0.75
+    total_idf = 0.0
+    hit = 0.0
+    for token in query_tokens:
+        freq = int(df.get(token, 0))
+        idf = math.log(1.0 + (n - freq + 0.5) / (freq + 0.5))
+        total_idf += idf
+        if token in item_tokens:
+            tf = 1.0
+            denom = tf + k1 * (1.0 - b + b * item_len / avgdl)
+            hit += idf * (tf * (k1 + 1.0) / max(1e-9, denom))
+    if total_idf <= 0:
+        return 0.0
+    return max(0.0, min(1.0, hit / total_idf))
+
+
 def _drop(row: dict[str, Any], reason: str, score: float | None = None) -> dict[str, Any]:
     """构造一条"被本层丢弃"的可观测记录（id 截断，避免日志过长）。"""
     return {
@@ -146,6 +190,7 @@ class Retriever:
         *,
         query_tokens: set[str],
         now: float,
+        corpus_stats: dict[str, Any] | None = None,
     ) -> float:
         """给一条候选打分。
 
@@ -160,6 +205,16 @@ class Retriever:
         item_tokens = tokenize(f"{row.get('slot_key') or ''} {row.get('content') or ''}")
         overlap = len(query_tokens & item_tokens)
         lexical = overlap / max(1, len(query_tokens)) if query_tokens else 0.0
+        if self.cfg.recall_bm25_enabled:
+            bm25 = _bm25_lexical(
+                query_tokens,
+                item_tokens,
+                item_len=len(item_tokens),
+                stats=corpus_stats,
+            )
+            if bm25 >= 0:
+                # 保留原 overlap 的稳定直觉，叠加 IDF/长度归一化，避免高频词霸榜。
+                lexical = 0.45 * lexical + 0.55 * bm25
 
         age_days = max(0.0, (now - float(row.get("updated_at") or now)) / 86400.0)
         recency = 0.5 ** (age_days / max(1.0, self.cfg.recall_half_life_days))
@@ -242,10 +297,19 @@ class Retriever:
         dropped: list[dict[str, Any]] = []
 
         merged_rows, dropped = self._collapse_slots(rows)
+        corpus_stats = _build_corpus_stats(merged_rows)
 
         # 2) 打分排序；usage 负反馈在 score() 里。
         scored = [
-            (self.score(row, query_tokens=query_tokens, now=now), row)
+            (
+                self.score(
+                    row,
+                    query_tokens=query_tokens,
+                    now=now,
+                    corpus_stats=corpus_stats,
+                ),
+                row,
+            )
             for row in merged_rows
         ]
         if review_mode:
@@ -258,6 +322,8 @@ class Retriever:
                 for score, row in scored
             ]
         scored.sort(key=lambda pair: pair[0], reverse=True)
+        if not review_mode and self.cfg.recall_mmr_lambda > 0 and len(scored) > 1:
+            scored = self._mmr_order(scored)
         hits = len(scored)
 
         selected: list[dict[str, Any]] = []
@@ -324,6 +390,31 @@ class Retriever:
             dropped=dropped,
             explored=explored,
         )
+
+    def _mmr_order(
+        self, scored: list[tuple[float, dict[str, Any]]]
+    ) -> list[tuple[float, dict[str, Any]]]:
+        """最大边际相关重排：分数高但和已选内容重叠的候选降序。"""
+        remaining = list(scored)
+        ordered: list[tuple[float, dict[str, Any]]] = []
+        chosen_texts: list[str] = []
+        lam = max(0.0, min(1.0, float(self.cfg.recall_mmr_lambda)))
+        while remaining:
+            best_index = 0
+            best_mmr = -1.0
+            for index, (score, row) in enumerate(remaining):
+                text = str(row.get("content") or "")
+                redundancy = max(
+                    (_overlap(text, other) for other in chosen_texts), default=0.0
+                )
+                mmr = score * (1.0 - lam * redundancy)
+                if mmr > best_mmr:
+                    best_mmr = mmr
+                    best_index = index
+            score, row = remaining.pop(best_index)
+            ordered.append((score, row))
+            chosen_texts.append(str(row.get("content") or ""))
+        return ordered
 
     def _near_duplicate(
         self, row: dict[str, Any], selected: list[dict[str, Any]]

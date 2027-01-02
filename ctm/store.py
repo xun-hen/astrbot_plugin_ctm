@@ -1221,6 +1221,38 @@ class Store:
             )
             conn.commit()
 
+    def session_revision(self, session_id: str) -> int:
+        """会话修订号：回滚/清空/新建后递增，旧归档任务据此失效。"""
+        try:
+            return int(self.get_meta(f"session_revision:{session_id}", 0) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def bump_session_revision(self, session_id: str) -> int:
+        """递增并返回会话修订号（单调、持久化）。"""
+        sid = str(session_id or "")
+        if not sid:
+            return 0
+        value = self.session_revision(sid) + 1
+        self.set_meta(f"session_revision:{sid}", value)
+        return value
+
+    def bump_session_revisions_prefix(self, prefix: str) -> int:
+        """递增某前缀下所有已有会话的修订号；返回受影响会话数。"""
+        pre = str(prefix or "")
+        if not pre:
+            return 0
+        rows = self._require().execute(
+            "SELECT key FROM plugin_meta WHERE key LIKE 'session_revision:%'"
+        ).fetchall()
+        count = 0
+        for row in rows:
+            sid = str(row["key"])[len("session_revision:") :]
+            if sid.startswith(pre):
+                self.bump_session_revision(sid)
+                count += 1
+        return count
+
     def take_meta(self, key: str) -> Any:
         """原子地取出并删除一条元数据（一次性覆盖的并发安全实现）。
 

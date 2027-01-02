@@ -292,12 +292,148 @@ class PageApi:
                 "confidence": round(float(row.get("confidence") or 0), 2),
                 "status": str(row.get("status") or ""),
                 "at": float(row.get("updated_at") or 0),
+                "expires_at": row.get("expires_at"),
+                "ttl_kind": str(row.get("ttl_kind") or row.get("kind") or ""),
+                "use_count": int(row.get("use_count") or 0),
+                "last_used_at": row.get("last_used_at"),
+                "archived_at": row.get("archived_at"),
+                "superseded_by": str(row.get("superseded_by") or ""),
             }
-            for row in self.plugin.lt.store.recent_items(limit)
+            for row in self.plugin.lt.store.recent_items(
+                limit,
+                statuses=("active", "candidate", "archived", "dormant", "superseded", "stale"),
+            )
         ]
         return json_response({"items": rows, "enabled": True})
 
+    async def api_memory_detail(self) -> Any:
+        """长期记忆详情：状态/TTL/使用次数/来源证据。"""
+        if self.plugin.lt is None:
+            return error_response("longterm disabled", status_code=400)
+        item_id = str(request.query.get("id") or "").strip()
+        if not item_id:
+            return error_response("id required", status_code=400)
+        row = self.plugin.lt.store.get(item_id)
+        if row is None:
+            return error_response("not found", status_code=404)
+        out = dict(row)
+        out["evidence"] = self.plugin.lt.store.list_evidence(item_id)
+        out["evidence_count"] = int(row.get("evidence_count") or 0)
+        return json_response({"item": out})
+
+    async def api_memory_trace(self) -> Any:
+        """最近召回追踪 + 状态统计 + 作用域列表（管理页解释为什么召回/没召回）。"""
+        if self.plugin.lt is None:
+            return error_response("longterm disabled", status_code=400)
+        return json_response(
+            {
+                "last_recall": self.plugin.lt.last_recall or {},
+                "statuses": self.plugin.lt.store.counts_by_status(),
+                "scopes": self.plugin.lt.store.list_scopes(100),
+                "lifecycle": {
+                    "ttl_event_days": self.plugin.lt.cfg.ttl_event_days,
+                    "ttl_task_days": self.plugin.lt.cfg.ttl_task_days,
+                    "ttl_preference_days": self.plugin.lt.cfg.ttl_preference_days,
+                    "ttl_fact_days": self.plugin.lt.cfg.ttl_fact_days,
+                    "ttl_profile_days": self.plugin.lt.cfg.ttl_profile_days,
+                },
+            }
+        )
+
+    async def api_memory_recall_test(self) -> Any:
+        """召回测试：按 query + scope 查看候选/入选/丢弃（不写入、不 touch）。"""
+        if self.plugin.lt is None:
+            return error_response("longterm disabled", status_code=400)
+        query = str(request.query.get("query") or request.query.get("q") or "").strip()
+        if not query:
+            return error_response("query required", status_code=400)
+        scope_raw = str(request.query.get("scope") or "user:shared:me").strip()
+        scope_type, _, ident = scope_raw.partition(":")
+        if scope_type not in ("user", "group") or not ident:
+            return error_response("scope must be user:<platform>:<id> or group:<platform>:<group>", status_code=400)
+        platform_id, _, target = ident.partition(":")
+        try:
+            result = self.plugin.lt.recall_probe(
+                platform_id=platform_id,
+                sender_id=target if scope_type == "user" else "",
+                group_id=target if scope_type == "group" else "",
+                is_group=scope_type == "group",
+                query=query,
+                limit=20,
+            )
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"recall test failed: {exc}", status_code=500)
+        result["scope"] = scope_raw
+        return json_response(result)
+
     # ------------------------------------------------------------------ 写操作
+    async def api_longterm_archive(self) -> Any:
+        """归档一条长期记忆（保留可恢复）。"""
+        if self.plugin.lt is None:
+            return error_response("longterm disabled", status_code=400)
+        body = await _read_body()
+        item_id = _as_id(body.get("id"))
+        if not item_id:
+            return error_response("id required", status_code=400)
+        try:
+            done = self.plugin.lt.store.archive(item_id, reason="page")
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"archive failed: {exc}", status_code=500)
+        return json_response({"archived": bool(done)})
+
+    async def api_longterm_restore(self) -> Any:
+        """恢复 archived/dormant/stale/superseded 记忆并清空 TTL。"""
+        if self.plugin.lt is None:
+            return error_response("longterm disabled", status_code=400)
+        body = await _read_body()
+        item_id = _as_id(body.get("id"))
+        if not item_id:
+            return error_response("id required", status_code=400)
+        try:
+            done = self.plugin.lt.store.restore(item_id)
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"restore failed: {exc}", status_code=500)
+        return json_response({"restored": bool(done)})
+
+    async def api_longterm_edit(self) -> Any:
+        """编辑长期记忆正文/重要度（重新计算 dedupe_hash；下一轮召回生效）。"""
+        if self.plugin.lt is None:
+            return error_response("longterm disabled", status_code=400)
+        body = await _read_body()
+        item_id = _as_id(body.get("id"))
+        if not item_id:
+            return error_response("id required", status_code=400)
+        row = self.plugin.lt.store.get(item_id)
+        if row is None:
+            return error_response("not found", status_code=404)
+        content = str(body.get("content") or row.get("content") or "").strip()
+        if not content:
+            return error_response("content required", status_code=400)
+        try:
+            from .longterm.manager import _dedupe_hash
+
+            updates: dict[str, Any] = {"content": content}
+            if "importance" in body:
+                try:
+                    updates["importance"] = max(0.0, min(1.0, float(body["importance"])))
+                except (TypeError, ValueError):
+                    pass
+            updates["dedupe_hash"] = _dedupe_hash(
+                str(row.get("scope_type") or ""),
+                str(row.get("scope_id") or ""),
+                str(row.get("kind") or "fact"),
+                str(row.get("slot_key") or ""),
+                content,
+            )
+            self.plugin.lt.store.update(item_id, **updates)
+            self.plugin.lt.store.audit(
+                memory_id=item_id, action="edit", actor="page",
+                detail=json.dumps({"content": content}, ensure_ascii=False),
+            )
+        except Exception as exc:  # noqa: BLE001
+            return error_response(f"edit failed: {exc}", status_code=500)
+        return json_response({"updated": True})
+
     async def api_longterm_delete(self) -> Any:
         """删除一条长期记忆（写操作）。"""
         if self.plugin.lt is None:
@@ -696,6 +832,12 @@ ROUTES = (
     ("/{plugin}/health", "api_health", ("GET",), "Health"),
     ("/{plugin}/selfcheck", "api_selfcheck", ("GET",), "Self check"),
     # 写操作（页面从 bridge 的 apiPost 调用）
+    ("/{plugin}/memory/detail", "api_memory_detail", ("GET",), "Long-term memory detail + evidence"),
+    ("/{plugin}/memory/trace", "api_memory_trace", ("GET",), "Last recall trace and lifecycle stats"),
+    ("/{plugin}/memory/recall-test", "api_memory_recall_test", ("GET",), "Recall test for a scope/query"),
+    ("/{plugin}/longterm/archive", "api_longterm_archive", ("POST",), "Archive long-term memory"),
+    ("/{plugin}/longterm/restore", "api_longterm_restore", ("POST",), "Restore long-term memory"),
+    ("/{plugin}/longterm/edit", "api_longterm_edit", ("POST",), "Edit long-term memory"),
     ("/{plugin}/longterm/delete", "api_longterm_delete", ("POST",), "Delete long-term memory"),
     ("/{plugin}/longterm/stale", "api_longterm_stale", ("POST",), "Mark long-term memory stale"),
     ("/{plugin}/memory/delete", "api_memory_delete", ("POST",), "Delete short-term memory"),

@@ -1,6 +1,6 @@
 # CTM 记忆系统升级计划
 
-> 状态：**待实施（暂缓）**  
+> 状态：**已实施（v0.9.2-preview.48，2027-01-02）**  
 > 记录日期：2027-01-01  
 > 参考对象：LivingMemory `2.18.1`（`master`，`bc3d7f0`，2026-12-21）  
 > 参考项目：[lxfight-s-Astrbot-Plugins/astrbot_plugin_livingmemory](https://github.com/lxfight-s-Astrbot-Plugins/astrbot_plugin_livingmemory)
@@ -157,3 +157,39 @@ CTM 不是从零开始，升级应在现有模型上渐进：
 4. 是否暂缓向量检索/图谱与插件服务？
 
 以上问题的默认答案均为“是”；如无异议，后续从 Phase 0/1 开始。
+
+## 8. 实施记录（2027-01-02，v0.9.2-preview.48）
+
+### 已落地
+
+- **Phase 0/1 生命周期**：`lt_memories` 新增 `superseded_by/superseded_at/archived_at/
+  dormant_until/ttl_kind`；`dormant`（TTL 到期）/`archived`（手动或整理归档）/
+  `superseded`（同槽新值替代旧值）/`stale`；`restore` 清空 TTL；`_prune_scope`
+  从删除改为归档；旧库迁移前用 SQLite backup API 备份（`backups/ctm-lt-*-before-migration.db`）。
+  TTL 默认：event 7d / task 14d / preference 180d / fact 365d / profile 永久；
+  旧行不强制加 TTL，保证升级后可召回。
+- **Phase 2 召回**：`Retriever` 增加 IDF/BM25 风格词面权重（`recall.bm25_enabled`）、
+  MMR 重排（`recall.mmr_lambda`）；`MemoryCaller` 当前话题标题进入查询扩展；
+  `last_recall` 增加 query/strategy/scopes；短期召回增加内容缓存，写入/标记召回后失效。
+- **Phase 3 一致性**：`Store.session_revision()` / `bump_session_revision()` /
+  `bump_session_revisions_prefix()`；新话题、`/ctm switch hard`、`/ctm purge` 递增；
+  `LongTermMemory` 抽取前后校验修订号；长期迁移前备份。
+- **Phase 4 证据/面板**：`lt_evidence` 表（user/assistant 摘要，不参与检索）；
+  `GET /memory/detail`、`/memory/trace`、`/memory/recall-test`；
+  `POST /longterm/archive`、`/restore`、`/edit`；登录页长期记忆 tab 增加状态统计、
+  召回追踪、召回测试、详情/证据、归档/恢复操作。
+- **强化规则**：自动注入不再 touch；只有显式 search/工具调用 touch `use_count`。
+
+### 验证
+
+- 全量 `441 tests OK`；
+- 本地临时脚本验证：TTL 到期转 dormant 不召回；恢复后可召回；同槽新值旧行
+  `superseded` 且新值 active；证据写入；自动注入不增加 `use_count`、显式 search +1；
+  会话修订号变化使旧任务失效；BM25 分数可解释；
+- 真机部署后以数据库/健康接口再次确认 schema 兼容与共享记忆回归。
+
+### 明确保留的边界
+
+- 仍使用 CTM 自己的 SQLite；不依赖 LivingMemory/FAISS/Embedding/图谱；
+- 向量检索/图谱/插件服务不在本轮；
+- 证据原文仅管理页可见，不进入检索与 Prompt。

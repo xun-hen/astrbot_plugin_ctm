@@ -8,8 +8,8 @@
 
 > **版本**
 > - 市场正式版：`v0.9.1`（`main` 分支）
-> - 当前预览构建：`v0.9.2-preview.47`（人格状态层 L/M/S，`persona.enabled` 默认 `true`）
-> - `preview.47` 已发布到 GitHub `preview` 分支，未发布市场。
+> - 当前预览构建：`v0.9.2-preview.48`（人格状态层 L/M/S，`persona.enabled` 默认 `true`）
+> - `preview.48` 已发布到 GitHub `preview` 分支，未发布市场。
 
 ## 它做什么
 
@@ -40,6 +40,10 @@
 | 软话题边界 | 切话题只压栈不清空；回溯旧话题弹栈衔接；支持一次性判定纠正（10 分钟 TTL） |
 | 整段摘要 | 切分话题时把完整对话压成四段式摘要写入 `topics.summary` 与 `memories(summary)` |
 | 长期记忆 | 异步抽取（每 2 轮一次，可配），跨会话记住用户/群聊；偏好/画像/任务/事实/事件；按相关性、重要度、新近度和预算召回 |
+| 记忆生命周期 | `active / candidate / dormant / archived / superseded / stale`；按 kind TTL（event 7d/task 14d/preference 180d/fact 365d/profile 永久）；同槽位新值使旧行 superseded；整理/溢出归档不删除；可恢复；旧库迁移前列备份 |
+| 召回质量 | 词面 IDF/BM25 权重 + 原 overlap 混合、MMR 多样性、当前话题标题查询扩展；保留旧 overlap 降级（`recall.bm25_enabled` / `mmr_lambda`）；最近召回快照含 query/strategy/scores/dropped |
+| 写入一致性 | 会话修订号（`/new`、手动新话题、`/ctm switch hard`、`/ctm purge` 递增）；长期抽取任务提交前双重校验，旧归档任务不写新记忆；长期库迁移前 SQLite backup；写入/归档幂等 |
+| 记忆证据链 | `lt_evidence` 独立表保存来源 user/assistant 摘要（不参与检索/排序）；创建/合并/替代/更新时记录；管理页详情可查看（管理员） |
 | 事件记忆 | 有意义的一次性经历可一次转正（`event_promote_threshold=0.55`）；回顾/年度总结类提问提高事件权重 |
 | 短期记忆包 | 话题摘要 / 用户断言 / 情节记忆按 Token 预算装箱注入 |
 | 作用域隔离 | `user = platform:sender`、`group = platform:group`；群聊可同时读两者 |
@@ -52,8 +56,8 @@
 | 人格路由 | 意图驱动 comfort / playful / serious / daily（不是 AstrBot 人格，是 CTM 每轮自动选择的四种回应模式）；最小驻留 2 轮；支持影子模式；设置 → 意图 →「人格模式提示词」可自定义四种模式的软约束 |
 | 表达编排（M3） | 人格模式 + 角色状态 → 表达意图（分段 / 软化 / 表情意图），经 `ctm_expression` 与回调暴露 |
 | 表达变异 EVL | 聊天化标点、时间/数量模糊、低概率语气词、受控不完美（默认关）；2–3 条短消息、约 40 字/条、段间 600ms，可 `/ctm expression off` 关闭 |
-| 人格状态层（`persona`，preview.47） | L/M/S 动态状态；L 只允许白名单特质并受锚点/速率约束；规则信号抽取 + 异步 LLM 抽取（按间隔/强反馈后台执行，失败回退规则）；M/S 来源分流与独立衰减；`persona.enabled` 默认开启 |
-| 夜间就寝决策（preview.47） | 默认 20:00 后由人格/日期/模型决定今晚 bedtime；会带入相关长期记忆（考试、旅行、生日、约定等）与人格倾向；跨年夜/除夕规则回退 00:30；特殊日子模型可设 `exception=true` 走出 21:00–03:00 正常范围（需 reason 依据）；store 按夜缓存；失败回退规则/基础作息；`character` 时段与精力计算使用当夜 bedtime；`/ctm sleep [status|decide]` |
+| 人格状态层（`persona`，preview.48） | L/M/S 动态状态；L 只允许白名单特质并受锚点/速率约束；规则信号抽取 + 异步 LLM 抽取（按间隔/强反馈后台执行，失败回退规则）；M/S 来源分流与独立衰减；`persona.enabled` 默认开启 |
+| 夜间就寝决策（preview.48） | 默认 20:00 后由人格/日期/模型决定今晚 bedtime；会带入相关长期记忆（考试、旅行、生日、约定等）与人格倾向；跨年夜/除夕规则回退 00:30；特殊日子模型可设 `exception=true` 走出 21:00–03:00 正常范围（需 reason 依据）；store 按夜缓存；失败回退规则/基础作息；`character` 时段与精力计算使用当夜 bedtime；`/ctm sleep [status|decide]` |
 | 主动场景接线 | `persona` 开启时 proactive 发送前走 `render_scene` 并交给润色（无润色模型时回退模板）；`last_proactive_sent` 标记让首条回复识别为 `proactive_followup`，归档不入 `relation_nudge` |
 | 策略可视化（M4） | `GET /strategies`、`GET /relation`、`GET /character`、`GET /character/history`；页面纯 SVG 图表（无第三方依赖） |
 | 登录页 / 同行小屋 | `pages/login/`：暗色登录页 + 新手教程 + 本地账户（用户名+密码，无邮箱，服务端 session）；后台含概览/长期记忆/话题/决策/角色状态/主动关怀/策略/健康 |
@@ -66,12 +70,12 @@
 ## 安装 / 升级
 
 要求 AstrBot `>= 4.26`，Python 3.10+。将目录放入 `data/plugins/astrbot_plugin_ctm/`（或在面板安装同名插件），
-重启 / 重载。首次加载会在 `data/plugin_data/astrbot_plugin_ctm/` 建 `ctm.sqlite3`（当前 schema v7，18 张表）。
+重启 / 重载。首次加载会在 `data/plugin_data/astrbot_plugin_ctm/` 建 `ctm.sqlite3`（当前 schema v7，19 张表）。
 AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换并备份，已有数据库与记忆保留。
 
 - **正式版 `v0.9.1`**：面板 → 插件 → 从链接安装，粘贴完整链接
   `https://github.com/xun-hen/astrbot_plugin_ctm`（默认 `main` 分支）。
-- **预览版 `v0.9.2-preview.47`**：面板 → 插件 → 从链接安装，粘贴完整链接
+- **预览版 `v0.9.2-preview.48`**：面板 → 插件 → 从链接安装，粘贴完整链接
   `https://github.com/xun-hen/astrbot_plugin_ctm/tree/preview`。它是预览构建，不是市场正式版；
   已装正式版的用户不会收到市场自动升级提示，需手动安装预览版。
   不要用面板的 `POST /api/v1/plugins/{id}/update` 拉默认分支，否则会回到 `main`（正式版）。
@@ -106,6 +110,9 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 | `longterm.extract.event_promote_threshold` | `0.55` | 事件候选转正阈值（一次经历可转正） |
 | `longterm.recall.max_tokens` / `timeout_ms` | `800` / `800` | 召回预算与硬超时 |
 | `longterm.recall.allow_agentic` | `false` | 可选分页召回（预算 400 tokens、2 轮、游标） |
+| `longterm.recall.bm25_enabled` / `mmr_lambda` | `true` / `0.1` | BM25/IDF 词面权重 / MMR 多样性（0 关闭） |
+| `longterm.lifecycle.ttl_event_days` / `task` / `preference` / `fact` / `profile` | `7` / `14` / `180` / `365` / `0` | 按类型 TTL（天；0=永久）；到期转 dormant 不删除 |
+| 管理页记忆 API | — | `GET /memory/detail`、`/memory/trace`、`/memory/recall-test`；`POST /longterm/archive`、`/restore`、`/edit`；证据仅管理页可见 |
 | `character.enabled` | `true` | 角色状态层 |
 | `character.energy_decay_per_hour` | `0.02` | 空闲精力衰减（2%/小时） |
 | `character.rest_recover_per_hour` | `0.12` | 白天休息每小时恢复精力（参考游戏里休息/吊床恢复，不必等到夜间睡眠） |
@@ -131,7 +138,7 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 | `intent.persona_shadow` | `false` | 只记录建议不切换 |
 | `intent.relation_nudge` | `true` | 意图关系微调 |
 | `intent.persona_mode_prompts` | 四种内置文案 | daily / comfort / playful / serious 的软约束提示词；在插件设置 → 意图 →「人格模式提示词」中分别编辑 |
-| `persona.enabled` | `true` | 人格状态层（preview.47 默认开启；关闭后仅保留基础角色状态） |
+| `persona.enabled` | `true` | 人格状态层（preview.48 默认开启；关闭后仅保留基础角色状态） |
 | `persona.sleep_decision_enabled` | `true` | 夜间就寝决策（需 persona.enabled=true） |
 | `persona.sleep_model_enabled` | `true` | 就寝决策可访问模型（带入长期记忆与人格状态）；超时/失败回退规则 |
 | `persona.sleep_exception_enabled` | `true` | 特定日子（长期记忆有依据）允许走出 21:00–03:00 范围 |
@@ -173,7 +180,7 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 
 ## 数据与隐私
 
-- 数据默认在 `data/plugin_data/astrbot_plugin_ctm/ctm.sqlite3`（WAL；schema v7，18 表）；
+- 数据默认在 `data/plugin_data/astrbot_plugin_ctm/ctm.sqlite3`（WAL；schema v7，19 表）；
 - 长期记忆只存抽取后的陈述，不存全部原始对话（话题摘要除外）；
 - 记忆可定位、删除、标 stale；写入/删除记 `lt_audit`；群聊与用户作用域分离；
 - 原生人格文本不写入 CTM 日志；`/ctm why` 只记录 `native_persona_available` 与短哈希 id；
@@ -206,7 +213,7 @@ ctm/
   evl/                  Fuzzer / Fragmenter / Filler / Imperfection / Typing
   memory/               记忆模块（recall / write / agentic / logs / shared types）
   core/memory_caller.py、core/persona_caller.py   core 唯一调用入口
-  persona/              L/M/S 状态、抽取、演化、渲染、存储、日志（preview.47）
+  persona/              L/M/S 状态、抽取、演化、渲染、存储、日志（preview.48）
   longterm/             长期记忆（config/store/retriever/extractor/manager）
   capabilities.py / registry.py / strategies.py / auth.py / runtime.py 等
 ```

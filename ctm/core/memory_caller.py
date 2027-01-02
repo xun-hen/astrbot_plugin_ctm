@@ -144,6 +144,16 @@ class MemoryCaller:
         query = str(
             getattr(req, "prompt", "") or getattr(event, "message_str", "") or ""
         ).strip()
+        # 查询扩展：只补当前话题标题（有限、同一话题），不翻长期历史，避免跨话题误召回。
+        try:
+            topic_state = getattr(self._plugin, "topic_sm", None)
+            if topic_state is not None and query:
+                state = topic_state.load(str(getattr(event, "unified_msg_origin", "") or ""))
+                topic = str(getattr(state, "current_topic", "") or "").strip()
+                if topic and topic not in query:
+                    query = f"{query} {topic}"[:500]
+        except Exception:  # noqa: BLE001
+            pass
         platform_id, sender_id, group_id, is_group, mem_session = (
             self._identity_for_event(event)
         )
@@ -222,6 +232,13 @@ class MemoryCaller:
         )
         # scope 走共享映射，但 source_session 保留真实平台会话（follow_up 主动消息要回到原会话）。
         raw_session = str(getattr(event, "unified_msg_origin", "") or "")
+        revision = 0
+        try:
+            revision = int(
+                self._plugin.store.session_revision(raw_session or mem_session) or 0
+            )
+        except Exception:  # noqa: BLE001
+            revision = 0
         write_event = WriteEvent(
             session_id=raw_session or mem_session,
             platform_id=platform_id,
@@ -232,6 +249,8 @@ class MemoryCaller:
             assistant_text=str(response_text or ""),
             is_roleplay=is_roleplay,
             is_irony=is_irony,
+            revision=revision,
+            source_turn_id=str(getattr(decision, "turn_id", "") or ""),
         )
         return memory_write(write_event, long_backend=self._long_backend())
 

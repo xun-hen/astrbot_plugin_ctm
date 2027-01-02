@@ -466,6 +466,7 @@ class CtmPlugin(Star):
                     self._lt_store,
                     self.cfg.longterm,
                     self._get_provider,
+                    revision_getter=self.store.session_revision,
                 )
                 await self.lt.start()
                 promoted = self.lt.promote_candidate_events()
@@ -1689,6 +1690,7 @@ class CtmPlugin(Star):
         try:
             self._turn_buffer.pop(signal.session_id, None)
             self.topic_sm.hard_switch(signal, state)
+            self.store.bump_session_revision(signal.session_id)
             self._ensure_initial_topic(signal, state)
         except Exception as exc:  # noqa: BLE001
             log_event(LogCode.STORE_ERROR, session_id=signal.session_id, error=str(exc))
@@ -1724,6 +1726,7 @@ class CtmPlugin(Star):
                 self._pending_old_topic[signal.session_id] = previous.topic_id
             self._turn_buffer.pop(signal.session_id, None)
             self.topic_sm.hard_switch(signal, state)
+            self.store.bump_session_revision(signal.session_id)
             new_title = (title or "").strip() or "新话题"
             topic_id = self.store.create_topic(signal.session_id, new_title)
             from .ctm.topic_state import TopicNode

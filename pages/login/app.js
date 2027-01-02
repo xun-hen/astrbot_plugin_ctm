@@ -1109,6 +1109,86 @@
         )
       )
     );
+
+    const trace = await api("/memory/trace").catch(() => null);
+    if (trace) {
+      const st = trace.statuses || {};
+      consoleBody.appendChild(
+        statTiles([
+          ["active", String(st.active || 0)],
+          ["candidate", String(st.candidate || 0)],
+          ["dormant", String(st.dormant || 0)],
+          ["archived / superseded / stale", String((st.archived || 0) + (st.superseded || 0) + (st.stale || 0))],
+        ])
+      );
+      const last = trace.last_recall || {};
+      const traceBox = node("pre", "memory-trace");
+      traceBox.textContent = last.query
+        ? `query: ${last.query}\nstrategy: ${last.strategy || "–"}  hits: ${last.hits || 0}  injected: ${last.injected || 0}\nids: ${(last.ids || []).join(", ") || "无"}\ndropped: ${JSON.stringify(last.dropped || [])}\n\n${(last.rows || []).map((r) => `- ${r.kind || ""} ${r.score ?? ""} ${r.content || ""}`).join("\n")}`
+        : "还没有召回记录。";
+      const lifeBox = node("pre", "memory-trace");
+      lifeBox.textContent = `TTL: event=${trace.lifecycle?.ttl_event_days ?? "–"}d task=${trace.lifecycle?.ttl_task_days ?? "–"}d preference=${trace.lifecycle?.ttl_preference_days ?? "–"}d fact=${trace.lifecycle?.ttl_fact_days ?? "–"}d profile=${trace.lifecycle?.ttl_profile_days ?? "–"}d`;
+      consoleBody.appendChild(panel("最近召回追踪（为什么召回 / 没召回）", traceBox));
+      consoleBody.appendChild(panel("生命周期 TTL", lifeBox));
+    }
+
+    const recallBox = node("div", "memory-tools");
+    const recallQuery = node("input");
+    recallQuery.placeholder = "召回测试 query（例如：杭州 咖啡）";
+    const recallScope = node("input");
+    recallScope.value = "user:shared:me";
+    const recallBtn = node("button", "ghost", "测试召回");
+    recallBtn.type = "button";
+    const recallOut = node("pre", "memory-trace");
+    recallBtn.addEventListener("click", async () => {
+      try {
+        const r = await api("/memory/recall-test", {
+          params: { query: recallQuery.value, scope: recallScope.value },
+        });
+        recallOut.textContent = `hits=${r.hits} injected=${r.injected} explored=${r.explored}\nids=${(r.ids || []).join(", ")}\nscores=${JSON.stringify(r.scores || [])}\ndropped=${JSON.stringify(r.dropped || [])}\n\n${r.text || ""}`;
+      } catch (error) {
+        recallOut.textContent = `测试失败：${error.message || error}`;
+      }
+    });
+    recallBox.append(recallQuery, recallScope, recallBtn, recallOut);
+    consoleBody.appendChild(panel("召回测试（不写入、不 touch）", recallBox));
+
+    const detailBox = node("div", "memory-tools");
+    const detailId = node("input");
+    detailId.value = items[0].id || "";
+    detailId.placeholder = "长期记忆 id";
+    const viewBtn = node("button", "ghost", "查看详情 / 证据");
+    const archiveBtn = node("button", "ghost", "归档");
+    const restoreBtn = node("button", "ghost", "恢复（清空 TTL）");
+    const detailOut = node("pre", "memory-trace");
+    viewBtn.type = archiveBtn.type = restoreBtn.type = "button";
+    viewBtn.addEventListener("click", async () => {
+      try {
+        const r = await api("/memory/detail", { params: { id: detailId.value.trim() } });
+        const m = r.item || {};
+        detailOut.textContent = `id=${m.id}\nstatus=${m.status} kind=${m.kind} slot=${m.slot_key || "–"}\nimportance=${m.importance} confidence=${m.confidence} use_count=${m.use_count ?? 0} last_used=${m.last_used_at ?? "–"}\nexpires_at=${m.expires_at ?? "–"} ttl_kind=${m.ttl_kind || "–"}\ncontent=${m.content}\n\n证据（仅管理页可见）：\n${(m.evidence || []).map((e) => `[${e.role}] ${e.excerpt}`).join("\n") || "（无）"}`;
+      } catch (error) {
+        detailOut.textContent = `读取失败：${error.message || error}`;
+      }
+    });
+    archiveBtn.addEventListener("click", async () => {
+      try {
+        await api("/longterm/archive", { method: "POST", body: { id: detailId.value.trim() } });
+        await loadTab("memories");
+      } catch (error) {
+        detailOut.textContent = `归档失败：${error.message || error}`;
+      }
+    });
+    restoreBtn.addEventListener("click", async () => {
+      try {
+        await api("/longterm/restore", { method: "POST", body: { id: detailId.value.trim() } });
+        await loadTab("memories");
+      } catch (error) {
+        detailOut.textContent = `恢复失败：${error.message || error}`;
+      }
+    });
+    detailBox.append(detailId, viewBtn, archiveBtn, restoreBtn, detailOut);
+    consoleBody.appendChild(panel("记忆详情 / 生命周期操作", detailBox));
   }
 
   async function renderTopicsTab() {
