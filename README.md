@@ -8,8 +8,8 @@
 
 > **版本**
 > - 市场正式版：`v0.9.1`（`main` 分支）
-> - 当前预览构建：`v0.9.2-preview.46`（人格状态层 L/M/S，`persona.enabled` 默认 `true`）
-> - `preview.46` 已发布到 GitHub `preview` 分支，未发布市场。
+> - 当前预览构建：`v0.9.2-preview.47`（人格状态层 L/M/S，`persona.enabled` 默认 `true`）
+> - `preview.47` 已发布到 GitHub `preview` 分支，未发布市场。
 
 ## 它做什么
 
@@ -45,15 +45,15 @@
 | 作用域隔离 | `user = platform:sender`、`group = platform:group`；群聊可同时读两者 |
 | 跨平台共享记忆 | 设置页「共享记忆的会话列表」直接添加 session_id（或高级项 `memory.shared_sessions` JSON 分组）；映射会话共用长期记忆 scope（`user:shared:<alias>`）与短期记忆包（摘要/断言/情节写入 `shared:<alias>`）；启动时幂等迁移旧会话的短期/长期记忆到共享 scope；话题栈/角色/关系仍按原会话隔离 |
 | 关系状态 | 亲密度、张力、未完成事项；慢变量 + 自然衰减；意图关系信号微调 |
-| 角色状态（M1） | 按 persona 维护精力/心情/健康；心情是唯一滑块（难过→低落→平静→轻松→开心→兴奋），每轮最多移动 ±0.08，不会同时叠加多种情绪；角色自己的健康独立（健康/略疲惫/不适/生病/虚弱），只看角色睡眠、精力透支与角色事件（不用用户消息症状关键词）；睡眠恢复，精力长期透支会确定性概率着凉生病；时段派生；精力空闲衰减 2%/小时；24h 历史曲线 |
+| 角色状态（M1） | 按 persona 维护精力/心情/健康；心情是唯一滑块（难过→低落→平静→轻松→开心→兴奋），每轮最多移动 ±0.08，不会同时叠加多种情绪；角色自己的健康独立（健康/略疲惫/不适/生病/虚弱），只看角色睡眠、精力透支与角色事件（不用用户消息症状关键词）；睡眠恢复，精力长期透支会确定性概率着凉生病；**白天休息也恢复精力**：午休/小憩/休息一下等消息开 rest window，空闲超 2h 后超出部分也按休息恢复（0.12/h）；`/ctm rest [minutes]` 可手动开启；时段派生；精力空闲衰减 2%/小时；24h 历史曲线 |
 | 主动关怀（M2） | promise/tension/follow_up/silence 四类候选 → 主动问候；沉默默认 4h、每日上限、静音时段、精力门/最小间隔等硬闸门，只回原会话；启动/重载约 15 秒先扫一次，`last_scan` 记录候选/跳过原因 |
 | 主动发 QQ 空间 | 可选接入 `astrbot_plugin_qzone`（Zhalstar）；不绑定主动聊天，按随机间隔（默认 4–12h，首次约 10–30 分钟）心血来潮发一条日常说说；用当前模型生成不泄露私聊的内容，经其 `qzone_api.publish` 发布；静音时段顺延、计划持久化 reload 不重置；插件缺失/失败自动跳过；`/ctm qzone status|post <文本>` 可检测/手动测试 |
 | 意图推理 | 规则层 + 并行/合并便宜模型 + 融合；高置信规则不调模型；低置信不注入；≤150 字软约束 |
 | 人格路由 | 意图驱动 comfort / playful / serious / daily（不是 AstrBot 人格，是 CTM 每轮自动选择的四种回应模式）；最小驻留 2 轮；支持影子模式；设置 → 意图 →「人格模式提示词」可自定义四种模式的软约束 |
 | 表达编排（M3） | 人格模式 + 角色状态 → 表达意图（分段 / 软化 / 表情意图），经 `ctm_expression` 与回调暴露 |
 | 表达变异 EVL | 聊天化标点、时间/数量模糊、低概率语气词、受控不完美（默认关）；2–3 条短消息、约 40 字/条、段间 600ms，可 `/ctm expression off` 关闭 |
-| 人格状态层（`persona`，preview.46） | L/M/S 动态状态；L 只允许白名单特质并受锚点/速率约束；规则信号抽取 + 异步 LLM 抽取（按间隔/强反馈后台执行，失败回退规则）；M/S 来源分流与独立衰减；`persona.enabled` 默认开启 |
-| 夜间就寝决策（preview.46） | 默认 20:00 后由人格/日期/模型决定今晚 bedtime；会带入相关长期记忆（考试、旅行、生日、约定等）与人格倾向；跨年夜/除夕规则回退 00:30；特殊日子模型可设 `exception=true` 走出 21:00–03:00 正常范围（需 reason 依据）；store 按夜缓存；失败回退规则/基础作息；`character` 时段与精力计算使用当夜 bedtime；`/ctm sleep [status|decide]` |
+| 人格状态层（`persona`，preview.47） | L/M/S 动态状态；L 只允许白名单特质并受锚点/速率约束；规则信号抽取 + 异步 LLM 抽取（按间隔/强反馈后台执行，失败回退规则）；M/S 来源分流与独立衰减；`persona.enabled` 默认开启 |
+| 夜间就寝决策（preview.47） | 默认 20:00 后由人格/日期/模型决定今晚 bedtime；会带入相关长期记忆（考试、旅行、生日、约定等）与人格倾向；跨年夜/除夕规则回退 00:30；特殊日子模型可设 `exception=true` 走出 21:00–03:00 正常范围（需 reason 依据）；store 按夜缓存；失败回退规则/基础作息；`character` 时段与精力计算使用当夜 bedtime；`/ctm sleep [status|decide]` |
 | 主动场景接线 | `persona` 开启时 proactive 发送前走 `render_scene` 并交给润色（无润色模型时回退模板）；`last_proactive_sent` 标记让首条回复识别为 `proactive_followup`，归档不入 `relation_nudge` |
 | 策略可视化（M4） | `GET /strategies`、`GET /relation`、`GET /character`、`GET /character/history`；页面纯 SVG 图表（无第三方依赖） |
 | 登录页 / 同行小屋 | `pages/login/`：暗色登录页 + 新手教程 + 本地账户（用户名+密码，无邮箱，服务端 session）；后台含概览/长期记忆/话题/决策/角色状态/主动关怀/策略/健康 |
@@ -71,7 +71,7 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 
 - **正式版 `v0.9.1`**：面板 → 插件 → 从链接安装，粘贴完整链接
   `https://github.com/xun-hen/astrbot_plugin_ctm`（默认 `main` 分支）。
-- **预览版 `v0.9.2-preview.46`**：面板 → 插件 → 从链接安装，粘贴完整链接
+- **预览版 `v0.9.2-preview.47`**：面板 → 插件 → 从链接安装，粘贴完整链接
   `https://github.com/xun-hen/astrbot_plugin_ctm/tree/preview`。它是预览构建，不是市场正式版；
   已装正式版的用户不会收到市场自动升级提示，需手动安装预览版。
   不要用面板的 `POST /api/v1/plugins/{id}/update` 拉默认分支，否则会回到 `main`（正式版）。
@@ -108,6 +108,9 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 | `longterm.recall.allow_agentic` | `false` | 可选分页召回（预算 400 tokens、2 轮、游标） |
 | `character.enabled` | `true` | 角色状态层 |
 | `character.energy_decay_per_hour` | `0.02` | 空闲精力衰减（2%/小时） |
+| `character.rest_recover_per_hour` | `0.12` | 白天休息每小时恢复精力（参考游戏里休息/吊床恢复，不必等到夜间睡眠） |
+| `character.rest_duration_minutes` | `45` | 消息触发“午休/小憩/休息一下”或 `/ctm rest` 的默认休息时长 |
+| `character.rest_idle_after_hours` | `2.0` | 白天完全空闲超过该小时数后，超出部分按休息恢复；0 关闭空闲休息 |
 | `character.sleep_start` / `sleep_end` / `sleep_fuzz_minutes` | `23:30` / `07:00` / `60` | 大致作息与浮动缓冲 |
 | `proactive.enabled` | `true` | 主动行为 |
 | `proactive.quiet_hours` / `quiet_fuzz_minutes` | `23:00-08:00` / `30` | 静音时段与缓冲 |
@@ -128,7 +131,7 @@ AstrBot 4.29.x 的「从链接安装」会先解到临时目录再原地替换�
 | `intent.persona_shadow` | `false` | 只记录建议不切换 |
 | `intent.relation_nudge` | `true` | 意图关系微调 |
 | `intent.persona_mode_prompts` | 四种内置文案 | daily / comfort / playful / serious 的软约束提示词；在插件设置 → 意图 →「人格模式提示词」中分别编辑 |
-| `persona.enabled` | `true` | 人格状态层（preview.46 默认开启；关闭后仅保留基础角色状态） |
+| `persona.enabled` | `true` | 人格状态层（preview.47 默认开启；关闭后仅保留基础角色状态） |
 | `persona.sleep_decision_enabled` | `true` | 夜间就寝决策（需 persona.enabled=true） |
 | `persona.sleep_model_enabled` | `true` | 就寝决策可访问模型（带入长期记忆与人格状态）；超时/失败回退规则 |
 | `persona.sleep_exception_enabled` | `true` | 特定日子（长期记忆有依据）允许走出 21:00–03:00 范围 |
@@ -203,7 +206,7 @@ ctm/
   evl/                  Fuzzer / Fragmenter / Filler / Imperfection / Typing
   memory/               记忆模块（recall / write / agentic / logs / shared types）
   core/memory_caller.py、core/persona_caller.py   core 唯一调用入口
-  persona/              L/M/S 状态、抽取、演化、渲染、存储、日志（preview.46）
+  persona/              L/M/S 状态、抽取、演化、渲染、存储、日志（preview.47）
   longterm/             长期记忆（config/store/retriever/extractor/manager）
   capabilities.py / registry.py / strategies.py / auth.py / runtime.py 等
 ```

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ USAGE = """CTM 管理命令：
 /ctm stale list           列出疑似过期的配置/版本类事实
 /ctm stale mark <id前缀>  把一条过期事实标为 stale（不再注入）
 /ctm character           查看本会话 persona 的角色状态（M1）
+/ctm rest [minutes]      让角色现在开始白天休息（恢复精力，默认 rest_duration_minutes）
 /ctm sessions            列出最近的会话 ID（用于设置共享记忆）
 /ctm qzone status|post <text>  检测/手动测试 astrbot_plugin_qzone 集成
 /ctm intents [n]         查看最近的主动意图（M2）
@@ -92,6 +94,8 @@ class CtmCommands:
             return await self.stale(event, args)
         if command == "character":
             return await self.character(event, args)
+        if command == "rest":
+            return await self.rest(event, args)
         if command == "intents":
             return await self.intents(event, args)
         if command == "expression":
@@ -553,6 +557,35 @@ class CtmCommands:
                 f"（±{cfg.sleep_fuzz_minutes} 分钟）",
             ]
         )
+
+    async def rest(self, event: Any, args: list[str]) -> str:
+        """`/ctm rest [minutes]`：让角色开始一段白天休息，结算时恢复精力。"""
+        plugin = self._plugin
+        cfg = plugin.cfg.character
+        if not cfg.enabled:
+            return "角色状态未启用（character.enabled=false）。"
+        minutes = int(getattr(cfg, "rest_duration_minutes", 45) or 45)
+        if args:
+            try:
+                minutes = int(args[0])
+            except (TypeError, ValueError):
+                return "用法：/ctm rest [minutes]（1–240）"
+        if minutes < 1 or minutes > 240:
+            return "休息分钟数需在 1–240 之间。"
+        session_id = str(getattr(event, "unified_msg_origin", ""))
+        persona_key = await plugin.persona_key_for(session_id)
+        now = time.time()
+        state = plugin.load_character_state(persona_key)
+        if state is None:
+            state = character_mod.initial(persona_key, now, cfg)
+        state = character_mod.advance(state, now, cfg)
+        extra = dict(state.extra)
+        extra["_rest_start"] = now
+        extra["_rest_until"] = now + minutes * 60
+        state = replace(state, extra=extra, updated_at=now)
+        plugin.save_character_state(state)
+        rate = float(getattr(cfg, "rest_recover_per_hour", 0.12) or 0.0)
+        return f"{persona_key} 开始休息 {minutes} 分钟；结束结算时按 {rate:.2f}/小时恢复精力。"
 
     async def intents(self, event: Any, args: list[str]) -> str:
         """`/ctm intents`：查看最近的主动意图与投递状态（M2）。"""

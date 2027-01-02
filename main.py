@@ -2903,6 +2903,10 @@ class CtmPlugin(Star):
         """供命令层读取已落库的角色状态。"""
         return self._load_character_state(persona_key)
 
+    def save_character_state(self, state: Any) -> None:
+        """供命令层写回角色状态（如 /ctm rest）。"""
+        self._save_character_state(state)
+
     @property
     def proactive_available(self) -> bool:
         """主动行为管理器是否已装配（不暴露管理器内部）。"""

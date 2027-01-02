@@ -5,9 +5,24 @@ CTM（AstrBot 话题织机）的变更记录。这里只写对用户可见或行
 **发布通道**
 
 - `main`：市场正式版 `v0.9.1`（稳定线）
-- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.46`（已推送 GitHub preview，未发布市场）
+- `preview`：`v0.9.2` 预览线，当前 `v0.9.2-preview.47`（已推送 GitHub preview，未发布市场）
 
 > 下文“预览版”默认指 GitHub `preview` 分支，不等于市场正式版。
+
+---
+
+## v0.9.2-preview.47 · 白天休息也能恢复精力
+
+- `character.advance` 新增白天休息恢复，不必只靠夜间睡眠：
+  - 用户消息含“午休/午睡/小憩/眯一会/打个盹/休息一下/躺一会/补觉”等信号时开启
+    `rest` window（默认 `rest_duration_minutes=45`）；`/ctm rest [minutes]` 可手动开启；
+  - 完全空闲超过 `rest_idle_after_hours=2` 小时后，超出部分也按“空闲休息”恢复；
+  - 休息时段按 `rest_recover_per_hour=0.12` 恢复精力，并且不再同时扣清醒衰减；
+  - 夜间睡眠恢复优先，和休息窗口重叠时只算一次；`rest_idle_after_hours=0` 可关闭空闲休息。
+- 休息窗口存 `state.extra._rest_start/_rest_until`，不改 schema；过期清理。
+- 新增 `character.rest_recover_per_hour` / `rest_duration_minutes` / `rest_idle_after_hours` 设置和 schema。
+- 全量 441 tests OK；临时验证空闲 3 小时（2h 阈值 + 1h 休息）精力 0.5→0.58，
+  显式休息 1 小时 0.5→0.62。
 
 ---
 

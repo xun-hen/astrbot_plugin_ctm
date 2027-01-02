@@ -236,6 +236,9 @@ class CharacterConfig:
         inject: 是否把「角色此刻」段注入 Prompt。
         energy_decay_per_hour: 清醒时段每小时精力衰减（v0.9.0-preview.3 起调慢到 0.02）。
         energy_sleep_recover_per_hour: 睡眠时段每小时精力恢复。
+        rest_recover_per_hour: 白天小憩/休息每小时精力恢复。
+        rest_duration_minutes: 消息触发休息（午休/小憩等）默认持续分钟数。
+        rest_idle_after_hours: 白天完全空闲多久后按休息恢复（0=关闭空闲休息）。
         mood_baseline: 心情回归基线。
         mood_regress_per_hour: 每小时向基线回归速度。
         sleep_start: 大致睡眠时段开始（HH:MM）。
@@ -251,6 +254,9 @@ class CharacterConfig:
     inject: bool = True
     energy_decay_per_hour: float = 0.02
     energy_sleep_recover_per_hour: float = 0.18
+    rest_recover_per_hour: float = 0.12
+    rest_duration_minutes: int = 45
+    rest_idle_after_hours: float = 2.0
     mood_baseline: float = 0.55
     mood_regress_per_hour: float = 0.05
     sleep_start: str = "23:30"
@@ -571,6 +577,27 @@ def _load_character(raw: dict[str, Any], timezone: str) -> CharacterConfig:
             defaults.energy_sleep_recover_per_hour,
             0.0,
             1.0,
+        ),
+        rest_recover_per_hour=_float(
+            raw,
+            "rest_recover_per_hour",
+            defaults.rest_recover_per_hour,
+            0.0,
+            1.0,
+        ),
+        rest_duration_minutes=_int(
+            raw,
+            "rest_duration_minutes",
+            defaults.rest_duration_minutes,
+            1,
+            240,
+        ),
+        rest_idle_after_hours=_float(
+            raw,
+            "rest_idle_after_hours",
+            defaults.rest_idle_after_hours,
+            0.0,
+            24.0,
         ),
         mood_baseline=_float(
             raw, "mood_baseline", defaults.mood_baseline, 0.0, 1.0

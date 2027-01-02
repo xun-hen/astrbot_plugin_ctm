@@ -844,6 +844,27 @@
         "default": 60,
         "hint": "「角色此刻」最多这么多字，超出直接截断。",
         "collapsed": true
+      },
+      "rest_recover_per_hour": {
+        "description": "白天休息恢复精力（/小时）",
+        "type": "float",
+        "default": 0.12,
+        "hint": "白天小憩/休息每小时恢复的精力（0–1）；默认 0.12。参考游戏里“休息/吊床”恢复精力，而不是只睡整晚才恢复。",
+        "collapsed": true
+      },
+      "rest_duration_minutes": {
+        "description": "每次休息默认时长（分钟）",
+        "type": "int",
+        "default": 45,
+        "hint": "用户说“午休/小憩/休息一下”或 /ctm rest 时开启休息窗口，默认 45 分钟。",
+        "collapsed": true
+      },
+      "rest_idle_after_hours": {
+        "description": "白天完全空闲后按休息恢复（小时；0=关闭）",
+        "type": "float",
+        "default": 2.0,
+        "hint": "连续多久没有消息后，超出部分按空闲休息恢复精力；默认 2 小时；不影响夜间睡眠恢复。",
+        "collapsed": true
       }
     }
   },

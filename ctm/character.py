@@ -95,6 +95,19 @@ def health_state_of(value: float) -> str:
 #: 长期精力透支会降低免疫力，并按 persona+日期做一次确定性的“可能生病”判定；
 #: 判定结果只取决于角色状态，测试可用固定 persona_key/时间复现。
 
+#: 白天休息/小憩信号：命中后开一个 rest window，后续 advance 按休息速率恢复精力。
+_REST_PATTERNS = (
+    "午休", "午睡", "小憩", "眯一会", "眯一会儿", "打个盹", "打盹",
+    "补觉", "补个觉", "回血", "闭目养神",
+    "我去休息", "我先休息", "去休息了", "休息一下", "休息一会", "休息一会儿",
+    "歇一会", "歇一会儿", "躺一会", "躺一会儿", "睡一会", "睡一会儿",
+)
+
+
+def looks_like_rest(text: str) -> bool:
+    raw = str(text or "")
+    return any(word in raw for word in _REST_PATTERNS)
+
 
 @dataclass(frozen=True)
 class CharacterState:
@@ -273,16 +286,44 @@ def advance(
     total_hours = (now - state.updated_at) / HOUR
     sleep_hours = min(total_hours, fuzzy_sleep_hours(state.updated_at, now, cfg, zone))
     awake_hours = max(0.0, total_hours - sleep_hours)
+    extra = dict(state.extra)
+    rest_awake = 0.0
+    try:
+        rest_start = float(extra.get("_rest_start") or 0.0)
+        rest_until = float(extra.get("_rest_until") or 0.0)
+    except (TypeError, ValueError):
+        rest_start = rest_until = 0.0
+    if rest_start > 0 and rest_until > rest_start:
+        seg_start = max(state.updated_at, rest_start)
+        seg_end = min(now, rest_until)
+        if seg_end > seg_start:
+            rest_total = (seg_end - seg_start) / HOUR
+            sleep_in_rest = fuzzy_sleep_hours(seg_start, seg_end, cfg, zone)
+            rest_awake = max(0.0, min(rest_total, rest_total - sleep_in_rest))
+        if now >= rest_until:
+            extra.pop("_rest_start", None)
+            extra.pop("_rest_until", None)
+    idle_after = max(0.0, float(getattr(cfg, "rest_idle_after_hours", 0.0) or 0.0))
+    if rest_awake <= 0.0 and idle_after > 0.0 and awake_hours > idle_after:
+        # 白天完全没有消息时，把超过阈值的部分按“空闲休息”恢复（不要求用户先说午休）。
+        rest_awake = awake_hours - idle_after
+    rest_awake = min(rest_awake, awake_hours)
+    active_awake = max(0.0, awake_hours - rest_awake)
     energy = state.energy
-    energy -= cfg.energy_decay_per_hour * awake_hours
+    energy -= cfg.energy_decay_per_hour * active_awake
     energy += cfg.energy_sleep_recover_per_hour * sleep_hours
+    energy += getattr(cfg, "rest_recover_per_hour", 0.12) * rest_awake
     mood = cfg.mood_baseline + (state.mood - cfg.mood_baseline) * math.exp(
         -cfg.mood_regress_per_hour * total_hours
     )
     reasons = list(state.reasons)
     if sleep_hours >= 0.5:
         reasons.append(f"睡眠恢复 +{energy_delta_text(cfg.energy_sleep_recover_per_hour * sleep_hours)}")
-    elif awake_hours >= 0.5:
+    if rest_awake >= 0.25:
+        reasons.append(
+            f"休息恢复 +{energy_delta_text(getattr(cfg, 'rest_recover_per_hour', 0.12) * rest_awake)}"
+        )
+    if sleep_hours < 0.5 and rest_awake < 0.25 and awake_hours >= 0.5:
         reasons.append(f"清醒衰减 -{energy_delta_text(cfg.energy_decay_per_hour * awake_hours)}")
     # 角色自己的健康：睡眠恢复、睡眠不足/精力透支消耗；与用户消息内容无关。
     health = float(state.health)
@@ -302,6 +343,7 @@ def advance(
         health_state=health_state_of(health),
         updated_at=now,
         reasons=tuple(reasons[-REASON_LIMIT:]),
+        extra=extra,
     )
 
 
@@ -355,6 +397,11 @@ def apply_turn(
     # 角色自己的健康：精力长期透支 -> 免疫力下降，按 persona+日期确定性“可能生病”。
     health = clamp01(float(state.health))
     extra = dict(state.extra)
+    if looks_like_rest(text):
+        minutes = max(1, int(getattr(cfg, "rest_duration_minutes", 45) or 45))
+        extra["_rest_start"] = float(now)
+        extra["_rest_until"] = float(now + minutes * 60)
+        reasons.append("开始休息")
     if energy < 0.30:
         health = clamp01(health - 0.005)
         reasons.append("精力透支")
